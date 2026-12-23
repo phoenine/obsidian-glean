@@ -245,7 +245,7 @@ const realEmpty = await excerpts.readThinkingCard(realExcerpt);
 check("空骨架读回全空字段", realEmpty.topic === "" && realEmpty.kid === "" && realEmpty.final === "");
 
 // ---- 路径路由辅助 ----
-console.log("路径路由辅助（侧边栏跟随）");
+console.log("路径路由辅助（数据层）");
 check("isBookPath 识别书籍目录", books.isBookPath("Books/《认知觉醒》.md") === true);
 check("isBookPath 拒绝摘抄目录", books.isBookPath("读书卡片/文章摘要_x.md") === false);
 check("isExcerptPath 识别摘抄目录", excerpts.isExcerptPath("读书卡片/文章摘要_x.md") === true);

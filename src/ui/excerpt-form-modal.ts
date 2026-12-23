@@ -34,7 +34,7 @@ export class ExcerptFormModal extends Modal {
       .addDropdown((dropdown) => {
         this.bookSelect = dropdown.selectEl;
         if (books.length === 0) {
-          dropdown.addOption("", "（请先在侧边栏新建书籍）");
+          dropdown.addOption("", "（请先在摘摘书架新建书籍）");
         } else {
           for (const book of books) {
             dropdown.addOption(book.bookKey, book.name);
@@ -106,11 +106,11 @@ export class ExcerptFormModal extends Modal {
     };
     const file = await this.plugin.excerpts.createExcerpt(input);
     new Notice("摘抄已保存");
-    const leaf = this.app.workspace.getMostRecentLeaf(this.app.workspace.rootSplit)
-      ?? this.app.workspace.getLeaf(false);
-    await leaf.openFile(file);
-    this.plugin.refreshViews();
     this.close();
+    await this.plugin.showExcerptInWorkspace(file.path, {
+      returnTo: "book-detail",
+      bookKey: book.bookKey
+    });
   }
 
   onClose(): void {

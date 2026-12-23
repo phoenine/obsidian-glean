@@ -141,8 +141,8 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
       );
 
     new Setting(storageSection)
-      .setName("摘摘主页文件")
-      .setDesc("返回摘摘主页（书单）时，Obsidian 页面跳转到的笔记文件，默认藏书阁。")
+      .setName("摘摘主页文件（兼容保留）")
+      .setDesc("保留旧配置项以兼容既有设置；一期改为中间主工作区站内导航，返回书架不再跳转笔记。")
       .addText((text) =>
         text
           .setPlaceholder("Database/藏书阁.base")

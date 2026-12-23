@@ -57,6 +57,34 @@ export function button(parent: HTMLElement, label: string, onClick: (event: Mous
   return el;
 }
 
+/** 带前置 Lucide 图标的文字按钮（如「＋ 新建书籍」「推荐类比」）。 */
+export function iconTextButton(
+  parent: HTMLElement,
+  label: string,
+  icon: string,
+  onClick: (event: MouseEvent) => void,
+  options: { primary?: boolean; small?: boolean; className?: string } = {}
+): HTMLButtonElement {
+  const classes = ["zz-btn"];
+  if (options.primary) classes.push("zz-btn-primary");
+  if (options.small) classes.push("zz-btn-sm");
+  if (options.className) classes.push(options.className);
+  const el = parent.createEl("button", { cls: classes.join(" ") });
+  const iconEl = el.createSpan({ cls: "zz-btn-icon" });
+  setIcon(iconEl, icon);
+  el.createSpan({ text: label, cls: "zz-btn-label" });
+  attachPressFeedback(el);
+  el.addEventListener("click", (event) => onClick(event));
+  return el;
+}
+
+/** 带图标的行内按钮（存储路径徽标等）。 */
+export function inlineIconSpan(parent: HTMLElement, icon: string, className = ""): HTMLSpanElement {
+  const span = parent.createSpan({ cls: `zz-inline-icon ${className}`.trim() });
+  setIcon(span, icon);
+  return span;
+}
+
 export function applyActionLayout(el: HTMLElement): void {
   el.addClass("zz-actions");
 }

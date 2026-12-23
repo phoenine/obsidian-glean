@@ -110,16 +110,15 @@ export class BookFormModal extends Modal {
     if (this.existing) {
       await this.plugin.books.updateBook(this.existing.file, input);
       new Notice("书籍已更新");
-    } else {
-      const file = await this.plugin.books.createBook(input);
-      if (!file) return;
-      new Notice("书籍已创建");
-      const leaf = this.app.workspace.getMostRecentLeaf(this.app.workspace.rootSplit)
-        ?? this.app.workspace.getLeaf(false);
-      await leaf.openFile(file);
+      this.close();
+      await this.plugin.showBookInWorkspace({ key: this.existing.bookKey });
+      return;
     }
-    this.plugin.refreshViews();
+    const file = await this.plugin.books.createBook(input);
+    if (!file) return;
+    new Notice("书籍已创建");
     this.close();
+    await this.plugin.showBookInWorkspace({ path: file.path });
   }
 
   onClose(): void {
