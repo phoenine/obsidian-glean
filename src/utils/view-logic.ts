@@ -39,8 +39,54 @@ export function filterBooks(books: Book[], query: string, statusFilter: string):
     if (!q) return true;
     return book.name.toLowerCase().includes(q)
       || book.author.join(" ").toLowerCase().includes(q)
-      || (book.category ?? "").toLowerCase().includes(q);
+      || (book.category ?? "").toLowerCase().includes(q)
+      || (extractReadingYear(book.start) ?? "").toLowerCase().includes(q);
   });
+}
+
+/** 从 book.start 提取 4 位阅读年份（兼容 YYYY/MM/DD 与 YYYY-MM-DD）。 */
+export function extractReadingYear(start?: string | null): string | null {
+  if (!start) return null;
+  const match = /^(\d{4})/.exec(String(start).trim());
+  return match ? match[1] : null;
+}
+
+export const STAR_COUNT = 5;
+
+export interface BookStarRating {
+  hasScore: boolean;
+  /** 限制在 0–5 的原始分值。 */
+  raw: number;
+  /** 按 0.5 步进后的有效星数。 */
+  effective: number;
+  /** 5 颗星各自的填充百分比（0 / 50 / 100，半星只涂左半边）。 */
+  fills: number[];
+  /** 展示用分值文本（如 4、3.5、3.8、4.8）。 */
+  displayScore: string;
+}
+
+/**
+ * 五星可视化评分：按 0.5 步进显示（Math.round(raw * 2) / 2）。
+ * 整数部分满星，.5 星左半边填充（50%），右半边保留空底色。
+ */
+export function computeStarRatings(score: unknown): BookStarRating {
+  if (score === undefined || score === null || score === "") {
+    return { hasScore: false, raw: 0, effective: 0, fills: [0, 0, 0, 0, 0], displayScore: "" };
+  }
+  const numeric = Number(score);
+  if (!Number.isFinite(numeric)) {
+    return { hasScore: false, raw: 0, effective: 0, fills: [0, 0, 0, 0, 0], displayScore: "" };
+  }
+  const raw = Math.min(STAR_COUNT, Math.max(0, numeric));
+  const effective = Math.round(raw * 2) / 2;
+  const fills: number[] = [];
+  for (let i = 0; i < STAR_COUNT; i += 1) {
+    const diff = effective - i;
+    const pct = diff >= 1 ? 100 : diff <= 0 ? 0 : Math.round(diff * 100);
+    fills.push(pct);
+  }
+  const displayScore = Number.isInteger(raw) ? String(raw) : String(Number(raw.toFixed(1)));
+  return { hasScore: true, raw, effective, fills, displayScore };
 }
 
 /** 在读书籍数量（书架统计卡）。 */

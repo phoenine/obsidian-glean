@@ -10,10 +10,12 @@ import {
   buildExcerptNavigation,
   canStartCoachReview,
   collectMoodOptions,
+  computeStarRatings,
   countReadingBooks,
   coverPaletteIndex,
   decideExcerptNotesLoad,
   excerptPlaceLabel,
+  extractReadingYear,
   filterBookExcerpts,
   filterBooks,
   filterExcerpts,
@@ -43,6 +45,9 @@ const COVER_PALETTES = [
   "linear-gradient(155deg, #9a6c48, #634127)",
   "linear-gradient(155deg, #5c7548, #374a29)"
 ];
+
+/** 五星评分的星形路径（与原型 v4 一致）。 */
+const STAR_PATH = "M12 2.2l2.92 5.92 6.53.95-4.72 4.6 1.11 6.5L12 17.1l-5.84 3.07 1.11-6.5-4.72-4.6 6.53-.95L12 2.2z";
 
 interface FocusState {
   key: string;
@@ -110,6 +115,8 @@ export class ZhaiZhaiView extends ItemView {
   private reviewErrors = new Map<string, string>();
   private reviewRequestSeq = 0;
   private focusState: FocusState | null = null;
+  private tooltipEl: HTMLElement | null = null;
+  private tooltipTimer: number | null = null;
   private closed = false;
 
   constructor(
@@ -138,6 +145,11 @@ export class ZhaiZhaiView extends ItemView {
 
   async onClose(): Promise<void> {
     this.closed = true;
+    this.hideTooltip();
+    if (this.tooltipEl) {
+      this.tooltipEl.remove();
+      this.tooltipEl = null;
+    }
     this.notesLoadSeq += 1;
     this.reviewRequestSeq += 1;
     this.notesStates.clear();
@@ -246,6 +258,7 @@ export class ZhaiZhaiView extends ItemView {
   render(): void {
     const root = this.containerEl.children[1] as HTMLElement;
     this.captureFocus(root);
+    this.hideTooltip();
     root.empty();
     root.addClass("zhaizhai-view");
     root.removeClass("zz-home-view");
@@ -255,18 +268,19 @@ export class ZhaiZhaiView extends ItemView {
     const topbar = workspace.createDiv({ cls: "zz-topbar" });
     this.renderTopbar(topbar);
     const stage = workspace.createDiv({ cls: "zz-stage" });
+    stage.addEventListener("scroll", () => this.hideTooltip(), { passive: true });
 
     if (this.mode === "excerpt-detail") {
       const excerpt = this.resolveSelectedExcerpt();
       if (excerpt) {
         this.selectedBookKey = excerpt.bookKey ?? this.selectedBookKey;
         this.renderExcerptDetail(stage, excerpt);
-        this.restoreFocus(root);
+        this.finishRender(root);
         return;
       }
       if (this.pendingExcerptPath) {
         this.renderPendingExcerpt(stage);
-        this.restoreFocus(root);
+        this.finishRender(root);
         return;
       }
       this.mode = "books";
@@ -276,7 +290,7 @@ export class ZhaiZhaiView extends ItemView {
       const book = this.resolveSelectedBook();
       if (book) {
         this.renderBookDetail(stage, book);
-        this.restoreFocus(root);
+        this.finishRender(root);
         return;
       }
       if (!this.pendingBookPath) {
@@ -284,18 +298,23 @@ export class ZhaiZhaiView extends ItemView {
         this.selectedBookKey = null;
       }
       this.renderBookList(stage);
-      this.restoreFocus(root);
+      this.finishRender(root);
       return;
     }
 
     if (this.mode === "excerpts") {
       stage.addClass("is-locked-scroll");
       this.renderAllExcerpts(stage);
-      this.restoreFocus(root);
+      this.finishRender(root);
       return;
     }
 
     this.renderBookList(stage);
+    this.finishRender(root);
+  }
+
+  private finishRender(root: HTMLElement): void {
+    this.bindTooltips(root);
     this.restoreFocus(root);
   }
 
@@ -416,7 +435,7 @@ export class ZhaiZhaiView extends ItemView {
     this.renderSearchInput(
       filterBar,
       "book-search",
-      "搜索书名 / 作者 / 分类…",
+      "搜索书名 / 作者 / 分类 / 年份…",
       this.bookSearch,
       (value) => {
         this.bookSearch = value;
@@ -494,23 +513,94 @@ export class ZhaiZhaiView extends ItemView {
     const mid = card.createDiv({ cls: "zz-book-mid" });
     const topLine = mid.createDiv({ cls: "zz-book-top-line" });
     const nameEl = topLine.createDiv({ cls: "zz-book-name", text: book.name });
-    nameEl.title = book.name;
-    const pill = topLine.createSpan({
-      cls: `zz-pill zz-status-${book.status ?? "在读"}`,
-      text: book.status ?? "—"
-    });
-    pill.setAttribute("aria-label", `阅读状态：${book.status ?? "未填写"}`);
+    this.applyTooltip(nameEl, book.name, book.name.length >= 11 ? "always" : "truncated");
+    this.renderStatusPill(topLine, book.status);
 
-    const authorParts = [book.author.join("、") || "—"];
-    if (book.category) authorParts.push(book.category);
-    mid.createDiv({ cls: "zz-book-author", text: authorParts.join(" · ") });
+    const authorText = book.author.join("、") || "—";
+    const authorEl = mid.createDiv({ cls: "zz-book-author", text: authorText });
+    this.applyTooltip(authorEl, authorText, "truncated");
+
+    const year = extractReadingYear(book.start);
+    if (book.category || year) {
+      const metaTags = mid.createDiv({ cls: "zz-book-meta-tags" });
+      if (book.category) {
+        metaTags.createSpan({ cls: "zz-cat-badge", text: book.category });
+      }
+      if (year) {
+        const yearBadge = metaTags.createSpan({
+          cls: "zz-year-badge",
+          attr: { title: `开始阅读于 ${book.start ?? ""}` }
+        });
+        const yearIcon = yearBadge.createSpan();
+        setIcon(yearIcon, "calendar");
+        yearBadge.createSpan({ text: year });
+      }
+    }
 
     const bottom = mid.createDiv({ cls: "zz-book-bottom-line" });
-    bottom.createSpan({
-      cls: "zz-score",
-      text: book.score !== undefined ? `★ ${book.score}` : "—"
+    this.renderBookRating(bottom, book.score);
+    bottom.createSpan({ cls: "zz-excerpt-count", text: `${book.excerptCount} 摘抄` });
+  }
+
+  private renderStatusPill(parent: HTMLElement, status: string | undefined): void {
+    const trimmed = (status ?? "").trim();
+    if (!trimmed) {
+      parent.createSpan({
+        cls: "zz-pill zz-status-empty",
+        text: "未设状态",
+        attr: { title: "尚未设置阅读状态" }
+      });
+      return;
+    }
+    parent.createSpan({ cls: `zz-pill zz-status-${trimmed}`, text: trimmed });
+  }
+
+  /** 5 颗星可视化评分（0.5 步进；半星左半边填充，右半边空底）。 */
+  private renderBookRating(
+    parent: HTMLElement,
+    score: unknown,
+    options: { large?: boolean; showDenom?: boolean } = {}
+  ): void {
+    const rating = computeStarRatings(score);
+    if (!rating.hasScore) {
+      parent.createSpan({ cls: "zz-rating-empty", text: "未评分" });
+      return;
+    }
+    const wrap = parent.createSpan({
+      cls: `zz-rating${options.large ? " is-lg" : ""}`,
+      attr: {
+        title: `评分 ${rating.displayScore} / 5（0.5 步进显示 ${rating.effective} 星）`,
+        "aria-label": `评分 ${rating.displayScore} 分`
+      }
     });
-    bottom.createSpan({ text: `${book.excerptCount} 摘抄` });
+    const stars = wrap.createSpan({ cls: "zz-rating-stars" });
+    for (const pct of rating.fills) {
+      const slot = stars.createSpan({ cls: "zz-star-slot" });
+      this.createStarSvg(slot, "zz-star-bg");
+      if (pct > 0) {
+        const fill = slot.createSpan({ cls: "zz-star-fill" });
+        fill.style.width = `${pct}%`;
+        this.createStarSvg(fill, "zz-star-fg");
+      }
+    }
+    wrap.createSpan({
+      cls: "zz-rating-num",
+      text: `${rating.displayScore}${options.showDenom ? " / 5" : ""}`
+    });
+  }
+
+  private createStarSvg(parent: HTMLElement, className: string): void {
+    const svg = parent.createSvg("svg", {
+      cls: className,
+      attr: {
+        viewBox: "0 0 24 24",
+        fill: "currentColor",
+        stroke: "currentColor",
+        "stroke-width": "1.4",
+        "stroke-linejoin": "round"
+      }
+    });
+    svg.createSvg("path", { attr: { d: STAR_PATH } });
   }
 
   private renderCoverThumb(parent: HTMLElement, book: Book, large: boolean): void {
@@ -539,11 +629,8 @@ export class ZhaiZhaiView extends ItemView {
     this.renderCrumbLink(breadcrumb, "书架", "arrow-left", () => this.goBooks());
     breadcrumb.createSpan({ cls: "zz-crumb-sep", text: "/" });
     const current = breadcrumb.createSpan({ cls: "zz-crumb-current", text: book.name });
-    current.title = book.name;
-    breadcrumb.createSpan({
-      cls: `zz-pill zz-status-${book.status ?? "在读"}`,
-      text: book.status ?? "—"
-    });
+    this.applyTooltip(current, book.name, "truncated");
+    this.renderStatusPill(breadcrumb, book.status);
 
     const actions = subbar.createDiv({ cls: "zz-subbar-actions" });
     this.renderStorageBadge(actions, book.path, "原笔记仅作数据层，修改实时写回");
@@ -602,17 +689,12 @@ export class ZhaiZhaiView extends ItemView {
     const heroTop = parent.createDiv({ cls: "zz-book-hero-top" });
     this.renderCoverThumb(heroTop, book, true);
     const titles = heroTop.createDiv({ cls: "zz-book-hero-titles" });
-    text(titles, book.name, "zz-book-hero-name");
-    text(titles, book.author.join("、") || "—", "zz-book-author");
-    const badges = titles.createDiv({ cls: "zz-book-hero-badges" });
-    badges.createSpan({
-      cls: `zz-pill zz-status-${book.status ?? "在读"}`,
-      text: book.status ?? "—"
-    });
-    badges.createSpan({
-      cls: "zz-score",
-      text: book.score !== undefined ? `★ ${book.score} / 5` : "未评分"
-    });
+    const heroName = titles.createDiv({ cls: "zz-book-hero-name", text: book.name });
+    heroName.title = book.name;
+    const statusRow = titles.createDiv({ cls: "zz-book-hero-status" });
+    this.renderStatusPill(statusRow, book.status);
+    const ratingRow = titles.createDiv({ cls: "zz-book-hero-rating" });
+    this.renderBookRating(ratingRow, book.score, { large: true, showDenom: true });
 
     const metaTable = parent.createDiv({ cls: "zz-meta-table" });
     this.renderMetaRow(metaTable, "作者", book.author.join("、") || "—");
@@ -1722,6 +1804,74 @@ export class ZhaiZhaiView extends ItemView {
         onCommit(input.value);
       }
     });
+  }
+
+  // ============ 轻量悬停 Tooltip（长书名 / 长作者完整展示） ============
+
+  private applyTooltip(el: HTMLElement, text: string, mode: "always" | "truncated"): void {
+    el.title = text;
+    el.dataset.zzTip = text;
+    el.dataset.zzTipMode = mode;
+  }
+
+  private isElementTruncated(el: HTMLElement): boolean {
+    return (el.scrollWidth > el.clientWidth + 1) || (el.scrollHeight > el.clientHeight + 1);
+  }
+
+  private ensureTooltipEl(): HTMLElement {
+    if (this.tooltipEl && this.tooltipEl.isConnected) return this.tooltipEl;
+    const el = document.createElement("div");
+    el.className = "zz-tooltip";
+    el.setAttribute("role", "tooltip");
+    document.body.appendChild(el);
+    this.tooltipEl = el;
+    return el;
+  }
+
+  private showTooltip(target: HTMLElement, text: string): void {
+    if (!text) return;
+    const tip = this.ensureTooltipEl();
+    tip.textContent = text;
+    tip.classList.add("is-visible");
+    const rect = target.getBoundingClientRect();
+    const tipRect = tip.getBoundingClientRect();
+    let left = rect.left + (rect.width - tipRect.width) / 2;
+    left = Math.max(10, Math.min(window.innerWidth - tipRect.width - 10, left));
+    let top = rect.top - tipRect.height - 8;
+    if (top < 44) top = rect.bottom + 8;
+    if (top + tipRect.height > window.innerHeight - 10) {
+      top = Math.max(10, window.innerHeight - tipRect.height - 10);
+    }
+    tip.style.left = `${Math.round(left)}px`;
+    tip.style.top = `${Math.round(top)}px`;
+  }
+
+  private hideTooltip(): void {
+    if (this.tooltipTimer !== null) {
+      window.clearTimeout(this.tooltipTimer);
+      this.tooltipTimer = null;
+    }
+    if (this.tooltipEl) {
+      this.tooltipEl.classList.remove("is-visible");
+    }
+  }
+
+  private bindTooltips(root: HTMLElement): void {
+    const targets = Array.from(root.querySelectorAll<HTMLElement>("[data-zz-tip]"));
+    for (const el of targets) {
+      const text = el.dataset.zzTip ?? "";
+      if (!text) continue;
+      const onlyIfTruncated = el.dataset.zzTipMode === "truncated";
+      el.addEventListener("mouseenter", () => {
+        if (onlyIfTruncated && !this.isElementTruncated(el)) return;
+        if (this.tooltipTimer !== null) window.clearTimeout(this.tooltipTimer);
+        this.tooltipTimer = window.setTimeout(() => {
+          this.tooltipTimer = null;
+          if (!this.closed) this.showTooltip(el, text);
+        }, 140);
+      });
+      el.addEventListener("mouseleave", () => this.hideTooltip());
+    }
   }
 
   /** 记录输入框 / textarea 的焦点与选区，供重建 DOM 后恢复。 */

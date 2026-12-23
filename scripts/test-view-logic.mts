@@ -12,10 +12,12 @@ import {
   canStartCoachReview,
   classifyZhaiZhaiLeaves,
   collectMoodOptions,
+  computeStarRatings,
   countReadingBooks,
   coverPaletteIndex,
   decideExcerptNotesLoad,
   excerptPlaceLabel,
+  extractReadingYear,
   filterBookExcerpts,
   filterBooks,
   filterExcerpts,
@@ -90,6 +92,12 @@ check("按分类搜索（大小写不敏感）", filterBooks(books, "adhd", "all
 check("按状态筛选", filterBooks(books, "", "在读").map((b) => b.name).join() === "认知觉醒");
 check("搜索 + 状态组合", filterBooks(books, "分心", "在读").length === 0);
 check("在读书籍计数", countReadingBooks(books) === 1);
+const yearBooks: Book[] = [
+  book({ name: "认知觉醒", author: ["周岭"], category: "自我管理", status: "在读", start: "2026/05/22" }),
+  book({ name: "精力管理", author: ["吉姆·洛尔"], category: "自我管理", status: "读完", start: "2024-08-13" })
+];
+check("按阅读年份搜索（YYYY/MM/DD）", filterBooks(yearBooks, "2026", "all").map((b) => b.name).join() === "认知觉醒");
+check("按阅读年份搜索（YYYY-MM-DD）", filterBooks(yearBooks, "2024", "all").map((b) => b.name).join() === "精力管理");
 
 console.log("摘抄筛选");
 const excerpts: Excerpt[] = [
@@ -240,6 +248,39 @@ const savedCard = { topic: "主题", initial: "初理解", kid: "讲给孩子", 
 check("思考草稿与已保存完全一致不算未保存草稿", isThinkingDraftDirty({ ...savedCard }, savedCard) === false);
 check("思考草稿改了一个字段即视为未保存草稿", isThinkingDraftDirty({ ...savedCard, analogy: "新类比" }, savedCard) === true);
 check("空白差异也会被识别为草稿改动", isThinkingDraftDirty({ ...savedCard, topic: "主题 " }, savedCard) === true);
+
+console.log("阅读年份提取与 v4 五星评分（0.5 步进）");
+check("YYYY/MM/DD 提取年份", extractReadingYear("2026/05/22") === "2026");
+check("YYYY-MM-DD 提取年份", extractReadingYear("2024-08-13") === "2024");
+check("首尾空白容忍", extractReadingYear("  2020-1-2  ") === "2020");
+check("空值与缺失返回 null", extractReadingYear(undefined) === null && extractReadingYear(null) === null && extractReadingYear("") === null);
+check("非日期字符串返回 null", extractReadingYear("abc") === null && extractReadingYear("26/05") === null);
+
+const noScore = computeStarRatings(undefined);
+check("未评分标记且 5 颗星均为空", noScore.hasScore === false && noScore.fills.length === 5 && noScore.fills.every((p) => p === 0));
+check("null / 空串 / 非数字均视为未评分", computeStarRatings(null).hasScore === false && computeStarRatings("").hasScore === false && computeStarRatings("abc").hasScore === false);
+
+const four = computeStarRatings(4);
+check("整数 4 分：4 满星 + 末星空，展示 4", four.hasScore && four.effective === 4 && four.displayScore === "4" && four.fills.join() === "100,100,100,100,0");
+const threeHalf = computeStarRatings(3.5);
+check("3.5 分：3 满星 + 第 4 颗半星（50%）", threeHalf.effective === 3.5 && threeHalf.displayScore === "3.5" && threeHalf.fills.join() === "100,100,100,50,0");
+const threeEight = computeStarRatings(3.8);
+check("3.8 分按 0.5 步进显示 4 星，分值仍展示 3.8", threeEight.effective === 4 && threeEight.displayScore === "3.8" && threeEight.fills.join() === "100,100,100,100,0");
+const fourEight = computeStarRatings("4.8");
+check("字符串 4.8 分按 0.5 步进显示 5 星，分值仍展示 4.8", fourEight.effective === 5 && fourEight.displayScore === "4.8" && fourEight.fills.join() === "100,100,100,100,100");
+const threeTwo = computeStarRatings(3.2);
+check("3.2 分按 0.5 步进落到 3 星", threeTwo.effective === 3 && threeTwo.fills.join() === "100,100,100,0,0");
+const threeThree = computeStarRatings(3.3);
+check("3.3 分按 0.5 步进落到 3.5 星（半星）", threeThree.effective === 3.5 && threeThree.fills.join() === "100,100,100,50,0");
+const zeroScore = computeStarRatings(0);
+check("0 分仍是有评分：5 颗星空底", zeroScore.hasScore && zeroScore.effective === 0 && zeroScore.displayScore === "0" && zeroScore.fills.every((p) => p === 0));
+const clampedHigh = computeStarRatings(7);
+check("超过 5 分钳制到 5 星", clampedHigh.effective === 5 && clampedHigh.raw === 5 && clampedHigh.displayScore === "5");
+const clampedLow = computeStarRatings(-2);
+check("负分钳制到 0 星", clampedLow.effective === 0 && clampedLow.raw === 0 && clampedLow.displayScore === "0");
+check("4.0 分展示为整数 4", computeStarRatings(4.0).displayScore === "4");
+check("3.50 分去尾零展示 3.5", computeStarRatings(3.5).displayScore === "3.5");
+check("评分组件固定 5 颗星槽位", four.fills.length === 5 && fourEight.fills.length === 5);
 
 console.log("");
 if (failures > 0) {
