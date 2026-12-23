@@ -3,6 +3,7 @@ import type ZhaiZhaiPlugin from "../main";
 import { ZHAIZHAI_VIEW_TYPE, type Book, type Excerpt, type ZhaiZhaiViewMode } from "../types";
 import { applyActionLayout, button, iconButton, iconSpan, row, section, text } from "../utils/dom";
 import { EMPTY_THINKING_CARD, THINKING_FIELDS, type ThinkingCard } from "../utils/thinking-card";
+import type { CoachReview } from "../utils/coach-review";
 import { BookFormModal } from "./book-form-modal";
 import { ExcerptFormModal } from "./excerpt-form-modal";
 
@@ -10,6 +11,16 @@ interface FilterFocusTarget {
   selector: string;
   value: string;
   caret: number;
+}
+
+/** 章节为 0 视为未填，不显示「第0章」。 */
+function excerptPlaceLabel(excerpt: Excerpt): string {
+  const chapter =
+    excerpt.chapter !== undefined && excerpt.chapter !== null && excerpt.chapter !== 0
+      ? `第${excerpt.chapter}章`
+      : "";
+  const page = excerpt.page !== undefined && excerpt.page !== null ? `第${excerpt.page}页` : "";
+  return [chapter, page].filter(Boolean).join("，");
 }
 
 /** 摘摘侧边栏：书单 → 书籍详情 / 全部摘抄 / 摘抄详情（思考卡片在详情里编辑）。 */
@@ -31,6 +42,8 @@ export class ZhaiZhaiSidebarView extends ItemView {
   private thinkingDrafts = new Map<string, ThinkingCard>();
   /** 已发起加载的摘抄（避免重复读文件）。 */
   private thinkingLoading = new Set<string>();
+  /** 摘抄正文里已落盘的教练点评（null 表示读过但没有）。 */
+  private coachReviews = new Map<string, CoachReview | null>();
   /** 摘抄编辑（quote / insight）的草稿。 */
   private excerptDrafts = new Map<string, { quote: string; insight: string }>();
   /** AI 教练建议的状态（关联到具体摘抄路径，类比与点评独立）。 */
@@ -40,7 +53,6 @@ export class ZhaiZhaiSidebarView extends ItemView {
     analogies: null as string[] | null,
     analogyError: null as string | null,
     reviewBusy: false,
-    review: null as string | null,
     reviewError: null as string | null
   };
 
@@ -197,7 +209,6 @@ export class ZhaiZhaiSidebarView extends ItemView {
 
     const header = row(root, "zz-header zz-header-divider");
     this.renderBrand(header, "book-open", "摘摘", "阅读 · 摘抄 · 思考");
-    iconButton(header, "刷新", "refresh-cw", () => this.render());
 
     const content = root.createDiv({ cls: "zz-home-content" });
 
@@ -288,7 +299,6 @@ export class ZhaiZhaiSidebarView extends ItemView {
     if (book.status) {
       statusPill(titleWrap, book.status);
     }
-    iconButton(header, "刷新", "refresh-cw", () => this.render());
 
     const content = root.createDiv({ cls: "zz-content" });
 
@@ -343,7 +353,6 @@ export class ZhaiZhaiSidebarView extends ItemView {
     const titleWrap = header.createDiv({ cls: "zz-header-title-wrap" });
     text(titleWrap, "全部摘抄", "zz-header-title");
     text(titleWrap, `${excerpts.length} 张卡片`, "zz-muted");
-    iconButton(header, "刷新", "refresh-cw", () => this.render());
 
     const filterRow = row(root, "zz-filter-row zz-actions-pad");
     iconSpan(filterRow, "search");
@@ -403,8 +412,7 @@ export class ZhaiZhaiSidebarView extends ItemView {
       }
     });
     const titleWrap = header.createDiv({ cls: "zz-header-title-wrap" });
-    text(titleWrap, sourceBook?.name ?? "摘抄详情", "zz-header-title");
-    iconButton(header, "刷新", "refresh-cw", () => this.render());
+    text(titleWrap, "摘抄详情", "zz-header-title");
 
     const content = root.createDiv({ cls: "zz-content" });
 
@@ -419,7 +427,11 @@ export class ZhaiZhaiSidebarView extends ItemView {
     if (sourceBook) {
       const bookRow = row(infoHead, "zz-book-link-row");
       iconSpan(bookRow, "book-open");
-      const link = bookRow.createEl("button", { text: sourceBook.name, cls: "zz-book-link" });
+      const link = bookRow.createEl("button", {
+        text: sourceBook.name,
+        cls: "zz-book-link",
+        attr: { "aria-label": `打开《${sourceBook.name}》`, title: sourceBook.name },
+      });
       link.addEventListener("click", () => {
         this.selectedBookKey = sourceBook.bookKey;
         this.mode = "book-detail";
@@ -431,18 +443,17 @@ export class ZhaiZhaiSidebarView extends ItemView {
     }
     const tagWrap = row(infoHead, "zz-excerpt-head-right");
     for (const tag of excerpt.tags ?? []) {
-      text(tagWrap, `# ${tag}`, "zz-tag");
+      text(tagWrap, tag.replace(/^#\s*/, ""), "zz-tag");
     }
 
-    // 原文（完整显示，不截断）
+    // 原文（完整显示，不截断）；与书名/标签行之间用分割线隔开
     if (excerpt.quote) {
-      text(infoCard, excerpt.quote, "zz-quote");
+      infoCard.createDiv({ cls: "zz-excerpt-divider" });
+      text(infoCard, excerpt.quote, "zz-quote zz-quote-hero");
     }
 
     // 元信息：左下章节页码，右下创建日期
-    const chapter = excerpt.chapter !== undefined && excerpt.chapter !== null ? `第${excerpt.chapter}章` : "";
-    const page = excerpt.page !== undefined && excerpt.page !== null ? `第${excerpt.page}页` : "";
-    const meta = [chapter, page].filter(Boolean).join("，");
+    const meta = excerptPlaceLabel(excerpt);
     const date = excerpt.created ?? "";
     if (meta || date) {
       const foot = row(infoCard, "zz-excerpt-foot");
@@ -463,22 +474,27 @@ export class ZhaiZhaiSidebarView extends ItemView {
     iconSpan(titleGroup, "brain");
     text(titleGroup, "思考卡片", "zz-thinking-title");
     const editing = this.editingThinkingPath === excerpt.path;
-    const editBtn = thinkingHead.createEl("button", { cls: "zz-edit-btn" });
-    setIcon(editBtn, editing ? "x" : "pencil");
-    editBtn.appendText(editing ? "取消" : "编辑");
+    const editBtn = thinkingHead.createEl("button", {
+      cls: "zz-ai-icon-btn",
+      attr: {
+        "aria-label": editing ? "取消编辑" : "编辑思考卡片",
+        title: editing ? "取消编辑" : "编辑思考卡片",
+      },
+    });
+    setIcon(editBtn, editing ? "x" : "pen-line");
+    if (editing) editBtn.addClass("is-active");
     editBtn.addEventListener("click", () => {
       this.editingThinkingPath = editing ? null : excerpt.path;
       this.render();
     });
 
     const draft = this.thinkingDrafts.get(excerpt.path);
+    if (!draft || !this.coachReviews.has(excerpt.path)) {
+      this.loadThinkingDraft(excerpt);
+    }
     if (!draft) {
       text(thinkingCard, "加载中…", "zz-muted");
-      this.loadThinkingDraft(excerpt);
-      return;
-    }
-
-    if (editing) {
+    } else if (editing) {
       this.renderThinkingFields(thinkingCard, excerpt, draft);
       const thinkingActions = row(thinkingCard, "zz-actions");
       applyActionLayout(thinkingActions);
@@ -491,52 +507,46 @@ export class ZhaiZhaiSidebarView extends ItemView {
     this.renderCoachReview(content, excerpt);
   }
 
-  /** 展示态：结论置顶 + 一句话主题 + 思考路径。 */
+  /** 展示态：思考路径在前，最终解释落在最底；主题在标题旁。 */
   private renderThinkingDisplay(parent: HTMLElement, draft: ThinkingCard): void {
     const final = draft.final.trim();
-    const topic = draft.topic.trim();
     const steps = THINKING_FIELDS
       .filter((field) => field.key !== "topic" && field.key !== "final")
       .map((field) => ({ label: field.label, value: draft[field.key].trim() }))
       .filter((step) => step.value !== "");
 
-    const hasContent = final !== "" || topic !== "" || steps.length > 0;
+    const hasContent = final !== "" || draft.topic.trim() !== "" || steps.length > 0;
 
     if (!hasContent) {
-      text(parent, "这张卡片还没有思考内容，点右上角「编辑」开始写。", "zz-muted");
+      text(parent, "这张卡片还没有思考内容，点右上角铅笔开始写。", "zz-muted");
       return;
     }
 
-    // 最终解释卡
-    const finalCard = parent.createDiv({ cls: "zz-final-card" });
+    const topic = draft.topic.trim();
+    if (topic) {
+      text(parent, topic, "zz-topic-caption");
+    }
+
+    if (steps.length > 0) {
+      const path = parent.createDiv({ cls: "zz-path" });
+      for (const step of steps) {
+        const node = row(path, "zz-path-node");
+        const rail = node.createDiv({ cls: "zz-path-rail" });
+        rail.createDiv({ cls: "zz-path-dot" });
+        const body = node.createDiv({ cls: "zz-path-body" });
+        text(body, step.label, "zz-path-label");
+        text(body, step.value, "zz-path-content");
+      }
+    }
+
     if (final !== "") {
+      const finalCard = parent.createDiv({ cls: "zz-final-card" });
       const labelRow = row(finalCard, "zz-final-label");
       iconSpan(labelRow, "circle-check");
       text(labelRow, "最终解释", "zz-final-label-text");
       text(finalCard, final, "zz-final-content");
     } else {
-      text(finalCard, "还没写下最终解释，点「编辑」补充。", "zz-muted");
-    }
-
-    // 主题行
-    if (topic !== "") {
-      const topicRow = row(parent, "zz-topic-row");
-      iconSpan(topicRow, "lightbulb");
-      text(topicRow, `主题：${topic}`, "zz-topic-text");
-    }
-
-    // 思考路径
-    if (steps.length > 0) {
-      const pathTitle = row(parent, "zz-path-title");
-      text(pathTitle, "思考路径", "zz-path-title-text");
-      parent.createDiv({ cls: "zz-path-divider" });
-      for (const step of steps) {
-        const node = row(parent, "zz-path-node");
-        node.createDiv({ cls: "zz-path-dot" });
-        const body = node.createDiv({ cls: "zz-path-body" });
-        text(body, step.label, "zz-path-label");
-        text(body, step.value, "zz-path-content");
-      }
+      text(parent, "还没写下最终解释，点右上角铅笔补充。", "zz-muted");
     }
   }
 
@@ -576,9 +586,7 @@ export class ZhaiZhaiSidebarView extends ItemView {
       text(card, `✦ ${excerpt.insight}`, "zz-insight");
     }
 
-    const chapter = excerpt.chapter !== undefined && excerpt.chapter !== null ? `第${excerpt.chapter}章` : "";
-    const page = excerpt.page !== undefined && excerpt.page !== null ? `第${excerpt.page}页` : "";
-    const meta = [chapter, page].filter(Boolean).join("，");
+    const meta = excerptPlaceLabel(excerpt);
     if (meta) {
       const foot = row(card, "zz-excerpt-foot");
       text(foot, meta, "zz-meta");
@@ -609,14 +617,20 @@ export class ZhaiZhaiSidebarView extends ItemView {
   private loadThinkingDraft(excerpt: Excerpt): void {
     if (this.thinkingLoading.has(excerpt.path)) return;
     this.thinkingLoading.add(excerpt.path);
-    void this.plugin.excerpts.readThinkingCard(excerpt.file).then((card) => {
+    void this.plugin.excerpts.readExcerptNotes(excerpt.file).then(({ thinking, review }) => {
       if (!this.thinkingDrafts.has(excerpt.path)) {
-        this.thinkingDrafts.set(excerpt.path, card);
+        this.thinkingDrafts.set(excerpt.path, thinking);
+      }
+      if (!this.coachReviews.has(excerpt.path)) {
+        this.coachReviews.set(excerpt.path, review);
       }
     }).catch((error) => {
       new Notice(`思考卡片加载失败：${error instanceof Error ? error.message : String(error)}`);
       if (!this.thinkingDrafts.has(excerpt.path)) {
         this.thinkingDrafts.set(excerpt.path, { ...EMPTY_THINKING_CARD });
+      }
+      if (!this.coachReviews.has(excerpt.path)) {
+        this.coachReviews.set(excerpt.path, null);
       }
     }).finally(() => {
       this.thinkingLoading.delete(excerpt.path);
@@ -740,12 +754,26 @@ export class ZhaiZhaiSidebarView extends ItemView {
     }
   }
 
-  /** 独立的「教练点评」区块（思考卡片下方，展示态与编辑态均可见）。 */
+  /** 独立的「教练点评」区块；空态收成一行，有内容再展开。 */
   private renderCoachReview(parent: HTMLElement, excerpt: Excerpt): void {
-    const card = section(parent);
+    const active = this.ai.excerptPath === excerpt.path;
+    const busy = active && this.ai.reviewBusy;
+    const error = active ? this.ai.reviewError : null;
+    const persisted = this.coachReviews.get(excerpt.path) ?? null;
+    const expanded = Boolean(busy || error || persisted);
+
+    const card = expanded
+      ? section(parent)
+      : parent.createDiv({ cls: "zz-coach-compact" });
     const head = row(card, "zz-coach-head");
     iconSpan(head, "sparkles");
     text(head, "教练点评", "zz-thinking-title");
+    if (persisted && persisted.score > 0 && !busy) {
+      this.renderStarScore(head, persisted.score);
+    }
+    if (!expanded) {
+      text(head, "点右侧生成", "zz-coach-hint");
+    }
     const btn = head.createEl("button", { cls: "zz-ai-icon-btn", attr: { "aria-label": "AI 点评", title: "AI 点评" } });
     setIcon(btn, "wand-sparkles");
     btn.disabled = this.ai.reviewBusy;
@@ -754,15 +782,48 @@ export class ZhaiZhaiSidebarView extends ItemView {
       void this.requestReview(excerpt, draft);
     });
 
-    const active = this.ai.excerptPath === excerpt.path;
-    if (active && this.ai.reviewBusy) {
+    if (busy) {
       text(card, "AI 思考中…", "zz-muted");
-    } else if (active && this.ai.reviewError) {
-      text(card, this.ai.reviewError, "zz-ai-error-text");
-    } else if (active && this.ai.review) {
-      text(card, this.ai.review, "zz-ai-review-text");
-    } else {
-      text(card, "让 AI 读一遍你的思考，指出盲区和可以再深挖的地方。", "zz-muted");
+    } else if (error) {
+      text(card, error, "zz-ai-error-text");
+    } else if (persisted) {
+      this.renderCoachReviewBody(card, persisted);
+    }
+  }
+
+  private renderStarScore(parent: HTMLElement, score: number): void {
+    const wrap = parent.createDiv({
+      cls: "zz-star-row",
+      attr: { "aria-label": `评分 ${score} 分` },
+    });
+    const halves = Math.round(score * 2);
+    for (let i = 0; i < 5; i += 1) {
+      const left = halves - i * 2;
+      const star = wrap.createSpan({
+        cls: left >= 2 ? "zz-star is-filled" : left === 1 ? "zz-star is-half" : "zz-star is-empty",
+      });
+      setIcon(star, left === 1 ? "star-half" : "star");
+    }
+  }
+
+  private renderCoachReviewBody(parent: HTMLElement, review: CoachReview): void {
+    if (review.praise) {
+      const block = parent.createDiv({ cls: "zz-review-block" });
+      text(block, "亮点", "zz-review-label");
+      text(block, review.praise, "zz-ai-review-text");
+    }
+    if (review.gaps) {
+      const block = parent.createDiv({ cls: "zz-review-block" });
+      text(block, "可再深挖", "zz-review-label");
+      text(block, review.gaps, "zz-ai-review-text");
+    }
+    if (review.questions.length > 0) {
+      const block = parent.createDiv({ cls: "zz-review-block" });
+      text(block, "可以想想", "zz-review-label");
+      const list = block.createEl("ul", { cls: "zz-review-questions" });
+      for (const question of review.questions) {
+        list.createEl("li", { text: question });
+      }
     }
   }
 
@@ -796,16 +857,16 @@ export class ZhaiZhaiSidebarView extends ItemView {
     const bookName = this.plugin.books.getBookByKey(excerpt.bookKey ?? "")?.name ?? "";
     this.ai.excerptPath = excerpt.path;
     this.ai.reviewBusy = true;
-    this.ai.review = null;
     this.ai.reviewError = null;
     this.render();
     try {
       const review = await this.plugin.thinkingAi.review(
         this.plugin.settings.aiModel, bookName, excerpt.quote ?? "", draft
       );
-      if (this.ai.excerptPath === excerpt.path) {
-        this.ai.review = review;
-      }
+      if (this.ai.excerptPath !== excerpt.path) return;
+      await this.plugin.excerpts.writeCoachReview(excerpt.file, review);
+      this.coachReviews.set(excerpt.path, review);
+      new Notice("点评已写入笔记");
     } catch (error) {
       if (this.ai.excerptPath === excerpt.path) {
         this.ai.reviewError = error instanceof Error ? error.message : String(error);

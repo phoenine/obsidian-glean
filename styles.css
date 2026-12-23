@@ -310,6 +310,10 @@
   border-color: var(--zz-border);
 }
 
+.zz-btn:active {
+  transform: scale(0.97);
+}
+
 .zz-btn-primary {
   background: var(--zz-accent);
   border-color: var(--zz-accent);
@@ -767,7 +771,7 @@
 
 .zz-tag {
   background: color-mix(in srgb, var(--interactive-accent) 12%, var(--background-primary));
-  border: 1px solid color-mix(in srgb, var(--interactive-accent) 26%, transparent);
+  border: 1px solid color-mix(in srgb, var(--interactive-accent) 48%, transparent);
   border-radius: 6px;
   color: var(--interactive-accent);
   flex: 0 0 auto;
@@ -793,6 +797,12 @@
   white-space: nowrap;
 }
 
+.zz-excerpt-divider {
+  background: var(--zz-border-soft);
+  height: 1px;
+  width: 100%;
+}
+
 .zz-quote {
   color: var(--text-normal);
   font-size: 15px;
@@ -800,6 +810,14 @@
   line-height: 1.7;
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+.zz-quote-hero {
+  border-left: 2px solid var(--interactive-accent);
+  font-size: 16.5px;
+  font-weight: 700;
+  line-height: 1.8;
+  padding: 2px 0 2px 12px;
 }
 
 .zz-quote-clamp {
@@ -824,9 +842,9 @@
 
 .zz-insight {
   color: var(--zz-insight);
-  font-size: 13px;
-  font-weight: 650;
-  line-height: 1.6;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.65;
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -876,24 +894,39 @@
 /* ===== 摘抄详情 ===== */
 
 .zz-book-link-row {
-  gap: 8px;
-  margin-bottom: 2px;
+  flex: 1;
+  gap: 5px;
+  min-width: 0;
+}
+
+.zz-book-link-row .zz-icon {
+  color: var(--text-muted);
+}
+
+.zz-book-link-row .zz-icon svg {
+  height: 12px;
+  width: 12px;
 }
 
 .zz-book-link {
   background: transparent !important;
   border: none;
   box-shadow: none !important;
-  color: var(--interactive-accent);
+  color: var(--text-muted);
   cursor: pointer;
-  font-size: 13px;
-  font-weight: 650;
+  font-size: 11.5px;
+  font-weight: 550;
   line-height: 1.4;
+  min-width: 0;
+  overflow: hidden;
   padding: 0;
   text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .zz-book-link:hover {
+  color: var(--interactive-accent);
   text-decoration: underline;
 }
 
@@ -961,7 +994,24 @@
 }
 
 .zz-thinking-title-group {
+  flex: 1;
   gap: 8px;
+  min-width: 0;
+}
+
+.zz-topic-caption {
+  align-self: flex-start;
+  background: color-mix(in srgb, var(--text-muted) 10%, var(--background-primary));
+  border: 1px solid color-mix(in srgb, var(--text-muted) 22%, transparent);
+  border-radius: 6px;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 550;
+  line-height: 1.45;
+  max-width: 100%;
+  padding: 5px 8px;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 .zz-thinking-title {
@@ -971,26 +1021,6 @@
 }
 
 /* ===== 思考卡片 · 展示态 ===== */
-
-.zz-edit-btn {
-  align-items: center;
-  background: var(--zz-bg-soft);
-  border: none;
-  border-radius: 8px;
-  color: var(--interactive-accent);
-  cursor: pointer;
-  display: inline-flex;
-  flex: 0 0 auto;
-  font-size: 11px;
-  font-weight: 600;
-  gap: 4px;
-  padding: 4px 10px;
-  transition: background 120ms ease, filter 120ms ease, transform 120ms ease;
-}
-
-.zz-edit-btn:hover {
-  background: color-mix(in srgb, var(--interactive-accent) 14%, var(--background-secondary));
-}
 
 .zz-final-card {
   background: color-mix(in srgb, var(--interactive-accent) 10%, var(--background-secondary));
@@ -1052,9 +1082,23 @@
   width: 100%;
 }
 
-.zz-path-node {
-  align-items: flex-start;
+.zz-path {
+  display: flex;
+  flex-direction: column;
   gap: 10px;
+}
+
+.zz-path-node {
+  align-items: stretch;
+  gap: 10px;
+}
+
+.zz-path-rail {
+  align-items: center;
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  width: 8px;
 }
 
 .zz-path-dot {
@@ -1064,6 +1108,14 @@
   height: 8px;
   margin-top: 4px;
   width: 8px;
+}
+
+.zz-path-node:not(:last-child) .zz-path-rail::after {
+  background: color-mix(in srgb, var(--interactive-accent) 32%, transparent);
+  content: "";
+  flex: 1;
+  min-height: 10px;
+  width: 1px;
 }
 
 .zz-path-body {
@@ -1156,11 +1208,105 @@
 
 .zz-coach-head {
   gap: 8px;
-  justify-content: space-between;
 }
 
-.zz-coach-head .zz-thinking-title {
+.zz-coach-head .zz-ai-icon-btn {
+  margin-left: auto;
+}
+
+.zz-star-row {
+  align-items: center;
+  display: inline-flex;
+  flex: 0 0 auto;
+  gap: 1px;
+}
+
+.zz-star {
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+
+.zz-star svg {
+  height: 13px;
+  width: 13px;
+}
+
+.zz-star.is-filled {
+  color: var(--interactive-accent);
+}
+
+.zz-star.is-filled svg {
+  fill: currentColor;
+}
+
+.zz-star.is-half {
+  color: var(--interactive-accent);
+}
+
+.zz-star.is-empty {
+  color: var(--text-faint);
+}
+
+.zz-review-block {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.zz-review-label {
+  align-self: flex-start;
+  border-bottom: 1px solid color-mix(in srgb, var(--interactive-accent) 70%, transparent);
+  color: var(--interactive-accent);
+  display: inline-block;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 1;
+  padding-bottom: 1px;
+  width: fit-content;
+}
+
+.zz-review-questions {
+  color: var(--text-normal);
+  display: flex;
+  flex-direction: column;
+  font-size: 12.5px;
+  gap: 6px;
+  line-height: 1.55;
+  list-style: disc;
+  margin: 0;
+  padding-left: 1.1em;
+}
+
+.zz-review-questions li {
+  padding-left: 2px;
+}
+
+.zz-coach-compact {
+  align-items: center;
+  background: var(--background-primary);
+  border: 1px solid var(--zz-border-soft);
+  border-radius: var(--zz-radius);
+  display: flex;
+  padding: 10px 14px;
+}
+
+.zz-coach-compact .zz-coach-head {
   flex: 1;
+  min-width: 0;
+  width: 100%;
+}
+
+.zz-coach-hint {
+  color: var(--text-faint);
+  flex: 1;
+  font-size: 11.5px;
+  font-weight: 450;
+  min-width: 0;
+  overflow: hidden;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .zz-ai-panel {
@@ -1356,6 +1502,8 @@
   --zz-form-muted: #6f7d70;
   --zz-form-surface: #fafcf8;
   --zz-form-text: #18361d;
+  --zz-radius: 8px;
+  --zz-radius-sm: 8px;
   --interactive-accent: var(--zz-accent);
   font-family: "Noto Sans SC", "PingFang SC", var(--font-interface);
 }
@@ -1454,6 +1602,10 @@
   padding-top: 2px;
 }
 
+.zhaizhai-modal .setting-item-description:empty {
+  display: none;
+}
+
 .zhaizhai-modal .setting-item-control > input,
 .zhaizhai-modal .setting-item-control > select,
 .zhaizhai-modal .setting-item-control > textarea {
@@ -1489,52 +1641,105 @@
 }
 
 .zz-modal-actions {
-  background: color-mix(in srgb, var(--zz-form-bg) 94%, transparent);
-  border-top: 1px solid var(--zz-border-soft);
+  background: var(--zz-form-bg);
   bottom: 0;
   display: flex;
   gap: 10px;
-  margin-top: 4px;
-  padding: 14px 0 2px;
+  margin-top: 12px;
+  padding: 4px 0 2px;
   position: sticky;
   z-index: 4;
 }
 
-.zz-modal-btn {
+.zz-capture-form .zz-modal-actions button {
+  flex: 1;
+}
+
+.zhaizhai-modal:has(.zz-capture-form) .modal-title {
+  border-bottom: 1px solid var(--zz-border-soft);
+  margin-bottom: 12px;
+  padding: 2px 2px 12px;
+}
+
+.zz-capture-form .zz-form-section {
+  margin-bottom: 0;
+  padding-bottom: 14px;
+}
+
+.zz-capture-form .zz-form-section > :last-child {
+  padding-bottom: 12px;
+}
+
+.zz-capture-form .setting-item {
+  border-bottom: none;
+}
+
+.zz-capture-form .setting-item:first-child {
+  border-bottom: 1px solid var(--zz-border-soft);
+}
+
+.zz-form-pair {
   align-items: center;
+  display: grid;
+  gap: 10px 16px;
+  grid-template-columns: 1fr 1fr;
+  padding: 10px 0;
+}
+
+.zz-capture-form .setting-item + .zz-form-pair,
+.zz-capture-form .zz-form-pair + .zz-form-pair,
+.zz-capture-form .zz-form-pair + .setting-item {
+  border-top: 1px solid var(--zz-border-soft);
+}
+
+.zz-form-inline {
+  align-items: center;
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+}
+
+.zz-form-inline-label {
+  color: var(--zz-form-text);
+  flex: 0 0 auto;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+}
+
+.zz-form-inline > input,
+.zz-form-inline > select {
+  background: var(--background-primary);
   border: 1px solid var(--zz-border-soft);
   border-radius: 8px;
   box-shadow: none;
-  cursor: pointer;
-  display: inline-flex;
-  flex: 1;
-  font-size: 13px;
-  font-weight: 600;
-  justify-content: center;
-  min-height: 38px;
-  padding: 8px 12px;
-  transition: background 140ms ease, border-color 140ms ease;
-}
-
-.zz-modal-btn-secondary {
-  background: var(--zz-form-surface);
+  box-sizing: border-box;
   color: var(--zz-form-text);
+  flex: 1;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 19px;
+  max-width: none;
+  min-height: 36px;
+  min-width: 0;
+  padding: 8px 10px;
+  width: 100%;
 }
 
-.zz-modal-btn-secondary:hover {
-  background: color-mix(in srgb, var(--zz-accent) 7%, var(--zz-form-surface));
-  border-color: var(--zz-accent);
+.zz-form-inline > input[type="number"] {
+  appearance: textfield;
+  font-variant-numeric: tabular-nums;
 }
 
-.zz-modal-btn-primary {
-  background: var(--zz-accent);
-  border-color: var(--zz-accent);
-  color: #fff;
+.zz-form-inline > input[type="number"]::-webkit-inner-spin-button,
+.zz-form-inline > input[type="number"]::-webkit-outer-spin-button {
+  appearance: none;
 }
 
-.zz-modal-btn-primary:hover {
-  background: color-mix(in srgb, var(--zz-accent) 88%, #000);
-  border-color: color-mix(in srgb, var(--zz-accent) 88%, #000);
+@media (max-width: 420px) {
+  .zz-form-pair {
+    grid-template-columns: 1fr;
+  }
 }
 
 /* ===== 设置页 ===== */

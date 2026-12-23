@@ -10,6 +10,7 @@ import {
   serializeThinkingCard,
   type ThinkingCard
 } from "../utils/thinking-card";
+import { parseCoachReview, replaceCoachReview, type CoachReview } from "../utils/coach-review";
 
 const EXCERPT_FIELD_ORDER = ["created", "book_key", "quote", "book", "insight", "chapter", "page", "tags", "mood"] as const;
 
@@ -83,13 +84,27 @@ export class ExcerptService {
 
   /** 读取摘抄笔记正文中的思考卡片（未填写任何区块返回空卡）。 */
   async readThinkingCard(file: TFile): Promise<ThinkingCard> {
-    const content = await this.app.vault.read(file);
-    return parseThinkingCard(content) ?? { ...EMPTY_THINKING_CARD };
+    const { thinking } = await this.readExcerptNotes(file);
+    return thinking;
   }
 
-  /** 把思考卡片写回摘抄笔记正文（保留 frontmatter）。 */
+  /** 一次读出思考卡片与文末教练点评。 */
+  async readExcerptNotes(file: TFile): Promise<{ thinking: ThinkingCard; review: CoachReview | null }> {
+    const content = await this.app.vault.read(file);
+    return {
+      thinking: parseThinkingCard(content) ?? { ...EMPTY_THINKING_CARD },
+      review: parseCoachReview(content)
+    };
+  }
+
+  /** 把思考卡片写回摘抄笔记正文（保留 frontmatter 与文末教练点评）。 */
   async writeThinkingCard(file: TFile, card: ThinkingCard): Promise<void> {
     await this.app.vault.process(file, (data) => replaceThinkingCard(data, card));
+  }
+
+  /** 把教练点评写到摘抄笔记最下方的 quote callout（已有则替换）。 */
+  async writeCoachReview(file: TFile, review: CoachReview): Promise<void> {
+    await this.app.vault.process(file, (data) => replaceCoachReview(data, review));
   }
 
   /** 更新摘抄的 quote / insight（写回 frontmatter，保留其他字段与正文）。 */

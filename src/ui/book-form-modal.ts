@@ -3,7 +3,7 @@ import { BOOK_STATUS_OPTIONS } from "../constants";
 import type ZhaiZhaiPlugin from "../main";
 import type { Book, BookInput } from "../types";
 import { todaySlash } from "../utils/date";
-import { formSection, splitList } from "../utils/form";
+import { formPanel, inlineInput, inlineSelect, pairRow, splitList } from "../utils/form";
 
 /** 新建 / 编辑书籍的表单。 */
 export class BookFormModal extends Modal {
@@ -16,7 +16,6 @@ export class BookFormModal extends Modal {
   private statusEl: HTMLSelectElement = document.createElement("select");
   private startEl: HTMLInputElement = document.createElement("input");
   private coverEl: HTMLInputElement = document.createElement("input");
-  private keyEl: HTMLInputElement = document.createElement("input");
 
   constructor(
     private plugin: ZhaiZhaiPlugin,
@@ -30,109 +29,63 @@ export class BookFormModal extends Modal {
     const { contentEl } = this;
     contentEl.empty();
     this.modalEl.addClass("zhaizhai-modal");
+    contentEl.addClass("zz-capture-form");
     const existing = this.existing;
+    const panel = formPanel(contentEl);
 
-    const basicSection = formSection(contentEl, "基本信息", "记录书名、作者与内容简介");
-
-    new Setting(basicSection)
+    new Setting(panel)
       .setName("书名")
-      .setDesc(existing ? "修改书名不会重命名笔记文件。" : "必填，自动包裹《》。")
       .addText((text) => {
         this.nameEl = text.inputEl;
-        text.setValue(existing?.name ?? "").setPlaceholder("如：认知觉醒");
+        text.setValue(existing?.name ?? "").setPlaceholder(existing ? "修改书名不会重命名笔记文件" : "如：认知觉醒");
       });
 
-    new Setting(basicSection)
-      .setName("作者")
-      .setDesc("多位作者用逗号分隔。")
-      .addText((text) => {
-        this.authorEl = text.inputEl;
-        text.setValue(existing?.author.join(",") ?? "").setPlaceholder("如：周岭, 张三");
-      });
-
-    new Setting(basicSection)
+    new Setting(panel)
       .setName("简介")
       .addTextArea((text) => {
         this.descEl = text.inputEl;
         text.setValue(existing?.description ?? "");
         text.inputEl.rows = 3;
+        text.inputEl.addClass("zz-textarea-compact");
         text.inputEl.placeholder = "一句话介绍这本书";
       });
 
-    new Setting(basicSection)
-      .setName("分类")
-      .addText((text) => {
-        this.categoryEl = text.inputEl;
-        text.setValue(existing?.category ?? "").setPlaceholder("如：自我管理");
-      });
+    const authorRow = pairRow(panel);
+    this.authorEl = inlineInput(authorRow, "作者", "多位作者用逗号分隔");
+    this.authorEl.value = existing?.author.join(",") ?? "";
+    this.categoryEl = inlineInput(authorRow, "分类", "如：自我管理");
+    this.categoryEl.value = existing?.category ?? "";
 
-    const readingSection = formSection(contentEl, "阅读信息", "管理阅读状态、评分与来源");
+    const catalogRow = pairRow(panel);
+    this.scoreEl = inlineInput(catalogRow, "评分", "0–5");
+    this.scoreEl.type = "number";
+    this.scoreEl.min = "0";
+    this.scoreEl.max = "5";
+    this.scoreEl.step = "0.1";
+    this.scoreEl.value = existing?.score !== undefined ? String(existing.score) : "";
+    this.statusEl = inlineSelect(catalogRow, "状态");
+    for (const option of BOOK_STATUS_OPTIONS) {
+      this.statusEl.createEl("option", { text: option, attr: { value: option } });
+    }
+    this.statusEl.value = existing?.status ?? this.plugin.settings.defaultStatus;
 
-    new Setting(readingSection)
-      .setName("评分")
-      .setDesc("0 – 5，可带一位小数。")
-      .addText((text) => {
-        this.scoreEl = text.inputEl;
-        this.scoreEl.type = "number";
-        this.scoreEl.min = "0";
-        this.scoreEl.max = "5";
-        this.scoreEl.step = "0.1";
-        text.setValue(existing?.score !== undefined ? String(existing.score) : "");
-      });
+    const readingRow = pairRow(panel);
+    this.sourceEl = inlineInput(readingRow, "来源", "如：Kindle");
+    this.sourceEl.value = existing?.source.join(",") ?? "";
+    this.startEl = inlineInput(readingRow, "开始", "YYYY/MM/DD");
+    this.startEl.value = existing?.start ?? todaySlash();
 
-    new Setting(readingSection)
-      .setName("来源")
-      .setDesc("多个来源用逗号分隔。")
-      .addText((text) => {
-        this.sourceEl = text.inputEl;
-        text.setValue(existing?.source.join(",") ?? "").setPlaceholder("如：IPAD, Kindle");
-      });
-
-    new Setting(readingSection)
-      .setName("状态")
-      .addDropdown((dropdown) => {
-        this.statusEl = dropdown.selectEl;
-        for (const option of BOOK_STATUS_OPTIONS) {
-          dropdown.addOption(option, option);
-        }
-        dropdown.setValue(existing?.status ?? this.plugin.settings.defaultStatus);
-      });
-
-    new Setting(readingSection)
-      .setName("开始阅读")
-      .setDesc("格式 YYYY/MM/DD，默认今天。")
-      .addText((text) => {
-        this.startEl = text.inputEl;
-        text.setValue(existing?.start ?? todaySlash()).setPlaceholder("2026/05/21");
-      });
-
-    const fileSection = formSection(contentEl, "关联信息", "可选的封面与摘抄关联键");
-
-    new Setting(fileSection)
+    new Setting(panel)
       .setName("封面")
-      .setDesc("封面图片 URL（可选），会展示在侧边栏书籍详情中。")
       .addText((text) => {
         this.coverEl = text.inputEl;
         text.setValue(existing?.cover ?? "").setPlaceholder("https://…");
       });
 
-    new Setting(fileSection)
-      .setName("book_key")
-      .setDesc("用于关联摘抄卡片，留空自动生成 32 位唯一键。")
-      .addText((text) => {
-        this.keyEl = text.inputEl;
-        text.setValue(existing?.bookKey ?? "").setPlaceholder("留空自动生成");
-      });
-
     const actions = contentEl.createDiv({ cls: "zz-modal-actions" });
-
-    const cancel = actions.createEl("button", { text: "取消", cls: "zz-modal-btn zz-modal-btn-secondary" });
+    const cancel = actions.createEl("button", { text: "取消" });
     cancel.addEventListener("click", () => this.close());
-
-    const save = actions.createEl("button", {
-      text: this.existing ? "保存修改" : "创建书籍",
-      cls: "zz-modal-btn zz-modal-btn-primary"
-    });
+    const save = actions.createEl("button", { text: existing ? "保存修改" : "创建书籍" });
     save.addEventListener("click", () => void this.save());
   }
 
@@ -147,7 +100,7 @@ export class BookFormModal extends Modal {
       status: this.statusEl.value,
       start: this.startEl.value,
       cover: this.coverEl.value,
-      bookKey: this.keyEl.value
+      bookKey: this.existing?.bookKey ?? ""
     };
     if (!input.name.trim()) {
       new Notice("请输入书名");

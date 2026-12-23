@@ -210,6 +210,31 @@ check("writeThinkingCard 清空旧内容", !updatedContent.includes("刻意练�
 const readUpdated = await excerpts.readThinkingCard(thinkingFile);
 check("写回后可读回新内容", readUpdated.topic === "更新后的主题" && readUpdated.final === "");
 
+console.log("教练点评写入摘抄文末");
+await excerpts.writeCoachReview(thinkingFile, {
+  score: 4,
+  praise: "类比已经落地。",
+  gaps: "知识缺口还可以再具体一点。",
+  questions: ["修补具体是补哪一块？"]
+});
+const reviewedContent = await app.vault.read(thinkingFile);
+includes(reviewedContent, "> [!quote] 教练点评", "点评 callout 标题");
+includes(reviewedContent, "> ★★★★☆", "五档星标");
+includes(reviewedContent, "> **亮点**", "亮点小标题");
+includes(reviewedContent, "> 类比已经落地。", "点评亮点");
+check("点评在思考卡片之后", reviewedContent.indexOf("## 思考卡片") < reviewedContent.indexOf("教练点评"));
+const notes = await excerpts.readExcerptNotes(thinkingFile);
+check("readExcerptNotes 读回分数", notes.review?.score === 4);
+check("readExcerptNotes 读回亮点", notes.review?.praise === "类比已经落地。");
+await excerpts.writeThinkingCard(thinkingFile, {
+  topic: "写思考后点评还在",
+  initial: "", kid: "", gap: "", analogy: "", final: ""
+});
+const afterThinkingWrite = await app.vault.read(thinkingFile);
+includes(afterThinkingWrite, "> [!quote] 教练点评", "更新思考卡片后点评仍在");
+includes(afterThinkingWrite, "> ★★★★☆", "更新思考卡片后星标仍在");
+includes(afterThinkingWrite, "> 写思考后点评还在", "更新思考卡片后主题已改");
+
 // 从真实 KnowledgeOS 骨架文件读取空思考卡
 const realExcerpt = await excerpts.createExcerpt({
   book: newBook!,

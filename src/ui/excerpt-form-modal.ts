@@ -1,7 +1,7 @@
 import { Modal, Notice, Setting } from "obsidian";
 import type ZhaiZhaiPlugin from "../main";
 import type { Book, ExcerptInput } from "../types";
-import { formSection, splitList } from "../utils/form";
+import { formPanel, inlineInput, inlineSelect, pairRow, splitList } from "../utils/form";
 
 /** 新建摘抄的表单：摘抄 + 元数据（思考卡片留待摘抄详情里再填）。 */
 export class ExcerptFormModal extends Modal {
@@ -25,13 +25,12 @@ export class ExcerptFormModal extends Modal {
     const { contentEl } = this;
     contentEl.empty();
     this.modalEl.addClass("zhaizhai-modal");
+    contentEl.addClass("zz-capture-form");
     const books = this.plugin.books.listBooks();
+    const panel = formPanel(contentEl);
 
-    const sourceSection = formSection(contentEl, "摘抄来源", "选择书籍，记录原文和第一反应");
-
-    new Setting(sourceSection)
+    new Setting(panel)
       .setName("书籍")
-      .setDesc("摘抄所属的书籍，必选。")
       .addDropdown((dropdown) => {
         this.bookSelect = dropdown.selectEl;
         if (books.length === 0) {
@@ -45,18 +44,16 @@ export class ExcerptFormModal extends Modal {
         }
       });
 
-    new Setting(sourceSection)
+    new Setting(panel)
       .setName("摘抄内容")
-      .setDesc("书中的原文摘抄，必填。")
       .addTextArea((text) => {
         this.quoteEl = text.inputEl;
         text.inputEl.rows = 4;
         text.inputEl.placeholder = "把书中最打动你的那句话摘抄到这里…";
       });
 
-    new Setting(sourceSection)
+    new Setting(panel)
       .setName("个人感悟")
-      .setDesc("一句话感悟，会显示在摘抄卡片底部。")
       .addTextArea((text) => {
         this.insightEl = text.inputEl;
         text.inputEl.rows = 2;
@@ -64,51 +61,26 @@ export class ExcerptFormModal extends Modal {
         text.inputEl.placeholder = "可选，写下你的第一反应";
       });
 
-    const detailsSection = formSection(contentEl, "补充信息", "为摘抄添加位置与标签");
+    const placeRow = pairRow(panel);
+    this.chapterEl = inlineInput(placeRow, "章节", "4");
+    this.chapterEl.type = "number";
+    this.chapterEl.min = "0";
+    this.pageEl = inlineInput(placeRow, "页码", "23");
+    this.pageEl.type = "number";
+    this.pageEl.min = "0";
 
-    new Setting(detailsSection)
-      .setName("章节")
-      .addText((text) => {
-        this.chapterEl = text.inputEl;
-        this.chapterEl.type = "number";
-        this.chapterEl.min = "0";
-        text.inputEl.placeholder = "可选，如 4";
-      });
-
-    new Setting(detailsSection)
-      .setName("页码")
-      .addText((text) => {
-        this.pageEl = text.inputEl;
-        this.pageEl.type = "number";
-        this.pageEl.min = "0";
-        text.inputEl.placeholder = "可选，如 23";
-      });
-
-    new Setting(detailsSection)
-      .setName("标签")
-      .setDesc("多个标签用逗号分隔。")
-      .addText((text) => {
-        this.tagsEl = text.inputEl;
-        text.inputEl.placeholder = "如：ADHD, 育儿";
-      });
-
-    new Setting(detailsSection)
-      .setName("心情")
-      .addDropdown((dropdown) => {
-        this.moodEl = dropdown.selectEl;
-        dropdown.addOption("", "（无）");
-        for (const mood of this.plugin.settings.moods) {
-          dropdown.addOption(mood, mood);
-        }
-        dropdown.setValue("");
-      });
+    const metaRow = pairRow(panel);
+    this.tagsEl = inlineInput(metaRow, "标签", "ADHD, 育儿");
+    this.moodEl = inlineSelect(metaRow, "心情");
+    this.moodEl.createEl("option", { text: "（无）", attr: { value: "" } });
+    for (const mood of this.plugin.settings.moods) {
+      this.moodEl.createEl("option", { text: mood, attr: { value: mood } });
+    }
 
     const actions = contentEl.createDiv({ cls: "zz-modal-actions" });
-
-    const cancel = actions.createEl("button", { text: "取消", cls: "zz-modal-btn zz-modal-btn-secondary" });
+    const cancel = actions.createEl("button", { text: "取消" });
     cancel.addEventListener("click", () => this.close());
-
-    const save = actions.createEl("button", { text: "保存摘抄", cls: "zz-modal-btn zz-modal-btn-primary" });
+    const save = actions.createEl("button", { text: "保存摘抄" });
     save.addEventListener("click", () => void this.save());
   }
 

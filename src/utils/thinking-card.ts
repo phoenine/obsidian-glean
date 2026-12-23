@@ -117,14 +117,34 @@ export function serializeThinkingCard(card: ThinkingCard): string {
   return `## 思考卡片\n\n---\n\n${blocks.join("\n\n")}\n\n---`;
 }
 
-/** 替换正文中的思考卡片区块（从「## 思考卡片」标题起替换到文件尾；不存在则追加）。 */
+/** 文末「教练点评」callout 的起始下标，避免替换思考卡片时把它吃掉。 */
+function findCoachReviewIndex(content: string): number {
+  const lines = content.split("\n");
+  let offset = 0;
+  for (const line of lines) {
+    if (/^>\s*\[!\w+\]\s*教练点评/.test(line)) return offset;
+    offset += line.length + 1;
+  }
+  return -1;
+}
+
+/** 替换正文中的思考卡片区块；文末「教练点评」callout 予以保留。 */
 export function replaceThinkingCard(content: string, card: ThinkingCard): string {
   const newBlock = serializeThinkingCard(card);
   const headingIndex = content.indexOf("## 思考卡片");
+  const reviewIndex = findCoachReviewIndex(content);
+  const reviewAfterThinking = reviewIndex !== -1 && (headingIndex === -1 || reviewIndex > headingIndex);
+
   if (headingIndex === -1) {
-    return content.replace(/\s*$/, "") + "\n\n" + newBlock + "\n";
+    const prefix = (reviewAfterThinking ? content.slice(0, reviewIndex) : content).replace(/\s*$/, "");
+    const suffix = reviewAfterThinking ? content.slice(reviewIndex).replace(/^\s*/, "") : "";
+    return prefix + "\n\n" + newBlock + (suffix ? "\n\n" + suffix : "\n");
   }
-  return content.slice(0, headingIndex) + newBlock + "\n";
+
+  const thinkingEnd = reviewAfterThinking ? reviewIndex : content.length;
+  const prefix = content.slice(0, headingIndex);
+  const after = content.slice(thinkingEnd).replace(/^\s*/, "");
+  return prefix + newBlock + (after ? "\n\n" + after : "\n");
 }
 
 function trimBlock(lines: string[]): string {
