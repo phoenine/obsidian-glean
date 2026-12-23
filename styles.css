@@ -196,13 +196,38 @@
   min-width: 0;
 }
 
-.zz-brand {
+.zz-workspace .zz-brand {
   align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  box-shadow: none;
+  color: inherit;
   cursor: pointer;
   display: inline-flex;
   flex-shrink: 0;
   gap: 10px;
+  height: auto;
+  padding: 0;
+  text-align: left;
   user-select: none;
+}
+
+.zz-workspace .zz-brand:hover {
+  background: transparent;
+  border-color: transparent;
+}
+
+.zz-workspace .zz-brand:focus-visible {
+  outline: 2px solid var(--zz-accent);
+  outline-offset: 3px;
+}
+
+.zz-brand-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
 }
 
 .zz-brand-logo {
@@ -219,6 +244,7 @@
 
 .zz-brand-title {
   color: var(--zz-text);
+  display: block;
   font-size: 16px;
   font-weight: 700;
   line-height: 1.15;
@@ -226,6 +252,7 @@
 
 .zz-brand-sub {
   color: var(--zz-muted);
+  display: block;
   font-size: 11px;
   line-height: 1.2;
 }
@@ -1213,6 +1240,21 @@
   color: var(--zz-accent);
 }
 
+.zz-mini-badge.is-active {
+  background: var(--zz-accent-soft);
+  color: var(--zz-accent);
+}
+
+.zz-mini-badge.is-warn {
+  background: color-mix(in srgb, var(--zz-score) 18%, transparent);
+  color: var(--zz-score);
+}
+
+.zz-mini-badge.is-error {
+  background: color-mix(in srgb, var(--zz-insight) 15%, transparent);
+  color: var(--zz-insight);
+}
+
 .zz-inline-editor {
   background: var(--zz-surface-card);
   border: 1px solid var(--zz-border);
@@ -1687,6 +1729,14 @@
   color: var(--zz-insight);
   font-size: 12px;
   line-height: 1.5;
+}
+
+.zz-notes-error {
+  align-items: flex-start;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 6px 0;
 }
 
 /* AI 教练点评卡 */

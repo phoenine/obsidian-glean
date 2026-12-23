@@ -158,3 +158,140 @@ export function coverPaletteIndex(seed: string, paletteCount: number): number {
   }
   return hash % paletteCount;
 }
+
+/* =====================================================================
+   主工作区 leaf 迁移（升级自旧侧栏版本时清理遗留 leaf）
+   ===================================================================== */
+
+export interface WorkspaceLeafLike {
+  getRoot(): unknown;
+}
+
+/** 仅主工作区（rootSplit）中的 leaf 视为可复用；左右侧栏、弹出窗口等均不是。 */
+export function isMainAreaLeaf(leaf: WorkspaceLeafLike, rootSplit: unknown): boolean {
+  if (rootSplit === null || rootSplit === undefined) return false;
+  try {
+    return leaf.getRoot() === rootSplit;
+  } catch {
+    return false;
+  }
+}
+
+export interface ZhaiZhaiLeafClassification<T> {
+  /** 第一枚挂在中间主工作区的 leaf（单例复用目标）。 */
+  reusable: T | null;
+  /** 左右侧栏 / 非 rootSplit 的旧 leaf，以及多余的主区重复 leaf，需要 detach。 */
+  stale: T[];
+}
+
+/**
+ * 将 ZHAIZHAI_VIEW_TYPE 的 leaf 分为「可复用主区 leaf」与「待清理 leaf」。
+ * 升级用户恢复旧布局后，旧侧栏 leaf 会被归入 stale，避免 activateView 误复用。
+ */
+export function classifyZhaiZhaiLeaves<T extends WorkspaceLeafLike>(
+  leaves: T[],
+  rootSplit: unknown
+): ZhaiZhaiLeafClassification<T> {
+  const main: T[] = [];
+  const stale: T[] = [];
+  for (const leaf of leaves) {
+    if (isMainAreaLeaf(leaf, rootSplit)) {
+      main.push(leaf);
+    } else {
+      stale.push(leaf);
+    }
+  }
+  const reusable = main.length > 0 ? main[0] : null;
+  return { reusable, stale: [...stale, ...main.slice(1)] };
+}
+
+/* =====================================================================
+   摘抄正文（思考卡 + 教练点评）加载状态与 mtime 缓存
+   ===================================================================== */
+
+export type NotesLoadStatus = "loading" | "loaded" | "error";
+
+export interface ExcerptNotesLoadStateLike {
+  status: NotesLoadStatus;
+  mtime: number | null;
+}
+
+/** 从 TFile.stat 读取 mtime（毫秒 / 秒统一按数字原样比较）。 */
+export function readFileMtime(file: { stat?: { mtime?: number } } | null | undefined): number | null {
+  const mtime = file?.stat?.mtime;
+  return typeof mtime === "number" && Number.isFinite(mtime) ? mtime : null;
+}
+
+/** 缓存是否与磁盘当前 mtime 一致（任一方未知都视为不可复用）。 */
+export function isExcerptNotesCacheFresh(cachedMtime: number | null, currentMtime: number | null): boolean {
+  return cachedMtime !== null && currentMtime !== null && cachedMtime === currentMtime;
+}
+
+/**
+ * 是否存在未保存本地草稿与磁盘更新冲突：
+ * 有草稿且无法证明磁盘未变（mtime 未知或不一致）时视为冲突。
+ */
+export function hasExcerptDraftConflict(
+  hasUnsavedDraft: boolean,
+  cachedMtime: number | null,
+  currentMtime: number | null
+): boolean {
+  if (!hasUnsavedDraft) return false;
+  return !isExcerptNotesCacheFresh(cachedMtime, currentMtime);
+}
+
+/** 缓存存在、mtime 一致且无未保存草稿冲突时才允许直接复用。 */
+export function canReuseExcerptNotesCache(
+  cachedMtime: number | null,
+  currentMtime: number | null,
+  hasUnsavedDraft = false
+): boolean {
+  return isExcerptNotesCacheFresh(cachedMtime, currentMtime)
+    && !hasExcerptDraftConflict(hasUnsavedDraft, cachedMtime, currentMtime);
+}
+
+export type ExcerptNotesDecision = "reuse" | "load" | "wait" | "error";
+
+/**
+ * 根据当前缓存状态与磁盘 mtime 决定是否重新读取摘抄正文：
+ * - 无缓存 / 已加载但 mtime 不一致（或存在草稿冲突）→ load
+ * - 正在加载 → wait（避免并发重复读取）
+ * - 读取失败 → error（只有显式 retry 才重新读取）
+ * - 已加载、mtime 一致且无冲突 → reuse
+ */
+export function decideExcerptNotesLoad(
+  state: ExcerptNotesLoadStateLike | undefined,
+  currentMtime: number | null,
+  options: { retry?: boolean; hasUnsavedDraft?: boolean } = {}
+): ExcerptNotesDecision {
+  if (!state) return "load";
+  if (state.status === "loading") return "wait";
+  if (state.status === "error") return options.retry ? "load" : "error";
+  if (canReuseExcerptNotesCache(state.mtime, currentMtime, options.hasUnsavedDraft ?? false)) {
+    return "reuse";
+  }
+  return "load";
+}
+
+/** 只有 loaded 状态才允许编辑保存思考卡或发起 AI 教练点评。 */
+export function isExcerptNotesReady(status: NotesLoadStatus | undefined): boolean {
+  return status === "loaded";
+}
+
+/** 同一目标路径正在点评中或正文尚未加载完成时，禁止重复/提前发起 AI 点评。 */
+export function canStartCoachReview(
+  targetPath: string,
+  inFlightPaths: ReadonlySet<string>,
+  notesStatus: NotesLoadStatus | undefined
+): boolean {
+  if (!targetPath.trim()) return false;
+  if (!isExcerptNotesReady(notesStatus)) return false;
+  return !inFlightPaths.has(targetPath);
+}
+
+const THINKING_KEYS = ["topic", "initial", "kid", "gap", "analogy", "final"] as const;
+
+/** 区分「未保存草稿」与「已保存」：编辑草稿与已加载的持久化思考卡是否有差异。 */
+export function isThinkingDraftDirty(draft: ThinkingCard, saved: ThinkingCard): boolean {
+  return THINKING_KEYS.some((key) => (draft[key] ?? "") !== (saved[key] ?? ""));
+}

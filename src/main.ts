@@ -7,14 +7,17 @@ import { ZHAIZHAI_VIEW_TYPE, type Book, type ZhaiZhaiSettings } from "./types";
 import { BookFormModal } from "./ui/book-form-modal";
 import { ExcerptFormModal } from "./ui/excerpt-form-modal";
 import { ZhaiZhaiView } from "./ui/center-view";
+import { classifyZhaiZhaiLeaves, isMainAreaLeaf } from "./utils/view-logic";
 
 export default class ZhaiZhaiPlugin extends Plugin {
   settings: ZhaiZhaiSettings;
   books: BookService;
   excerpts: ExcerptService;
   thinkingAi: ThinkingAi;
+  private unloaded = false;
 
   async onload(): Promise<void> {
+    this.unloaded = false;
     await this.loadSettings();
 
     this.books = new BookService(this.app, () => this.settings);
@@ -46,12 +49,32 @@ export default class ZhaiZhaiPlugin extends Plugin {
     this.addSettingTab(new ZhaiZhaiSettingTab(this.app, this));
 
     this.registerEvent(this.app.vault.on("create", (file) => this.refreshViews(file.path)));
-    this.registerEvent(this.app.vault.on("delete", (file) => this.refreshViews(file.path)));
-    this.registerEvent(this.app.vault.on("rename", (file) => this.refreshViews(file.path)));
+    this.registerEvent(this.app.vault.on("modify", (file) => {
+      this.invalidateViews(file.path);
+      this.refreshViews(file.path);
+    }));
+    this.registerEvent(this.app.vault.on("delete", (file) => {
+      this.invalidateViews(file.path);
+      this.refreshViews(file.path);
+    }));
+    this.registerEvent(this.app.vault.on("rename", (file, oldPath) => {
+      this.renameInViews(oldPath, file.path);
+      this.invalidateViews(oldPath);
+      this.invalidateViews(file.path);
+      if (this.isRelevantPath(oldPath) || this.isRelevantPath(file.path)) {
+        this.refreshViews();
+      }
+    }));
     this.registerEvent(this.app.metadataCache.on("changed", (file) => this.refreshViews(file.path)));
+
+    // 旧版本把摘摘挂在左右侧栏；布局恢复后清理这些遗留 leaf，必要时在中间主区重新打开。
+    this.app.workspace.onLayoutReady(() => {
+      if (!this.unloaded) this.migrateLegacyLeaves();
+    });
   }
 
   onunload(): void {
+    this.unloaded = true;
     this.app.workspace.detachLeavesOfType(ZHAIZHAI_VIEW_TYPE);
   }
 
@@ -71,25 +94,44 @@ export default class ZhaiZhaiPlugin extends Plugin {
 
   /**
    * 在中间主工作区打开摘摘单例标签页：
-   * 已有 ZHAIZHAI_VIEW_TYPE leaf 则 revealLeaf 并设为活动标签；
-   * 否则用 getLeaf("tab") 新建标签页。绝不再挂载到左右侧栏。
+   * 仅复用挂在主工作区（rootSplit）里的 leaf；左右侧栏等旧 leaf 先 detach 清理，
+   * 再通过 getLeaf("tab") 在中间主区新建并设为活动标签。
    */
   async activateView(): Promise<ZhaiZhaiView | null> {
-    const existing = this.app.workspace.getLeavesOfType(ZHAIZHAI_VIEW_TYPE)[0];
-    if (existing) {
-      await this.app.workspace.revealLeaf(existing);
-      this.app.workspace.setActiveLeaf(existing, { focus: true });
-      if (existing.view instanceof ZhaiZhaiView) {
-        existing.view.render();
-        return existing.view;
+    const workspace = this.app.workspace;
+    const { reusable, stale } = classifyZhaiZhaiLeaves(
+      workspace.getLeavesOfType(ZHAIZHAI_VIEW_TYPE),
+      workspace.rootSplit
+    );
+    for (const leaf of stale) {
+      leaf.detach();
+    }
+
+    if (reusable) {
+      await workspace.revealLeaf(reusable);
+      workspace.setActiveLeaf(reusable, { focus: true });
+      if (reusable.isDeferred && typeof reusable.loadIfDeferred === "function") {
+        await reusable.loadIfDeferred();
+      }
+      if (!(reusable.view instanceof ZhaiZhaiView)) {
+        await reusable.setViewState({ type: ZHAIZHAI_VIEW_TYPE, active: true });
+        await workspace.revealLeaf(reusable);
+        workspace.setActiveLeaf(reusable, { focus: true });
+      }
+      if (reusable.view instanceof ZhaiZhaiView) {
+        reusable.view.render();
+        return reusable.view;
       }
       return null;
     }
 
-    const leaf = this.app.workspace.getLeaf("tab");
+    const leaf = workspace.getLeaf("tab");
     await leaf.setViewState({ type: ZHAIZHAI_VIEW_TYPE, active: true });
-    await this.app.workspace.revealLeaf(leaf);
-    this.app.workspace.setActiveLeaf(leaf, { focus: true });
+    await workspace.revealLeaf(leaf);
+    workspace.setActiveLeaf(leaf, { focus: true });
+    if (leaf.isDeferred && typeof leaf.loadIfDeferred === "function") {
+      await leaf.loadIfDeferred();
+    }
     return leaf.view instanceof ZhaiZhaiView ? leaf.view : null;
   }
 
@@ -111,9 +153,44 @@ export default class ZhaiZhaiPlugin extends Plugin {
   refreshViews(path?: string): void {
     if (path !== undefined && !this.isRelevantPath(path)) return;
     for (const leaf of this.app.workspace.getLeavesOfType(ZHAIZHAI_VIEW_TYPE)) {
+      if (!isMainAreaLeaf(leaf, this.app.workspace.rootSplit)) continue;
       const view = leaf.view;
       if (view instanceof ZhaiZhaiView) {
         view.render();
+      }
+    }
+  }
+
+  /** 清理旧版本遗留在左右侧栏 / 非主区的摘摘 leaf，必要时迁移到中间主区。 */
+  private migrateLegacyLeaves(): void {
+    const workspace = this.app.workspace;
+    const { reusable, stale } = classifyZhaiZhaiLeaves(
+      workspace.getLeavesOfType(ZHAIZHAI_VIEW_TYPE),
+      workspace.rootSplit
+    );
+    if (stale.length === 0) return;
+    for (const leaf of stale) {
+      leaf.detach();
+    }
+    if (!reusable) {
+      void this.activateView();
+    }
+  }
+
+  private invalidateViews(path: string): void {
+    for (const leaf of this.app.workspace.getLeavesOfType(ZHAIZHAI_VIEW_TYPE)) {
+      if (!isMainAreaLeaf(leaf, this.app.workspace.rootSplit)) continue;
+      if (leaf.view instanceof ZhaiZhaiView) {
+        leaf.view.invalidateExcerptCache(path);
+      }
+    }
+  }
+
+  private renameInViews(oldPath: string, newPath: string): void {
+    for (const leaf of this.app.workspace.getLeavesOfType(ZHAIZHAI_VIEW_TYPE)) {
+      if (!isMainAreaLeaf(leaf, this.app.workspace.rootSplit)) continue;
+      if (leaf.view instanceof ZhaiZhaiView) {
+        leaf.view.handleVaultRename(oldPath, newPath);
       }
     }
   }

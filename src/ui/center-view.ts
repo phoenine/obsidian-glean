@@ -3,24 +3,31 @@ import type ZhaiZhaiPlugin from "../main";
 import { BOOK_STATUS_OPTIONS } from "../constants";
 import { ZHAIZHAI_VIEW_TYPE, type Book, type Excerpt, type ZhaiZhaiViewMode } from "../types";
 import { iconButton, iconTextButton, inlineIconSpan, section, text } from "../utils/dom";
-import { EMPTY_THINKING_CARD, THINKING_FIELDS, type ThinkingCard } from "../utils/thinking-card";
+import { THINKING_FIELDS, type ThinkingCard } from "../utils/thinking-card";
 import type { CoachReview } from "../utils/coach-review";
 import {
   activeTopTab,
   buildExcerptNavigation,
+  canStartCoachReview,
   collectMoodOptions,
   countReadingBooks,
   coverPaletteIndex,
+  decideExcerptNotesLoad,
   excerptPlaceLabel,
   filterBookExcerpts,
   filterBooks,
   filterExcerpts,
+  hasExcerptDraftConflict,
   hasThinkingContent,
+  isExcerptNotesReady,
+  isThinkingDraftDirty,
+  readFileMtime,
   resolveActiveExcerpt,
   resolveLayoutTier,
   WIDE_LAYOUT_MIN_WIDTH,
   type ExcerptReturnTo,
-  type LayoutTier
+  type LayoutTier,
+  type NotesLoadStatus
 } from "../utils/view-logic";
 import { BookFormModal } from "./book-form-modal";
 import { ExcerptFormModal } from "./excerpt-form-modal";
@@ -41,6 +48,18 @@ interface FocusState {
   key: string;
   start: number | null;
   end: number | null;
+}
+
+interface ExcerptNotesLoadEntry {
+  status: NotesLoadStatus;
+  mtime: number | null;
+  requestId: number;
+  error?: string;
+}
+
+interface ExcerptNotesData {
+  thinking: ThinkingCard;
+  review: CoachReview | null;
 }
 
 /**
@@ -70,12 +89,13 @@ export class ZhaiZhaiView extends ItemView {
   private detailDraft: { path: string; quote: string; insight: string } | null = null;
   /** 正以编辑态展示思考卡片的摘抄路径。 */
   private editingThinkingPath: string | null = null;
-  /** 思考面板草稿（保存前不落盘）。 */
+  /** 思考面板未保存草稿（仅编辑态存在，保存/取消后清除）。 */
   private thinkingDrafts = new Map<string, ThinkingCard>();
-  /** 已发起加载的摘抄（避免重复读文件）。 */
-  private thinkingLoading = new Set<string>();
-  /** 摘抄正文里已落盘的教练点评（null 表示读过但没有）。 */
-  private coachReviews = new Map<string, CoachReview | null>();
+  /** 摘抄正文（思考卡 + 教练点评）加载状态，按路径记录 loading / loaded / error 与 mtime。 */
+  private notesStates = new Map<string, ExcerptNotesLoadEntry>();
+  /** 已从磁盘读取的摘抄正文缓存（只有 loaded 状态才可被编辑与 AI 使用）。 */
+  private notesData = new Map<string, ExcerptNotesData>();
+  private notesLoadSeq = 0;
   /** 列表就地编辑（quote / insight）的草稿。 */
   private excerptDrafts = new Map<string, { quote: string; insight: string }>();
   /** AI 教练建议状态（关联到具体摘抄路径）。 */
@@ -83,11 +103,14 @@ export class ZhaiZhaiView extends ItemView {
     excerptPath: null as string | null,
     analogyBusy: false,
     analogies: null as string[] | null,
-    analogyError: null as string | null,
-    reviewBusy: false,
-    reviewError: null as string | null
+    analogyError: null as string | null
   };
+  /** AI 教练点评按目标路径记录进行中请求与最近错误，支持切换摘抄后仍写回原目标。 */
+  private reviewInFlight = new Map<string, number>();
+  private reviewErrors = new Map<string, string>();
+  private reviewRequestSeq = 0;
   private focusState: FocusState | null = null;
+  private closed = false;
 
   constructor(
     leaf: WorkspaceLeaf,
@@ -109,7 +132,29 @@ export class ZhaiZhaiView extends ItemView {
   }
 
   async onOpen(): Promise<void> {
+    this.closed = false;
     this.render();
+  }
+
+  async onClose(): Promise<void> {
+    this.closed = true;
+    this.notesLoadSeq += 1;
+    this.reviewRequestSeq += 1;
+    this.notesStates.clear();
+    this.notesData.clear();
+    this.thinkingDrafts.clear();
+    this.excerptDrafts.clear();
+    this.reviewInFlight.clear();
+    this.reviewErrors.clear();
+    this.detailDraft = null;
+    this.detailEditExcerptInfo = false;
+    this.editingThinkingPath = null;
+    this.inlineEditExcerptPath = null;
+    this.focusState = null;
+    this.ai.excerptPath = null;
+    this.ai.analogyBusy = false;
+    this.ai.analogies = null;
+    this.ai.analogyError = null;
   }
 
   // ============ 对外导航 API（表单保存 / 命令调用） ============
@@ -154,6 +199,36 @@ export class ZhaiZhaiView extends ItemView {
     this.mode = "excerpt-detail";
     this.resetTransientState();
     this.render();
+  }
+
+  /** vault modify / delete 时由插件调用：使该路径的摘抄正文缓存失效（保留未保存草稿）。 */
+  invalidateExcerptCache(path: string): void {
+    this.notesStates.delete(path);
+    this.notesData.delete(path);
+    this.reviewErrors.delete(path);
+  }
+
+  /** vault rename 时由插件调用：迁移当前选中路径、缓存与编辑草稿的 key。 */
+  handleVaultRename(oldPath: string, newPath: string): void {
+    this.invalidateExcerptCache(oldPath);
+    this.invalidateExcerptCache(newPath);
+    if (this.selectedExcerptPath === oldPath) this.selectedExcerptPath = newPath;
+    if (this.pendingExcerptPath === oldPath) this.pendingExcerptPath = newPath;
+    if (this.editingThinkingPath === oldPath) this.editingThinkingPath = newPath;
+    if (this.inlineEditExcerptPath === oldPath) this.inlineEditExcerptPath = newPath;
+    if (this.detailDraft?.path === oldPath) {
+      this.detailDraft = { ...this.detailDraft, path: newPath };
+    }
+    const thinkingDraft = this.thinkingDrafts.get(oldPath);
+    if (thinkingDraft) {
+      this.thinkingDrafts.delete(oldPath);
+      this.thinkingDrafts.set(newPath, thinkingDraft);
+    }
+    const excerptDraft = this.excerptDrafts.get(oldPath);
+    if (excerptDraft) {
+      this.excerptDrafts.delete(oldPath);
+      this.excerptDrafts.set(newPath, excerptDraft);
+    }
   }
 
   private resetTransientState(): void {
@@ -268,15 +343,15 @@ export class ZhaiZhaiView extends ItemView {
     const activeTab = activeTopTab(this.mode, this.excerptReturnTo);
 
     const left = topbar.createDiv({ cls: "zz-topbar-left" });
-    const brand = left.createDiv({
+    const brand = left.createEl("button", {
       cls: "zz-brand",
-      attr: { title: "回到书架", role: "button", tabindex: "0" }
+      attr: { title: "回到书架", type: "button", "aria-label": "回到书架" }
     });
     const logo = brand.createSpan({ cls: "zz-brand-logo" });
     setIcon(logo, "book-open");
-    const brandText = brand.createDiv();
-    text(brandText, "摘摘", "zz-brand-title");
-    text(brandText, "阅读 · 摘抄 · 思考", "zz-brand-sub");
+    const brandText = brand.createSpan({ cls: "zz-brand-text" });
+    brandText.createSpan({ cls: "zz-brand-title", text: "摘摘" });
+    brandText.createSpan({ cls: "zz-brand-sub", text: "阅读 · 摘抄 · 思考" });
     brand.addEventListener("click", () => this.goBooks());
 
     const nav = left.createEl("nav", { cls: "zz-nav-tabs", attr: { "aria-label": "摘摘主导航" } });
@@ -847,14 +922,15 @@ export class ZhaiZhaiView extends ItemView {
     footer.createSpan({ text: [place, excerpt.created].filter(Boolean).join(" · ") || "—" });
 
     const indicators = footer.createSpan({ cls: "zz-card-indicators" });
-    const draft = this.thinkingDrafts.get(excerpt.path);
-    if (hasThinkingContent(draft)) {
+    const saved = this.notesData.get(excerpt.path);
+    const thinking = this.thinkingDrafts.get(excerpt.path) ?? saved?.thinking;
+    if (hasThinkingContent(thinking)) {
       const badge = indicators.createSpan({ cls: "zz-mini-badge is-done" });
       const badgeIcon = badge.createSpan();
       setIcon(badgeIcon, "brain");
       badge.createSpan({ text: "已思考" });
     }
-    const review = this.coachReviews.get(excerpt.path);
+    const review = saved?.review;
     if (review) {
       indicators.createSpan({ cls: "zz-mini-badge is-done", text: `★ ${review.score}` });
     }
@@ -943,7 +1019,7 @@ export class ZhaiZhaiView extends ItemView {
       this.excerptDrafts.delete(excerpt.path);
       this.inlineEditExcerptPath = null;
       new Notice("摘抄已保存");
-      this.render();
+      if (!this.closed) this.render();
     } catch (error) {
       new Notice(`摘抄保存失败：${error instanceof Error ? error.message : String(error)}`);
     }
@@ -1070,66 +1146,126 @@ export class ZhaiZhaiView extends ItemView {
       this.detailEditExcerptInfo = false;
       this.detailDraft = null;
       new Notice("摘抄已保存");
-      this.render();
+      if (!this.closed) this.render();
     } catch (error) {
       new Notice(`摘抄保存失败：${error instanceof Error ? error.message : String(error)}`);
     }
   }
 
-  /** 异步加载摘抄的思考卡片与教练点评到草稿，失败时提示并落入空卡。 */
-  private ensureExcerptNotes(excerpt: Excerpt): void {
-    if (this.thinkingDrafts.has(excerpt.path) && this.coachReviews.has(excerpt.path)) return;
-    if (this.thinkingLoading.has(excerpt.path)) return;
-    this.thinkingLoading.add(excerpt.path);
+  /**
+   * 异步加载摘抄的思考卡片与教练点评。
+   * 按 mtime 判断缓存是否仍新鲜；loading 期间去重，error 状态不自动重试也不落入空卡，
+   * 只有用户点击「重试」才重新读取。
+   */
+  private ensureExcerptNotes(excerpt: Excerpt, options: { retry?: boolean } = {}): void {
+    const path = excerpt.path;
+    const currentMtime = readFileMtime(excerpt.file);
+    const state = this.notesStates.get(path);
+    const hasDraft = this.thinkingDrafts.has(path);
+    const decision = decideExcerptNotesLoad(state, currentMtime, {
+      retry: options.retry ?? false,
+      hasUnsavedDraft: hasDraft
+    });
+    if (decision !== "load") return;
+
+    const hadDraftConflict = hasExcerptDraftConflict(hasDraft, state?.mtime ?? null, currentMtime);
+    const requestId = ++this.notesLoadSeq;
+    this.notesStates.set(path, { status: "loading", mtime: currentMtime, requestId });
     void this.plugin.excerpts.readExcerptNotes(excerpt.file).then(({ thinking, review }) => {
-      if (!this.thinkingDrafts.has(excerpt.path)) {
-        this.thinkingDrafts.set(excerpt.path, thinking);
+      if (this.closed) return;
+      if (this.notesStates.get(path)?.requestId !== requestId) return;
+      this.notesData.set(path, { thinking, review });
+      this.notesStates.set(path, { status: "loaded", mtime: currentMtime, requestId });
+      if (hadDraftConflict) {
+        new Notice("文件已在外部更新，已重新读取；未保存的思考草稿仍保留");
       }
-      if (!this.coachReviews.has(excerpt.path)) {
-        this.coachReviews.set(excerpt.path, review);
-      }
+      this.render();
     }).catch((error) => {
-      new Notice(`思考卡片加载失败：${error instanceof Error ? error.message : String(error)}`);
-      if (!this.thinkingDrafts.has(excerpt.path)) {
-        this.thinkingDrafts.set(excerpt.path, { ...EMPTY_THINKING_CARD });
-      }
-      if (!this.coachReviews.has(excerpt.path)) {
-        this.coachReviews.set(excerpt.path, null);
-      }
-    }).finally(() => {
-      this.thinkingLoading.delete(excerpt.path);
+      if (this.closed) return;
+      if (this.notesStates.get(path)?.requestId !== requestId) return;
+      this.notesData.delete(path);
+      this.notesStates.set(path, {
+        status: "error",
+        mtime: currentMtime,
+        requestId,
+        error: error instanceof Error ? error.message : String(error)
+      });
       this.render();
     });
   }
 
+  private notesStatus(path: string): NotesLoadStatus {
+    return this.notesStates.get(path)?.status ?? "loading";
+  }
+
+  private renderNotesLoadError(parent: HTMLElement, excerpt: Excerpt, message: string): void {
+    const box = parent.createDiv({ cls: "zz-notes-error" });
+    box.createDiv({ cls: "zz-ai-error-text", text: `摘抄正文读取失败：${message}` });
+    iconTextButton(box, "重试", "refresh-cw", () => {
+      this.ensureExcerptNotes(excerpt, { retry: true });
+      this.render();
+    }, { small: true });
+    if (this.thinkingDrafts.has(excerpt.path)) {
+      box.createDiv({ cls: "zz-thinking-hint", text: "未保存的思考草稿已保留，重试成功后可继续编辑。" });
+    }
+  }
+
   private renderThinkingCard(parent: HTMLElement, excerpt: Excerpt): void {
     this.ensureExcerptNotes(excerpt);
+    const path = excerpt.path;
+    const state = this.notesStates.get(path);
+    const status = state?.status ?? "loading";
+    const data = this.notesData.get(path);
+    const editing = status === "loaded" && this.editingThinkingPath === path;
+    const draft = editing ? this.thinkingDrafts.get(path) : undefined;
+    const draftDirty = Boolean(editing && draft && data && isThinkingDraftDirty(draft, data.thinking));
+
     const card = section(parent);
-    const editing = this.editingThinkingPath === excerpt.path;
     const head = card.createDiv({ cls: "zz-card-head" });
     const titleGroup = head.createDiv({ cls: "zz-card-head-title" });
     const brain = titleGroup.createSpan();
     setIcon(brain, "brain");
     titleGroup.createSpan({ text: "思考卡片" });
-    titleGroup.createSpan({ cls: "zz-mini-badge", text: editing ? "编辑态" : "展示态" });
-    const editBtn = iconButton(head, editing ? "取消编辑" : "编辑思考卡片", editing ? "x" : "pen-line", () => {
-      this.toggleThinkingEditing(excerpt);
-    });
-    if (editing) editBtn.addClass("is-active");
+    if (status === "loading") {
+      titleGroup.createSpan({ cls: "zz-mini-badge", text: "加载中" });
+    } else if (status === "error") {
+      titleGroup.createSpan({ cls: "zz-mini-badge is-error", text: "读取失败" });
+    } else {
+      titleGroup.createSpan({
+        cls: `zz-mini-badge${editing ? (draftDirty ? " is-warn" : " is-active") : " is-done"}`,
+        text: editing ? (draftDirty ? "未保存草稿" : "编辑态") : "已保存"
+      });
+    }
 
-    const draft = this.thinkingDrafts.get(excerpt.path);
-    if (!draft) {
-      text(card, "加载中…", "zz-muted");
+    if (status === "loaded") {
+      const editBtn = iconButton(head, editing ? "取消编辑" : "编辑思考卡片", editing ? "x" : "pen-line", () => {
+        this.toggleThinkingEditing(excerpt);
+      });
+      if (editing) editBtn.addClass("is-active");
+    }
+
+    if (status === "loading") {
+      card.createDiv({ cls: "zz-coach-loading", text: "正在读取摘抄正文…" });
+      return;
+    }
+    if (status === "error" || !isExcerptNotesReady(status)) {
+      this.renderNotesLoadError(card, excerpt, state?.error ?? "摘抄正文尚未就绪");
+      return;
+    }
+    if (!data) {
+      this.renderNotesLoadError(card, excerpt, "摘抄正文缓存缺失");
       return;
     }
 
     if (editing) {
-      this.renderThinkingFields(card, excerpt, draft);
+      const editDraft = draft ?? { ...data.thinking };
+      if (!draft) this.thinkingDrafts.set(path, editDraft);
+      this.renderThinkingFields(card, excerpt, editDraft);
       const actions = card.createDiv({ cls: "zz-detail-actions" });
       const cancel = actions.createEl("button", { cls: "zz-btn zz-btn-sm", text: "取消" });
       cancel.addEventListener("click", () => {
         this.editingThinkingPath = null;
-        this.thinkingDrafts.delete(excerpt.path);
+        this.thinkingDrafts.delete(path);
         this.render();
       });
       const save = actions.createEl("button", { cls: "zz-btn zz-btn-primary zz-btn-sm", text: "保存思考" });
@@ -1137,17 +1273,26 @@ export class ZhaiZhaiView extends ItemView {
       return;
     }
 
-    this.renderThinkingDisplay(card, excerpt, draft);
+    this.renderThinkingDisplay(card, excerpt, data.thinking);
   }
 
   private toggleThinkingEditing(excerpt: Excerpt): void {
-    if (this.editingThinkingPath === excerpt.path) {
+    const path = excerpt.path;
+    if (!isExcerptNotesReady(this.notesStates.get(path)?.status)) return;
+    if (this.editingThinkingPath === path) {
       this.editingThinkingPath = null;
-      this.thinkingDrafts.delete(excerpt.path);
+      this.thinkingDrafts.delete(path);
+      this.ai.analogies = null;
+      this.ai.analogyError = null;
       this.render();
       return;
     }
-    this.editingThinkingPath = excerpt.path;
+    const data = this.notesData.get(path);
+    if (!data) return;
+    this.editingThinkingPath = path;
+    if (!this.thinkingDrafts.has(path)) {
+      this.thinkingDrafts.set(path, { ...data.thinking });
+    }
     this.render();
   }
 
@@ -1160,8 +1305,7 @@ export class ZhaiZhaiView extends ItemView {
         text: "这张卡片还没有思考内容，点右侧开始写费曼六步。"
       });
       iconTextButton(emptyRow, "开始填写", "pencil", () => {
-        this.editingThinkingPath = excerpt.path;
-        this.render();
+        this.toggleThinkingEditing(excerpt);
       }, { small: true });
       return;
     }
@@ -1226,7 +1370,7 @@ export class ZhaiZhaiView extends ItemView {
     const activeAi = this.ai.excerptPath === excerpt.path;
     if (field.key === "analogy") {
       const aiBtn = iconTextButton(head, "推荐类比", "sparkles", () => {
-        void this.requestAnalogies(excerpt, draft);
+        void this.requestAnalogies(excerpt, { ...draft });
       }, { small: true, className: "zz-ai-inline-btn" });
       aiBtn.disabled = activeAi && this.ai.analogyBusy;
       this.renderAiSuggestion(fieldEl, excerpt);
@@ -1243,7 +1387,8 @@ export class ZhaiZhaiView extends ItemView {
     });
     textarea.value = draft[field.key];
     textarea.addEventListener("input", () => {
-      const current = this.thinkingDrafts.get(excerpt.path) ?? { ...EMPTY_THINKING_CARD };
+      const current = this.thinkingDrafts.get(excerpt.path);
+      if (!current) return;
       current[field.key] = textarea.value;
       this.thinkingDrafts.set(excerpt.path, current);
     });
@@ -1275,7 +1420,8 @@ export class ZhaiZhaiView extends ItemView {
       for (const analogy of this.ai.analogies) {
         const item = panel.createEl("button", { cls: "zz-analogy-option", text: analogy });
         item.addEventListener("click", () => {
-          const current = this.thinkingDrafts.get(excerpt.path) ?? { ...EMPTY_THINKING_CARD };
+          const current = this.thinkingDrafts.get(excerpt.path);
+          if (!current) return;
           current.analogy = analogy;
           this.thinkingDrafts.set(excerpt.path, current);
           this.ai.analogies = null;
@@ -1287,10 +1433,10 @@ export class ZhaiZhaiView extends ItemView {
   }
 
   private renderCoachReviewCard(parent: HTMLElement, excerpt: Excerpt): void {
-    const active = this.ai.excerptPath === excerpt.path;
-    const busy = active && this.ai.reviewBusy;
-    const error = active ? this.ai.reviewError : null;
-    const persisted = this.coachReviews.get(excerpt.path) ?? null;
+    this.ensureExcerptNotes(excerpt);
+    const path = excerpt.path;
+    const state = this.notesStates.get(path);
+    const status = state?.status ?? "loading";
 
     const card = parent.createDiv({ cls: "zz-coach-card" });
     const head = card.createDiv({ cls: "zz-card-head" });
@@ -1299,9 +1445,25 @@ export class ZhaiZhaiView extends ItemView {
     setIcon(iconEl, "sparkles");
     title.createSpan({ text: "教练点评" });
 
+    if (status === "loading") {
+      card.createDiv({ cls: "zz-coach-loading", text: "正在读取摘抄正文…" });
+      return;
+    }
+    if (status === "error" || !isExcerptNotesReady(status)) {
+      this.renderNotesLoadError(card, excerpt, state?.error ?? "摘抄正文尚未就绪");
+      return;
+    }
+
+    const persisted = this.notesData.get(path)?.review ?? null;
+    const busy = this.reviewInFlight.has(path);
+    const error = this.reviewErrors.get(path) ?? null;
+
     const runCoach = () => {
-      const draft = this.thinkingDrafts.get(excerpt.path) ?? { ...EMPTY_THINKING_CARD };
-      void this.requestReview(excerpt, draft);
+      if (!canStartCoachReview(path, new Set(this.reviewInFlight.keys()), this.notesStatus(path))) return;
+      const data = this.notesData.get(path);
+      const thinking = this.thinkingDrafts.get(path) ?? data?.thinking;
+      if (!thinking) return;
+      void this.requestReview(excerpt, { ...thinking });
     };
 
     if (busy) {
@@ -1377,69 +1539,130 @@ export class ZhaiZhaiView extends ItemView {
 
   private async requestAnalogies(excerpt: Excerpt, draft: ThinkingCard): Promise<void> {
     const bookName = this.plugin.books.getBookByKey(excerpt.bookKey ?? "")?.name ?? "";
-    this.ai.excerptPath = excerpt.path;
+    const targetPath = excerpt.path;
+    const thinkingSnapshot: ThinkingCard = { ...draft };
+    const quoteSnapshot = excerpt.quote ?? "";
+    this.ai.excerptPath = targetPath;
     this.ai.analogyBusy = true;
     this.ai.analogies = null;
     this.ai.analogyError = null;
-    this.render();
+    if (!this.closed) this.render();
     try {
       const analogies = await this.plugin.thinkingAi.recommendAnalogies(
-        this.plugin.settings.aiModel, bookName, excerpt.quote ?? "", draft
+        this.plugin.settings.aiModel, bookName, quoteSnapshot, thinkingSnapshot
       );
-      if (this.ai.excerptPath === excerpt.path) {
+      if (this.ai.excerptPath === targetPath) {
         this.ai.analogies = analogies;
       }
     } catch (error) {
-      if (this.ai.excerptPath === excerpt.path) {
+      if (this.ai.excerptPath === targetPath) {
         this.ai.analogyError = error instanceof Error ? error.message : String(error);
       }
     } finally {
-      if (this.ai.excerptPath === excerpt.path) {
+      if (this.ai.excerptPath === targetPath) {
         this.ai.analogyBusy = false;
       }
-      this.render();
+      if (!this.closed) this.render();
     }
   }
 
-  private async requestReview(excerpt: Excerpt, draft: ThinkingCard): Promise<void> {
+  private isViewingExcerpt(path: string): boolean {
+    if (this.mode !== "excerpt-detail" && this.mode !== "excerpts") return false;
+    return this.selectedExcerptPath === path;
+  }
+
+  private updateReviewCache(targetPath: string, targetFile: Excerpt["file"], review: CoachReview): void {
+    const data = this.notesData.get(targetPath);
+    if (data) {
+      this.notesData.set(targetPath, { thinking: data.thinking, review });
+    }
+    const state = this.notesStates.get(targetPath);
+    if (state && state.status === "loaded") {
+      this.notesStates.set(targetPath, { ...state, mtime: readFileMtime(targetFile) });
+    }
+  }
+
+  /**
+   * AI 教练点评：发起时锁定目标路径 / TFile 与思考卡 / 原文快照，并避免同一路径并发重复请求。
+   * AI 返回后无论用户是否已切到别的摘抄，都先把结果写回目标笔记并更新缓存；
+   * 仅当仍在查看目标摘抄时刷新界面，否则只做 Notice 轻提示，不覆盖当前页面状态。
+   */
+  private async requestReview(excerpt: Excerpt, submittedThinking: ThinkingCard): Promise<void> {
+    const targetPath = excerpt.path;
+    const targetFile = excerpt.file;
+    if (!canStartCoachReview(targetPath, new Set(this.reviewInFlight.keys()), this.notesStatus(targetPath))) {
+      return;
+    }
     const bookName = this.plugin.books.getBookByKey(excerpt.bookKey ?? "")?.name ?? "";
-    this.ai.excerptPath = excerpt.path;
-    this.ai.reviewBusy = true;
-    this.ai.reviewError = null;
-    this.render();
+    const quoteSnapshot = excerpt.quote ?? "";
+    const thinkingSnapshot: ThinkingCard = { ...submittedThinking };
+    const requestId = ++this.reviewRequestSeq;
+    this.reviewInFlight.set(targetPath, requestId);
+    this.reviewErrors.delete(targetPath);
+    if (!this.closed) this.render();
+
+    let wrote = false;
+    let failureMessage: string | null = null;
     try {
       const review = await this.plugin.thinkingAi.review(
-        this.plugin.settings.aiModel, bookName, excerpt.quote ?? "", draft
+        this.plugin.settings.aiModel, bookName, quoteSnapshot, thinkingSnapshot
       );
-      if (this.ai.excerptPath !== excerpt.path) return;
-      await this.plugin.excerpts.writeCoachReview(excerpt.file, review);
-      this.coachReviews.set(excerpt.path, review);
-      new Notice("点评已写入笔记");
+      await this.plugin.excerpts.writeCoachReview(targetFile, review);
+      if (!this.closed) {
+        this.updateReviewCache(targetPath, targetFile, review);
+      }
+      wrote = true;
     } catch (error) {
-      if (this.ai.excerptPath === excerpt.path) {
-        this.ai.reviewError = error instanceof Error ? error.message : String(error);
-      }
+      failureMessage = error instanceof Error ? error.message : String(error);
     } finally {
-      if (this.ai.excerptPath === excerpt.path) {
-        this.ai.reviewBusy = false;
+      if (this.reviewInFlight.get(targetPath) === requestId) {
+        this.reviewInFlight.delete(targetPath);
       }
-      this.render();
+      if (this.closed) return;
+      if (failureMessage !== null) {
+        this.reviewErrors.set(targetPath, failureMessage);
+      }
+      const viewing = this.isViewingExcerpt(targetPath);
+      if (wrote) {
+        if (viewing) {
+          new Notice("点评已写入笔记");
+        } else {
+          new Notice(`AI 点评已写回${bookName ? `《${bookName}》` : ""}对应笔记`);
+        }
+      }
+      if (viewing) {
+        this.render();
+      }
     }
   }
 
   private async saveThinking(excerpt: Excerpt): Promise<void> {
-    const draft = this.thinkingDrafts.get(excerpt.path);
+    const path = excerpt.path;
+    const state = this.notesStates.get(path);
+    const data = this.notesData.get(path);
+    if (!isExcerptNotesReady(state?.status) || !data) {
+      new Notice("摘抄正文尚未加载完成，无法保存思考卡片");
+      return;
+    }
+    const draft = this.thinkingDrafts.get(path);
     if (!draft) {
       new Notice("没有可保存的内容");
       return;
     }
+    const snapshot: ThinkingCard = { ...draft };
     try {
-      await this.plugin.excerpts.writeThinkingCard(excerpt.file, draft);
-      this.thinkingDrafts.set(excerpt.path, { ...draft });
+      await this.plugin.excerpts.writeThinkingCard(excerpt.file, snapshot);
+      if (this.closed) return;
+      this.notesData.set(path, { thinking: snapshot, review: data.review });
+      const current = this.notesStates.get(path);
+      if (current && current.status === "loaded") {
+        this.notesStates.set(path, { ...current, mtime: readFileMtime(excerpt.file) });
+      }
+      this.thinkingDrafts.delete(path);
       this.editingThinkingPath = null;
       this.ai.analogies = null;
       new Notice("思考卡片已保存");
-      this.render();
+      if (!this.closed) this.render();
     } catch (error) {
       new Notice(`思考卡片保存失败：${error instanceof Error ? error.message : String(error)}`);
     }

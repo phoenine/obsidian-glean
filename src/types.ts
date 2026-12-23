@@ -1,5 +1,6 @@
 import type { TFile } from "obsidian";
 
+/** 历史 view type 名称（旧版本挂在侧栏）；保持值不变以便升级时识别并迁移旧 leaf。 */
 export const ZHAIZHAI_VIEW_TYPE = "zhaizhai-sidebar";
 
 export type ZhaiZhaiViewMode = "books" | "book-detail" | "excerpts" | "excerpt-detail";
@@ -76,7 +77,7 @@ export interface ZhaiZhaiSettings {
   includeDataviewSection: boolean;
   /** 书名是否自动包裹《》。 */
   wrapNameInBookBrackets: boolean;
-  /** 摘摘主页（书单）对应的笔记文件路径，返回书单时页面跳转到这里（默认藏书阁）。 */
+  /** 历史设置：摘摘主页文件路径（兼容保留，一期改为工作台内导航，不再跳转笔记）。 */
   homeFile: string;
   /** AI 教练模型配置。 */
   aiModel: AiModelConfig;

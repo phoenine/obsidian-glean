@@ -1,5 +1,6 @@
 /**
- * 摘摘主工作区纯逻辑测试：布局档位、顶部导航、筛选、摘抄导航与展示派生。
+ * 摘摘主工作区纯逻辑测试：布局档位、顶部导航、筛选、摘抄导航、展示派生、
+ * 旧侧栏 leaf 迁移、正文 mtime 缓存与加载状态判断。
  * 由 node 原生 TypeScript 类型剥离直接运行。
  */
 import {
@@ -7,14 +8,24 @@ import {
   NARROW_LAYOUT_MAX_WIDTH,
   activeTopTab,
   buildExcerptNavigation,
+  canReuseExcerptNotesCache,
+  canStartCoachReview,
+  classifyZhaiZhaiLeaves,
   collectMoodOptions,
   countReadingBooks,
   coverPaletteIndex,
+  decideExcerptNotesLoad,
   excerptPlaceLabel,
   filterBookExcerpts,
   filterBooks,
   filterExcerpts,
+  hasExcerptDraftConflict,
   hasThinkingContent,
+  isExcerptNotesCacheFresh,
+  isExcerptNotesReady,
+  isMainAreaLeaf,
+  isThinkingDraftDirty,
+  readFileMtime,
   resolveActiveExcerpt,
   resolveLayoutTier
 } from "../src/utils/view-logic.ts";
@@ -133,6 +144,102 @@ check("任意字段有内容", hasThinkingContent({ topic: "", initial: "", kid:
 const idx1 = coverPaletteIndex("认知觉醒", 8);
 check("封面调色板下标稳定且合法", idx1 === coverPaletteIndex("认知觉醒", 8) && idx1 >= 0 && idx1 < 8);
 check("封面调色板空数量回退 0", coverPaletteIndex("x", 0) === 0);
+
+console.log("旧侧栏 leaf 迁移（主工作区 rootSplit vs 侧栏）");
+const rootSplit = { id: "root" };
+const rightRoot = { id: "right" };
+const leftRoot = { id: "left" };
+const popoutRoot = { id: "popout" };
+function leafWithRoot(id: string, root: unknown, throwOnGetRoot = false) {
+  return {
+    id,
+    getRoot: () => {
+      if (throwOnGetRoot) throw new Error("detached");
+      return root;
+    }
+  };
+}
+const mainLeaf = leafWithRoot("main", rootSplit);
+const rightSidebarLeaf = leafWithRoot("right-sidebar", rightRoot);
+const leftSidebarLeaf = leafWithRoot("left-sidebar", leftRoot);
+const popoutLeaf = leafWithRoot("popout", popoutRoot);
+const extraMainLeaf = leafWithRoot("extra-main", rootSplit);
+const brokenLeaf = leafWithRoot("broken", null, true);
+
+check("主区 leaf 判定为可复用", isMainAreaLeaf(mainLeaf, rootSplit) === true);
+check("右侧栏 leaf 判定为非主区", isMainAreaLeaf(rightSidebarLeaf, rootSplit) === false);
+check("左侧栏 leaf 判定为非主区", isMainAreaLeaf(leftSidebarLeaf, rootSplit) === false);
+check("弹窗 leaf 判定为非主区", isMainAreaLeaf(popoutLeaf, rootSplit) === false);
+check("rootSplit 缺失时一律视为非主区", isMainAreaLeaf(mainLeaf, null) === false);
+check("getRoot 抛错时安全视为非主区", isMainAreaLeaf(brokenLeaf, rootSplit) === false);
+
+const mixedLeaves = [rightSidebarLeaf, mainLeaf, leftSidebarLeaf, extraMainLeaf, popoutLeaf];
+const classified = classifyZhaiZhaiLeaves(mixedLeaves, rootSplit);
+check("多 leaf 时只复用第一枚主区 leaf", classified.reusable === mainLeaf);
+check(
+  "侧栏 / 弹窗 / 多余主区 leaf 全部进入待清理列表",
+  classified.stale.length === 4
+    && classified.stale.includes(rightSidebarLeaf)
+    && classified.stale.includes(leftSidebarLeaf)
+    && classified.stale.includes(popoutLeaf)
+    && classified.stale.includes(extraMainLeaf)
+);
+const sidebarOnly = classifyZhaiZhaiLeaves([rightSidebarLeaf, leftSidebarLeaf], rootSplit);
+check("仅有旧侧栏 leaf 时没有可复用主区 leaf", sidebarOnly.reusable === null);
+check("仅有旧侧栏 leaf 时全部待 detach", sidebarOnly.stale.length === 2);
+const emptyClassified = classifyZhaiZhaiLeaves([], rootSplit);
+check("无 leaf 时为空结果", emptyClassified.reusable === null && emptyClassified.stale.length === 0);
+
+console.log("摘抄正文 mtime 缓存与加载状态");
+check("读取 TFile.stat.mtime", readFileMtime({ stat: { mtime: 1700000000000 } }) === 1700000000000);
+check("mtime 缺失返回 null", readFileMtime({ stat: {} }) === null);
+check("文件缺失返回 null", readFileMtime(null) === null && readFileMtime(undefined) === null);
+check("非法 mtime 返回 null", readFileMtime({ stat: { mtime: Number.NaN } }) === null);
+
+check("mtime 一致视为新鲜", isExcerptNotesCacheFresh(100, 100) === true);
+check("mtime 不一致视为过期", isExcerptNotesCacheFresh(100, 101) === false);
+check("任一方 mtime 未知不可复用", isExcerptNotesCacheFresh(null, 100) === false && isExcerptNotesCacheFresh(100, null) === false);
+check("双方 mtime 未知不可复用", isExcerptNotesCacheFresh(null, null) === false);
+
+check("无草稿不构成冲突", hasExcerptDraftConflict(false, 100, 101) === false);
+check("有草稿且 mtime 未变不冲突", hasExcerptDraftConflict(true, 100, 100) === false);
+check("有草稿且 mtime 变化视为冲突", hasExcerptDraftConflict(true, 100, 101) === true);
+check("有草稿且缓存 mtime 未知视为冲突", hasExcerptDraftConflict(true, null, 100) === true);
+check("无草稿且 mtime 一致可复用缓存", canReuseExcerptNotesCache(100, 100) === true);
+check("无草稿但 mtime 变化必须重读", canReuseExcerptNotesCache(100, 101) === false);
+check("有草稿但磁盘未变仍可复用缓存", canReuseExcerptNotesCache(100, 100, true) === true);
+check("有草稿且磁盘已变必须重读（保留草稿）", canReuseExcerptNotesCache(100, 101, true) === false);
+
+check("无缓存状态 → 加载", decideExcerptNotesLoad(undefined, 100) === "load");
+check("loading 状态 → 等待，避免并发重复读取", decideExcerptNotesLoad({ status: "loading", mtime: 100 }, 100) === "wait");
+check("error 状态不自动重试", decideExcerptNotesLoad({ status: "error", mtime: 100 }, 100) === "error");
+check("error 状态显式 retry → 加载", decideExcerptNotesLoad({ status: "error", mtime: 100 }, 100, { retry: true }) === "load");
+check("loaded 且 mtime 一致 → 复用", decideExcerptNotesLoad({ status: "loaded", mtime: 100 }, 100) === "reuse");
+check("loaded 且 mtime 变化 → 重新加载", decideExcerptNotesLoad({ status: "loaded", mtime: 100 }, 101) === "load");
+check("loaded 且 mtime 未知 → 重新加载", decideExcerptNotesLoad({ status: "loaded", mtime: null }, 100) === "load");
+check(
+  "loaded 且 mtime 一致但有草稿时无冲突可复用",
+  decideExcerptNotesLoad({ status: "loaded", mtime: 100 }, 100, { hasUnsavedDraft: true }) === "reuse"
+);
+check(
+  "loaded 且 mtime 变化且有草稿 → 重新读取持久化内容",
+  decideExcerptNotesLoad({ status: "loaded", mtime: 100 }, 101, { hasUnsavedDraft: true }) === "load"
+);
+
+check("仅 loaded 状态允许编辑与发起 AI 点评", isExcerptNotesReady("loaded") === true);
+check("loading 状态禁止编辑与 AI 点评", isExcerptNotesReady("loading") === false && isExcerptNotesReady(undefined) === false);
+check("error 状态禁止编辑与 AI 点评", isExcerptNotesReady("error") === false);
+check("loaded 且无并发请求可发起点评", canStartCoachReview("a.md", new Set(), "loaded") === true);
+check("loading 时拦截 AI 点评", canStartCoachReview("a.md", new Set(), "loading") === false);
+check("error 时拦截 AI 点评", canStartCoachReview("a.md", new Set(), "error") === false);
+check("未加载状态（undefined）拦截 AI 点评", canStartCoachReview("a.md", new Set(), undefined) === false);
+check("同一目标路径并发请求被拦截", canStartCoachReview("a.md", new Set(["a.md"]), "loaded") === false);
+check("目标路径为空被拦截", canStartCoachReview("  ", new Set(), "loaded") === false);
+
+const savedCard = { topic: "主题", initial: "初理解", kid: "讲给孩子", gap: "缺口", analogy: "类比", final: "最终解释" };
+check("思考草稿与已保存完全一致不算未保存草稿", isThinkingDraftDirty({ ...savedCard }, savedCard) === false);
+check("思考草稿改了一个字段即视为未保存草稿", isThinkingDraftDirty({ ...savedCard, analogy: "新类比" }, savedCard) === true);
+check("空白差异也会被识别为草稿改动", isThinkingDraftDirty({ ...savedCard, topic: "主题 " }, savedCard) === true);
 
 console.log("");
 if (failures > 0) {
