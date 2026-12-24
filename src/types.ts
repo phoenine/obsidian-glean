@@ -3,7 +3,7 @@ import type { TFile } from "obsidian";
 /** 历史 view type 名称（旧版本挂在侧栏）；保持值不变以便升级时识别并迁移旧 leaf。 */
 export const ZHAIZHAI_VIEW_TYPE = "zhaizhai-sidebar";
 
-export type ZhaiZhaiViewMode = "books" | "book-detail" | "excerpts" | "explore" | "excerpt-detail";
+export type ZhaiZhaiViewMode = "books" | "book-detail" | "excerpts" | "explore" | "stats" | "excerpt-detail";
 
 /** 书籍笔记（Books/《书名》.md），字段与 KnowledgeOS 现有格式对齐。 */
 export interface Book {
@@ -17,6 +17,8 @@ export interface Book {
   category?: string;
   source: string[];
   status?: string;
+  /** frontmatter 原始 status（用于统计页轻标注旧版布尔状态归一化；不写回、不改 schema）。 */
+  rawStatus?: unknown;
   start?: string;
   cover?: string;
   excerptCount: number;

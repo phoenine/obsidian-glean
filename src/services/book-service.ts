@@ -147,6 +147,7 @@ export class BookService {
       category: fm.category !== undefined && fm.category !== null ? String(fm.category) : undefined,
       source: toStringList(fm.source) ?? [],
       status: normalizeStatus(fm.status),
+      rawStatus: fm.status,
       start: fm.start !== undefined && fm.start !== null ? String(fm.start) : undefined,
       cover: fm.cover !== undefined && fm.cover !== null ? String(fm.cover) : undefined,
       excerptCount: 0

@@ -31,7 +31,8 @@ import {
   type ExcerptDeletionPlan,
   type ExcerptReturnTo,
   type LayoutTier,
-  type NotesLoadStatus
+  type NotesLoadStatus,
+  type TopTab
 } from "../utils/view-logic";
 import { normalizeTagLabels } from "../utils/tags";
 import {
@@ -73,6 +74,19 @@ import {
   type MoodStatItem,
   type TagStatItem
 } from "../utils/explore-logic";
+import {
+  CATEGORY_TOP_LIMIT,
+  collectHeatmapYearOptions,
+  computeReadingStats,
+  DEFAULT_STATS_HEATMAP_RANGE,
+  DEFAULT_STATS_WEEKLY_RANGE,
+  resolveToday,
+  STATUS_UNSET_KEY,
+  type ReadingStatsResult,
+  type StatsHeatmapRange,
+  type StatsWeeklyRange,
+  type WeeklyBucket
+} from "../utils/stats-logic";
 import { BookFormModal } from "./book-form-modal";
 import { DeleteExcerptModal } from "./delete-excerpt-modal";
 import { ExcerptFormModal } from "./excerpt-form-modal";
@@ -110,6 +124,23 @@ interface ExcerptNotesData {
   review: CoachReview | null;
 }
 
+interface StatsNotesTask {
+  path: string;
+  file: Excerpt["file"];
+  mtime: number | null;
+  requestId: number;
+}
+
+interface StatsNotesReadiness {
+  notesByPath: Map<string, ExcerptNotesData>;
+  pendingCount: number;
+  errorCount: number;
+  loadedCount: number;
+}
+
+/** 统计页异步读取摘抄正文的受控并发数（不阻塞首屏图表）。 */
+const STATS_NOTES_CONCURRENCY = 4;
+
 /**
  * 拾墨中间主工作区视图（单标签页，无内部左侧栏）：
  * 顶部横向导航 + 书架 / 书籍详情 / 全部摘抄（宽屏 Master-Detail）/ 摘抄详情。
@@ -145,6 +176,17 @@ export class ZhaiZhaiView extends ItemView {
   private exploreDetailSort: ExploreDetailSort = "newest";
   private docClickHandler: ((event: MouseEvent) => void) | null = null;
   private docKeydownHandler: ((event: KeyboardEvent) => void) | null = null;
+
+  // P2 读书统计状态
+  private statsWeeklyRange: StatsWeeklyRange = DEFAULT_STATS_WEEKLY_RANGE;
+  private statsHeatmapRange: StatsHeatmapRange = DEFAULT_STATS_HEATMAP_RANGE;
+  private statsSelectedWeekKey: string | null = null;
+  private statsCategoriesExpanded = false;
+  /** 统计页摘抄正文扫描队列（复用 notesStates / notesData 的 mtime 缓存）。 */
+  private statsNotesQueue: StatsNotesTask[] = [];
+  private statsNotesInFlight = new Set<string>();
+  private statsNotesScanRunning = false;
+  private statsProgressState: { total: number; done: number } | null = null;
 
   /** 列表里展开「就地编辑摘抄」的摘抄路径。 */
   private inlineEditExcerptPath: string | null = null;
@@ -222,6 +264,10 @@ export class ZhaiZhaiView extends ItemView {
     this.reviewRequestSeq += 1;
     this.notesStates.clear();
     this.notesData.clear();
+    this.statsNotesQueue = [];
+    this.statsNotesInFlight.clear();
+    this.statsNotesScanRunning = false;
+    this.statsProgressState = null;
     this.thinkingDrafts.clear();
     this.excerptDrafts.clear();
     this.reviewInFlight.clear();
@@ -300,12 +346,18 @@ export class ZhaiZhaiView extends ItemView {
     this.notesStates.delete(path);
     this.notesData.delete(path);
     this.reviewErrors.delete(path);
+    if (this.statsNotesQueue.length > 0) {
+      this.statsNotesQueue = this.statsNotesQueue.filter((task) => task.path !== path);
+    }
   }
 
   /** vault rename 时由插件调用：迁移当前选中路径、缓存与编辑草稿的 key。 */
   handleVaultRename(oldPath: string, newPath: string): void {
     this.invalidateExcerptCache(oldPath);
     this.invalidateExcerptCache(newPath);
+    if (this.statsNotesQueue.length > 0) {
+      this.statsNotesQueue = this.statsNotesQueue.filter((task) => task.path !== oldPath);
+    }
     if (this.selectedExcerptPath === oldPath) this.selectedExcerptPath = newPath;
     if (this.pendingExcerptPath === oldPath) this.pendingExcerptPath = newPath;
     if (this.editingThinkingPath === oldPath) this.editingThinkingPath = newPath;
@@ -327,6 +379,7 @@ export class ZhaiZhaiView extends ItemView {
 
   private resetTransientState(): void {
     this.exploreIntersectOpen = false;
+    this.statsProgressState = null;
     this.inlineEditExcerptPath = null;
     this.detailEditExcerptInfo = false;
     this.detailDraft = null;
@@ -394,6 +447,12 @@ export class ZhaiZhaiView extends ItemView {
 
     if (this.mode === "explore") {
       this.renderExplore(stage);
+      this.finishRender(root);
+      return;
+    }
+
+    if (this.mode === "stats") {
+      this.renderStatsView(stage);
       this.finishRender(root);
       return;
     }
@@ -474,6 +533,15 @@ export class ZhaiZhaiView extends ItemView {
       activeTab === "explore",
       () => this.goExploreTab()
     );
+    this.renderNavTab(
+      nav,
+      "stats",
+      "统计",
+      "bar-chart",
+      null,
+      activeTab === "stats",
+      () => this.goStatsTab()
+    );
 
     const actions = topbar.createDiv({ cls: "zz-topbar-actions" });
     iconTextButton(actions, "新建书籍", "plus", () => new BookFormModal(this.plugin).open());
@@ -484,7 +552,7 @@ export class ZhaiZhaiView extends ItemView {
 
   private renderNavTab(
     parent: HTMLElement,
-    tab: "books" | "excerpts" | "explore",
+    tab: TopTab,
     label: string,
     icon: string,
     count: number | null,
@@ -520,6 +588,13 @@ export class ZhaiZhaiView extends ItemView {
     this.exploreView = "overview";
     this.exploreIntersectOpen = false;
     this.prepareExploreNavigation();
+    this.render();
+  }
+
+  /** 顶部第 4 个一级 Tab：读书统计（纯前端派生，零 schema 变更）。 */
+  private goStatsTab(): void {
+    this.mode = "stats";
+    this.resetTransientState();
     this.render();
   }
 
@@ -2892,6 +2967,1204 @@ export class ZhaiZhaiView extends ItemView {
     }
   }
 
+  // ============ 视图（P2）：读书统计 ============
+
+  private currentWorkspaceWidth(): number {
+    const workspace = this.containerEl.querySelector<HTMLElement>(".zz-workspace");
+    return workspace?.clientWidth ?? WIDE_LAYOUT_MIN_WIDTH;
+  }
+
+  private rerenderPreservingStageScroll(): void {
+    const stage = this.containerEl.querySelector<HTMLElement>(".zz-stage");
+    const scrollTop = stage?.scrollTop ?? 0;
+    this.render();
+    const next = this.containerEl.querySelector<HTMLElement>(".zz-stage");
+    if (next) next.scrollTop = scrollTop;
+  }
+
+  /**
+   * 统计页异步读取全部摘抄正文（思考卡 + 教练点评）：
+   * 复用 notesStates / notesData 的 mtime 缓存，只对缺失 / 过期 / 重试的路径排队，
+   * 以固定并发数分批读取，加载期间仅占位不阻塞其余图表首屏。
+   */
+  private ensureStatsNotes(excerpts: readonly Excerpt[], options: { retryErrors?: boolean } = {}): void {
+    let enqueued = false;
+    for (const excerpt of excerpts) {
+      const path = excerpt.path;
+      const currentMtime = readFileMtime(excerpt.file);
+      const state = this.notesStates.get(path);
+      if (state?.status === "loaded" && state.mtime === null && currentMtime === null) continue;
+      const decision = decideExcerptNotesLoad(state, currentMtime, {
+        retry: options.retryErrors ?? false,
+        hasUnsavedDraft: false
+      });
+      if (decision !== "load") continue;
+      const requestId = ++this.notesLoadSeq;
+      this.notesStates.set(path, { status: "loading", mtime: currentMtime, requestId });
+      this.statsNotesQueue.push({ path, file: excerpt.file, mtime: currentMtime, requestId });
+      enqueued = true;
+    }
+    if (enqueued && !this.statsNotesScanRunning) {
+      this.statsNotesScanRunning = true;
+      this.pumpStatsNotes();
+    }
+  }
+
+  private pumpStatsNotes(): void {
+    if (this.closed) {
+      this.statsNotesQueue = [];
+      this.statsNotesInFlight.clear();
+      this.statsNotesScanRunning = false;
+      return;
+    }
+    while (this.statsNotesInFlight.size < STATS_NOTES_CONCURRENCY && this.statsNotesQueue.length > 0) {
+      const task = this.statsNotesQueue.shift()!;
+      const taskKey = `${task.path}#${task.requestId}`;
+      this.statsNotesInFlight.add(taskKey);
+      void this.plugin.excerpts.readExcerptNotes(task.file)
+        .then(({ thinking, review }) => {
+          if (this.closed) return;
+          if (this.notesStates.get(task.path)?.requestId !== task.requestId) return;
+          this.notesData.set(task.path, { thinking, review });
+          this.notesStates.set(task.path, { status: "loaded", mtime: task.mtime, requestId: task.requestId });
+        })
+        .catch((error) => {
+          if (this.closed) return;
+          if (this.notesStates.get(task.path)?.requestId !== task.requestId) return;
+          this.notesData.delete(task.path);
+          this.notesStates.set(task.path, {
+            status: "error",
+            mtime: task.mtime,
+            requestId: task.requestId,
+            error: error instanceof Error ? error.message : String(error)
+          });
+        })
+        .finally(() => {
+          this.statsNotesInFlight.delete(taskKey);
+          this.onStatsNotesTaskSettled(task.path);
+          if (!this.closed) this.pumpStatsNotes();
+          else this.statsNotesScanRunning = false;
+        });
+    }
+    if (this.statsNotesInFlight.size === 0 && this.statsNotesQueue.length === 0) {
+      this.statsNotesScanRunning = false;
+    }
+  }
+
+  private onStatsNotesTaskSettled(path: string): void {
+    if (this.closed) return;
+    if (this.statsProgressState) {
+      this.statsProgressState.done = Math.min(this.statsProgressState.total, this.statsProgressState.done + 1);
+      this.updateStatsProgressText();
+    }
+    if (this.statsNotesQueue.length === 0 && this.statsNotesInFlight.size === 0) {
+      if (this.mode === "stats") {
+        this.refreshStatsAfterNotes();
+      } else if (this.isViewingExcerpt(path)) {
+        this.render();
+      }
+    }
+  }
+
+  private updateStatsProgressText(): void {
+    const state = this.statsProgressState;
+    if (!state) return;
+    const text = `正在读取摘抄正文 ${state.done} / ${state.total} 条…`;
+    const progress = this.containerEl.querySelector<HTMLElement>("[data-zz-stats-thinking-progress]");
+    if (progress) progress.textContent = text;
+    const kpiSub = this.containerEl.querySelector<HTMLElement>("[data-zz-stats-kpi-thinking-sub]");
+    if (kpiSub) kpiSub.textContent = text;
+  }
+
+  private refreshStatsAfterNotes(): void {
+    this.statsProgressState = null;
+    if (this.closed || this.mode !== "stats") return;
+    this.rerenderPreservingStageScroll();
+  }
+
+  private retryStatsNotes(): void {
+    const excerpts = this.plugin.excerpts.listExcerpts();
+    let changed = false;
+    for (const excerpt of excerpts) {
+      const state = this.notesStates.get(excerpt.path);
+      if (state?.status !== "error") continue;
+      this.notesStates.delete(excerpt.path);
+      this.notesData.delete(excerpt.path);
+      changed = true;
+    }
+    if (!changed) return;
+    this.rerenderPreservingStageScroll();
+  }
+
+  private collectFreshStatsNotes(excerpts: readonly Excerpt[]): StatsNotesReadiness {
+    const notesByPath = new Map<string, ExcerptNotesData>();
+    let pendingCount = 0;
+    let errorCount = 0;
+    let loadedCount = 0;
+    for (const excerpt of excerpts) {
+      const state = this.notesStates.get(excerpt.path);
+      const currentMtime = readFileMtime(excerpt.file);
+      if (state?.status === "error") {
+        errorCount += 1;
+        continue;
+      }
+      const fresh = state?.status === "loaded"
+        && (currentMtime === null ? state.mtime === null : state.mtime === currentMtime);
+      const data = this.notesData.get(excerpt.path);
+      if (fresh && data) {
+        notesByPath.set(excerpt.path, data);
+        loadedCount += 1;
+      } else {
+        pendingCount += 1;
+      }
+    }
+    return { notesByPath, pendingCount, errorCount, loadedCount };
+  }
+
+  private renderStatsView(stage: HTMLElement): void {
+    stage.classList.remove("is-locked-scroll");
+    const books = this.plugin.books.listBooks();
+    const excerpts = this.plugin.excerpts.listExcerpts();
+    const bookByKey = new Map(books.map((book) => [book.bookKey, book]));
+    const today = resolveToday();
+    const yearOptions = collectHeatmapYearOptions(excerpts, today);
+    if (this.statsHeatmapRange !== "rolling12m" && !yearOptions.includes(this.statsHeatmapRange)) {
+      this.statsHeatmapRange = "rolling12m";
+    }
+
+    this.ensureStatsNotes(excerpts);
+    const notesInfo = this.collectFreshStatsNotes(excerpts);
+    const stats = computeReadingStats({
+      books,
+      excerpts,
+      configuredMoods: this.plugin.settings.moods,
+      today,
+      weeklyRange: this.statsWeeklyRange,
+      heatmapRange: this.statsHeatmapRange,
+      notesByPath: notesInfo.notesByPath
+    });
+
+    const container = stage.createDiv({ cls: "zz-container" });
+    if (stats.totalBooks === 0 && stats.totalEx === 0) {
+      this.statsProgressState = null;
+      this.renderStatsHeader(container, stats, false);
+      this.renderStatsEmptyState(container);
+      return;
+    }
+
+    const statsLoadingTotal = Math.max(0, stats.totalEx - notesInfo.errorCount);
+    this.statsProgressState = notesInfo.pendingCount > 0
+      ? { total: statsLoadingTotal, done: notesInfo.loadedCount }
+      : null;
+    this.renderStatsHeader(container, stats, true);
+    this.renderStatsKpiGrid(container, stats, notesInfo);
+    this.renderWeeklyTrendPanel(container, stats, bookByKey);
+    this.renderHeatmapPanel(container, stats);
+    this.renderBookDistributionGrid(container, stats);
+    this.renderMoodThinkingGrid(container, stats, notesInfo);
+    this.renderTopTagsPanel(container, stats);
+
+    const heatScroll = container.querySelector<HTMLElement>(".zz-heatmap-scroll");
+    if (heatScroll) {
+      const scrollToLatest = () => {
+        if (heatScroll.isConnected && heatScroll.scrollWidth > heatScroll.clientWidth) {
+          heatScroll.scrollLeft = heatScroll.scrollWidth;
+        }
+      };
+      scrollToLatest();
+      window.requestAnimationFrame(scrollToLatest);
+    }
+  }
+
+  private renderStatsHeader(container: HTMLElement, stats: ReadingStatsResult, showPills: boolean): void {
+    const header = container.createDiv({
+      cls: "zz-stats-header-bar",
+      attr: { "aria-label": "读书统计总览说明" }
+    });
+    const left = header.createDiv({ cls: "zz-stats-header-left" });
+    const title = left.createDiv({ cls: "zz-stats-title" });
+    const iconEl = title.createSpan();
+    setIcon(iconEl, "bar-chart");
+    title.createSpan({ text: "读书统计" });
+    left.createDiv({
+      cls: "zz-stats-sub",
+      text: "基于既有书目与摘抄实时派生 · 零额外录入，无需手动记录阅读时长"
+    });
+    if (!showPills) return;
+
+    const right = header.createDiv({ cls: "zz-stats-header-right" });
+    if (stats.abnormalDateCount > 0) {
+      const parts: string[] = [];
+      if (stats.missingDateCount > 0) parts.push(`${stats.missingDateCount} 条缺少有效 created 日期`);
+      if (stats.futureDateCount > 0) parts.push(`${stats.futureDateCount} 条 created 晚于今日（${stats.todayKey}）`);
+      const abnormalTip = `日期口径说明：${parts.join("，")}；已自动排除出周趋势与活跃日历，但仍计入总摘抄数、心情、标签与思考卡统计。`;
+      const pill = right.createSpan({
+        cls: "zz-data-note-pill is-warn",
+        attr: { tabindex: "0" }
+      });
+      const icon = pill.createSpan();
+      setIcon(icon, "alert-circle");
+      pill.createSpan({ text: `${stats.abnormalDateCount} 条日期异常未计入趋势` });
+      this.applyTooltip(pill, abnormalTip, "always");
+    }
+    const notePill = right.createSpan({
+      cls: "zz-data-note-pill",
+      attr: { tabindex: "0" }
+    });
+    const noteIcon = notePill.createSpan();
+    setIcon(noteIcon, "database");
+    notePill.createSpan({ text: `统计截至 ${stats.todayKey}` });
+    this.applyTooltip(
+      notePill,
+      "全部指标均由 Books/ 与 读书卡片/ 的既有 frontmatter 及正文 callout 纯前端派生，不新增字段、不改原笔记格式。",
+      "always"
+    );
+  }
+
+  private renderStatsEmptyState(container: HTMLElement): void {
+    const empty = container.createDiv({ cls: "zz-empty-state zz-stats-empty-state" });
+    const badge = empty.createDiv({ cls: "zz-stats-empty-icon" });
+    const icon = badge.createSpan();
+    setIcon(icon, "bar-chart");
+    empty.createDiv({ cls: "zz-empty-title", text: "还没有可供统计的阅读数据" });
+    empty.createDiv({
+      cls: "zz-empty-sub",
+      text: "在「拾墨」中录入第一本书或摘抄卡片后，这里会自动生成每周摘抄节奏、活跃日历热力图、书目分布与思考沉淀统计，无需手动打卡或填写阅读时长。"
+    });
+    const actions = empty.createDiv({ cls: "zz-empty-actions" });
+    iconTextButton(actions, "新建书籍", "plus", () => new BookFormModal(this.plugin).open());
+    iconTextButton(actions, "新建摘抄", "plus", () => {
+      if (this.plugin.books.listBooks().length === 0) {
+        new Notice("请先新建至少一本书籍，再录入摘抄");
+        new BookFormModal(this.plugin).open();
+        return;
+      }
+      new ExcerptFormModal(this.plugin, null).open();
+    }, { primary: true });
+  }
+
+  private renderStatsChartHeader(
+    panel: HTMLElement,
+    icon: string,
+    title: string,
+    subtitle: string
+  ): HTMLElement {
+    const head = panel.createDiv({ cls: "zz-chart-head" });
+    const left = head.createDiv({ cls: "zz-chart-head-left" });
+    const titleEl = left.createDiv({ cls: "zz-chart-title" });
+    const iconEl = titleEl.createSpan();
+    setIcon(iconEl, icon);
+    titleEl.createSpan({ text: title });
+    left.createDiv({ cls: "zz-chart-subtitle", text: subtitle });
+    return head;
+  }
+
+  private createKpiCard(
+    parent: HTMLElement,
+    label: string,
+    icon: string,
+    value: string,
+    unit: string
+  ): { card: HTMLElement; sub: HTMLElement; valueEl: HTMLElement; unitEl: HTMLElement } {
+    const card = parent.createEl("article", { cls: "zz-kpi-card" });
+    const head = card.createDiv({ cls: "zz-kpi-head" });
+    head.createSpan({ text: label });
+    const iconEl = head.createSpan({ cls: "zz-kpi-icon" });
+    setIcon(iconEl, icon);
+    const valueRow = card.createDiv({ cls: "zz-kpi-val-row" });
+    const valueEl = valueRow.createSpan({ cls: "zz-kpi-val", text: value });
+    const unitEl = valueRow.createSpan({ cls: "zz-kpi-unit", text: unit });
+    const sub = card.createDiv({ cls: "zz-kpi-sub" });
+    return { card, sub, valueEl, unitEl };
+  }
+
+  private renderStatsKpiGrid(
+    container: HTMLElement,
+    stats: ReadingStatsResult,
+    notesInfo: StatsNotesReadiness
+  ): void {
+    const grid = container.createDiv({
+      cls: "zz-kpi-grid",
+      attr: { "aria-label": "核心阅读指标" }
+    });
+
+    const total = this.createKpiCard(grid, "总摘抄数", "quote", String(stats.totalEx), "条");
+    if (stats.thisWeekCount > 0) {
+      total.sub.createSpan({ text: "本周 " });
+      total.sub.createSpan({ cls: "zz-kpi-delta", text: `+${stats.thisWeekCount}` });
+      total.sub.createSpan({ text: " 条" });
+      if (stats.weekDelta !== 0) {
+        const deltaText = stats.weekDelta > 0 ? `+${stats.weekDelta}` : String(stats.weekDelta);
+        total.sub.createSpan({ text: ` · 较上周 ${deltaText}` });
+      } else {
+        total.sub.createSpan({ text: " · 与上周持平" });
+      }
+    } else {
+      total.sub.createSpan({ text: "本周暂无新摘抄" });
+    }
+
+    const booksCard = this.createKpiCard(grid, "藏书与状态", "library", String(stats.totalBooks), "本");
+    const statusSummary = stats.statusItems.length > 0
+      ? stats.statusItems.map((item) => `${item.label} ${item.count}`).join(" · ")
+      : stats.totalBooks > 0
+        ? "均尚未设置阅读状态"
+        : "暂无书籍";
+    booksCard.sub.createSpan({ text: statusSummary });
+    this.applyTooltip(booksCard.sub, statusSummary, "truncated");
+
+    const activeCard = this.createKpiCard(grid, "近 12 月活跃天数", "flame", String(stats.rolling12mActiveDays), "天");
+    activeCard.sub.createSpan({ text: "当前连续 " });
+    activeCard.sub.createEl("strong", { cls: "zz-kpi-accent", text: String(stats.currentStreak) });
+    activeCard.sub.createSpan({ text: ` 天 · 最长 ${stats.longestStreak} 天` });
+
+    const thinkingCard = this.createKpiCard(grid, "思考卡完成率", "brain", "", "");
+    if (notesInfo.pendingCount > 0) {
+      const loadingTotal = Math.max(0, stats.totalEx - notesInfo.errorCount);
+      thinkingCard.valueEl.setText("…");
+      thinkingCard.unitEl.setText("读取正文中");
+      thinkingCard.sub.createSpan({
+        text: `正在读取摘抄正文 ${notesInfo.loadedCount} / ${loadingTotal} 条…`,
+        attr: { "data-zz-stats-kpi-thinking-sub": "" }
+      });
+    } else {
+      thinkingCard.valueEl.setText(`${stats.thinkingRate}%`);
+      thinkingCard.unitEl.setText(`${stats.thinkingAnyCount} / ${stats.totalEx}`);
+      const subText = stats.reviewedCount > 0
+        ? stats.avgCoachScore !== null
+          ? `教练点评 ${stats.reviewedCount} 条 · 均分 ${stats.avgCoachScore}★`
+          : `教练点评 ${stats.reviewedCount} 条 · 暂无星级`
+        : "暂无 AI 教练点评记录";
+      thinkingCard.sub.createSpan({ text: subText });
+      const fullTip = `思考卡：至少填 1 步 ${stats.thinkingAnyCount} 条（${stats.thinkingRate}%）· 六步全填 ${stats.thinkingFullCount} 条 · 部分填写 ${stats.thinkingPartialCount} 条`
+        + (stats.reviewedCount > 0
+          ? ` · 教练点评 ${stats.reviewedCount} 条${stats.avgCoachScore !== null ? ` · 均分 ${stats.avgCoachScore}★` : ""}`
+          : " · 暂无 AI 教练点评记录");
+      this.applyTooltip(thinkingCard.card, fullTip, "always");
+    }
+  }
+
+  private renderWeeklyTrendPanel(
+    container: HTMLElement,
+    stats: ReadingStatsResult,
+    bookByKey: Map<string, Book>
+  ): void {
+    const panel = container.createDiv({
+      cls: "zz-chart-panel",
+      attr: { "aria-label": "每周摘抄数趋势" }
+    });
+    const weeks = stats.weeklySeries;
+    const rangeSum = weeks.reduce((sum, week) => sum + week.count, 0);
+    const rangeAvg = weeks.length > 0 ? (rangeSum / weeks.length).toFixed(1) : "0.0";
+    const peakWeek = weeks.reduce<WeeklyBucket | null>(
+      (best, week) => (!best || week.count > best.count ? week : best),
+      null
+    );
+    const zeroWeeks = weeks.filter((week) => week.count === 0).length;
+    const subtitle = `区间共 ${rangeSum} 条 · 周均 ${rangeAvg} 条`
+      + (peakWeek && peakWeek.count > 0 ? ` · 峰值 ${peakWeek.count} 条（${peakWeek.rangeText}）` : "")
+      + (zeroWeeks > 0 ? ` · 空周 ${zeroWeeks} 周` : "");
+    const head = this.renderStatsChartHeader(panel, "trending-up", "每周摘抄趋势", subtitle);
+    const controls = head.createDiv({ cls: "zz-chart-controls" });
+    const seg = controls.createDiv({
+      cls: "zz-seg-control",
+      attr: { role: "group", "aria-label": "周趋势时间范围" }
+    });
+    const yearLabel = stats.todayKey.slice(0, 4);
+    const rangeOptions: Array<[StatsWeeklyRange, string]> = [
+      ["8w", "近 8 周"],
+      ["12w", "近 12 周"],
+      ["year", `今年 (${yearLabel})`]
+    ];
+    for (const [value, label] of rangeOptions) {
+      const btn = seg.createEl("button", {
+        cls: `zz-seg-btn${this.statsWeeklyRange === value ? " is-active" : ""}`,
+        text: label,
+        attr: { type: "button" }
+      });
+      btn.addEventListener("click", () => {
+        this.statsWeeklyRange = value;
+        this.statsSelectedWeekKey = null;
+        this.rerenderPreservingStageScroll();
+      });
+    }
+
+    const wrap = panel.createDiv({ cls: "zz-weekly-chart-wrap" });
+    this.renderWeeklySvg(wrap, weeks, this.statsWeeklyRange, this.statsSelectedWeekKey, bookByKey);
+
+    const selectedWeek = weeks.find((week) => week.key === this.statsSelectedWeekKey) ?? null;
+    if (selectedWeek) {
+      const ribbon = panel.createDiv({ cls: "zz-week-detail-ribbon", attr: { role: "status" } });
+      const left = ribbon.createDiv({ cls: "zz-week-detail-left" });
+      left.createEl("strong", {
+        text: `${selectedWeek.isCurrent ? "本周 · " : ""}${selectedWeek.rangeText}`
+      });
+      left.createSpan({
+        text: `${selectedWeek.count} 条摘抄${selectedWeek.bookKeys.length > 0 ? ` · 涉及 ${selectedWeek.bookKeys.length} 本书` : "（该周无摘抄记录）"}`
+      });
+      if (selectedWeek.bookKeys.length > 0) {
+        const booksWrap = left.createDiv({ cls: "zz-week-detail-books" });
+        for (const bookKey of selectedWeek.bookKeys.slice(0, 4)) {
+          const book = bookByKey.get(bookKey);
+          if (!book) continue;
+          const pill = booksWrap.createEl("button", {
+            cls: "zz-week-book-pill",
+            text: `《${book.name}》`,
+            attr: { type: "button", title: `站内打开《${book.name}》详情` }
+          });
+          pill.addEventListener("click", () => this.openBook({ key: book.bookKey }));
+        }
+      }
+      const clear = ribbon.createEl("button", {
+        cls: "zz-btn zz-btn-sm",
+        text: "收起详情",
+        attr: { type: "button" }
+      });
+      clear.addEventListener("click", () => {
+        this.statsSelectedWeekKey = null;
+        this.rerenderPreservingStageScroll();
+      });
+    }
+
+    const footer = panel.createDiv({ cls: "zz-chart-footer" });
+    footer.createSpan({
+      text: "按周一至周日自然周统计 · 空周保留 0 刻度 · 点击或聚焦任意柱条可查看该周涉及书目"
+    });
+    const thisWeek = footer.createSpan();
+    thisWeek.createSpan({ text: "本周高亮：" });
+    thisWeek.createEl("strong", { text: String(stats.thisWeekCount) });
+    thisWeek.createSpan({ text: " 条" });
+  }
+
+  private renderWeeklySvg(
+    wrap: HTMLElement,
+    weeks: WeeklyBucket[],
+    rangeMode: StatsWeeklyRange,
+    selectedKey: string | null,
+    bookByKey: Map<string, Book>
+  ): void {
+    const count = weeks.length;
+    const maxVal = Math.max(1, ...weeks.map((week) => week.count));
+    const yMax = maxVal <= 4 ? 4 : Math.ceil(maxVal / 2) * 2;
+    const isYear = rangeMode === "year";
+    const svgW = isYear ? Math.max(760, count * 16 + 56) : 760;
+    const svgH = 204;
+    const padL = 32;
+    const padR = 14;
+    const padT = 22;
+    const padB = 34;
+    const plotW = svgW - padL - padR;
+    const plotH = svgH - padT - padB;
+    const slotW = plotW / Math.max(1, count);
+    const barW = isYear ? Math.max(7, Math.min(11, slotW * 0.68)) : Math.min(34, slotW * 0.54);
+
+    const svg = wrap.createSvg("svg", {
+      cls: "zz-weekly-svg",
+      attr: {
+        viewBox: `0 0 ${svgW} ${svgH}`,
+        role: "img",
+        "aria-label": "每周摘抄数趋势柱状图"
+      }
+    });
+    if (isYear) svg.style.minWidth = `${svgW}px`;
+
+    const gridValues = [0, Math.round(yMax / 2), yMax];
+    for (const gv of gridValues) {
+      const y = padT + plotH - (gv / yMax) * plotH;
+      const lineAttrs: Record<string, string> = {
+        x1: String(padL),
+        x2: String(svgW - padR),
+        y1: y.toFixed(1),
+        y2: y.toFixed(1),
+        stroke: "var(--zz-chart-grid)",
+        "stroke-width": "1"
+      };
+      if (gv > 0) lineAttrs["stroke-dasharray"] = "3 3";
+      svg.createSvg("line", { attr: lineAttrs });
+      const label = svg.createSvg("text", {
+        attr: {
+          x: String(padL - 8),
+          y: (y + 3.5).toFixed(1),
+          "text-anchor": "end",
+          fill: "var(--zz-faint)",
+          "font-size": "10.5",
+          style: "font-variant-numeric:tabular-nums;"
+        }
+      });
+      label.textContent = String(gv);
+    }
+
+    let lastYearMonth = -1;
+    weeks.forEach((week, index) => {
+      const cx = padL + index * slotW + slotW / 2;
+      const bx = cx - barW / 2;
+      const barH = week.count > 0 ? Math.max(6, (week.count / yMax) * plotH) : 3;
+      const by = padT + plotH - barH;
+      const isSelected = selectedKey === week.key;
+      const bookNames = week.bookKeys
+        .map((key) => bookByKey.get(key)?.name)
+        .filter((name): name is string => Boolean(name));
+      const tipBooks = bookNames.length > 0
+        ? ` · ${bookNames.slice(0, 2).map((name) => `《${name}》`).join("")}${bookNames.length > 2 ? ` 等 ${bookNames.length} 本` : ""}`
+        : "";
+      const tip = `${week.isCurrent ? "本周 · " : ""}${week.rangeText}：${week.count} 条摘抄${tipBooks}`;
+
+      let showXLabel = true;
+      let xLabelText = week.label;
+      if (isYear) {
+        const month = week.start.getMonth() + 1;
+        if (week.isCurrent) {
+          xLabelText = "本周";
+        } else if (month !== lastYearMonth && index < count - 2) {
+          xLabelText = `${month}月`;
+          lastYearMonth = month;
+        } else {
+          showXLabel = false;
+        }
+      }
+
+      const group = svg.createSvg("g", {
+        cls: `zz-week-col${isSelected ? " is-selected" : ""}`,
+        attr: {
+          tabindex: "0",
+          role: "button",
+          "aria-label": tip,
+          "data-week-key": week.key,
+          "data-zz-tip": tip
+        }
+      });
+      const activate = () => {
+        this.statsSelectedWeekKey = this.statsSelectedWeekKey === week.key ? null : week.key;
+        this.rerenderPreservingStageScroll();
+      };
+      group.addEventListener("click", activate);
+      group.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          activate();
+        }
+      });
+
+      if (week.isCurrent) {
+        this.createSvgRect(group, cx - slotW / 2 + 2, padT - 6, Math.max(10, slotW - 4), plotH + 10, 6, "var(--zz-chart-band)");
+      }
+      this.createSvgRect(group, cx - slotW / 2, padT - 6, slotW, plotH + 34, 5, undefined, "zz-week-hit");
+      this.createSvgRect(
+        group,
+        bx,
+        by,
+        barW,
+        barH,
+        week.count === 0 ? 1.5 : 4,
+        undefined,
+        `zz-week-bar${week.count === 0 ? " is-zero" : ""}${week.isCurrent ? " is-current" : ""}`
+      );
+
+      if ((!isYear && week.count > 0) || week.isCurrent) {
+        const countLabel = group.createSvg("text", {
+          attr: {
+            x: cx.toFixed(1),
+            y: (by - 6).toFixed(1),
+            "text-anchor": "middle",
+            fill: week.isCurrent ? "var(--zz-accent)" : "var(--zz-muted)",
+            "font-size": "11",
+            "font-weight": week.isCurrent ? "700" : "600",
+            style: "font-variant-numeric:tabular-nums;"
+          }
+        });
+        countLabel.textContent = String(week.count);
+      }
+      if (showXLabel) {
+        const xLabel = group.createSvg("text", {
+          attr: {
+            x: cx.toFixed(1),
+            y: String(svgH - 10),
+            "text-anchor": "middle",
+            fill: week.isCurrent ? "var(--zz-accent)" : "var(--zz-muted)",
+            "font-size": week.isCurrent ? "11" : "10.5",
+            "font-weight": week.isCurrent ? "700" : "500"
+          }
+        });
+        xLabel.textContent = xLabelText;
+      }
+    });
+  }
+
+  private createSvgRect(
+    parent: SVGElement,
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    rx: number,
+    fill?: string,
+    cls?: string
+  ): SVGElement {
+    const attrs: Record<string, string> = {
+      x: x.toFixed(1),
+      y: y.toFixed(1),
+      width: width.toFixed(1),
+      height: height.toFixed(1),
+      rx: String(rx)
+    };
+    if (fill) attrs.fill = fill;
+    const rect = parent.createSvg("rect", cls ? { cls, attr: attrs } : { attr: attrs });
+    return rect;
+  }
+
+  private renderHeatmapPanel(container: HTMLElement, stats: ReadingStatsResult): void {
+    const panel = container.createDiv({
+      cls: "zz-chart-panel",
+      attr: { "aria-label": "摘抄活跃日历热力图" }
+    });
+    const rangeLabel = this.statsHeatmapRange === "rolling12m" ? "近 12 个月" : `${this.statsHeatmapRange} 年`;
+    const head = this.renderStatsChartHeader(panel, "calendar", "活跃日历热力图", "");
+    const subtitle = head.querySelector<HTMLElement>(".zz-chart-subtitle");
+    if (subtitle) {
+      subtitle.empty();
+      subtitle.createSpan({ text: `${rangeLabel}共 ` });
+      subtitle.createEl("strong", { text: String(stats.heatmap.activeDays) });
+      subtitle.createSpan({ text: ` 个活跃日 · 合计 ${stats.heatmap.totalInRange} 条摘抄` });
+    }
+    const controls = head.createDiv({ cls: "zz-chart-controls" });
+    const badges = controls.createDiv({ cls: "zz-streak-badges" });
+    const currentBadge = badges.createSpan({ cls: "zz-streak-badge", attr: { tabindex: "0" } });
+    currentBadge.createSpan({ text: "当前连续 " });
+    currentBadge.createEl("strong", { text: String(stats.currentStreak) });
+    currentBadge.createSpan({ text: " 天" });
+    this.applyTooltip(currentBadge, `截至今日（${stats.todayKey}）连续有摘抄的自然日数`, "always");
+    const longestBadge = badges.createSpan({ cls: "zz-streak-badge", attr: { tabindex: "0" } });
+    longestBadge.createSpan({ text: "最长连续 " });
+    longestBadge.createEl("strong", { text: String(stats.longestStreak) });
+    longestBadge.createSpan({ text: " 天" });
+    this.applyTooltip(longestBadge, "历史所有有效日期中，最长连续有摘抄的自然日数", "always");
+
+    const seg = controls.createDiv({
+      cls: "zz-seg-control",
+      attr: { role: "group", "aria-label": "热力图年份范围" }
+    });
+    const heatOptions: Array<[StatsHeatmapRange, string]> = [
+      ["rolling12m", "近 12 月"],
+      ...stats.heatmapYears.map((year): [StatsHeatmapRange, string] => [year, year])
+    ];
+    for (const [value, label] of heatOptions) {
+      const btn = seg.createEl("button", {
+        cls: `zz-seg-btn${this.statsHeatmapRange === value ? " is-active" : ""}`,
+        text: label,
+        attr: { type: "button" }
+      });
+      btn.addEventListener("click", () => {
+        this.statsHeatmapRange = value;
+        this.rerenderPreservingStageScroll();
+      });
+    }
+
+    const cellPitch = this.currentWorkspaceWidth() < WIDE_LAYOUT_MIN_WIDTH ? 13.5 : 20;
+    const scroll = panel.createDiv({ cls: "zz-heatmap-scroll" });
+    const inner = scroll.createDiv({ cls: "zz-heatmap-inner" });
+    const monthsRow = inner.createDiv({ cls: "zz-heatmap-months" });
+    monthsRow.createSpan();
+    const monthTrack = monthsRow.createDiv({ cls: "zz-heatmap-month-track" });
+    monthTrack.style.width = `${Math.round(stats.heatmap.weekCount * cellPitch)}px`;
+    for (const mark of stats.heatmap.monthMarks) {
+      const label = monthTrack.createSpan({
+        cls: "zz-heatmap-month-label",
+        text: mark.label
+      });
+      label.style.left = `${Math.round(mark.col * cellPitch)}px`;
+    }
+    const body = inner.createDiv({ cls: "zz-heatmap-body" });
+    const weekdays = body.createDiv({
+      cls: "zz-heatmap-weekdays",
+      attr: { "aria-hidden": "true" }
+    });
+    for (const dayLabel of ["一", "", "三", "", "五", "", ""]) {
+      weekdays.createSpan({ text: dayLabel });
+    }
+    const grid = body.createDiv({
+      cls: "zz-heatmap-grid",
+      attr: { role: "grid", "aria-label": "每日摘抄活跃热力图" }
+    });
+    for (const cell of stats.heatmap.cells) {
+      if (!cell.inRange) {
+        grid.createSpan({ cls: "zz-heat-cell is-out", attr: { "aria-hidden": "true" } });
+        continue;
+      }
+      const bookHint = cell.booksTouched.length > 0
+        ? ` · ${cell.booksTouched.slice(0, 2).map((name) => `《${name}》`).join("")}${cell.booksTouched.length > 2 ? ` 等 ${cell.booksTouched.length} 本` : ""}`
+        : "";
+      const tip = `${cell.key} ${cell.weekday}${cell.isToday ? "（今天）" : ""} · ${cell.count > 0 ? `${cell.count} 条摘抄${bookHint}` : "无摘抄"}`;
+      const cellEl = grid.createEl("button", {
+        cls: `zz-heat-cell${cell.isToday ? " is-today" : ""}`,
+        attr: {
+          type: "button",
+          "data-level": String(cell.level),
+          tabindex: cell.count > 0 || cell.isToday ? "0" : "-1",
+          "aria-label": tip
+        }
+      });
+      this.applyTooltip(cellEl, tip, "always");
+    }
+
+    const footer = panel.createDiv({ cls: "zz-chart-footer" });
+    footer.createSpan({
+      text: stats.heatmap.maxDay
+        ? `单日最高：${stats.heatmap.maxDay.key} ${stats.heatmap.maxDay.weekday}（${stats.heatmap.maxDay.count} 条）`
+        : "所选范围内暂无摘抄记录"
+    });
+    const legend = footer.createDiv({
+      cls: "zz-heat-legend",
+      attr: { "aria-label": "热力图色阶图例：0 条到 4 条及以上" }
+    });
+    legend.createSpan({ text: "少" });
+    for (let level = 0; level <= 4; level += 1) {
+      const box = legend.createSpan({
+        cls: "zz-heat-legend-box",
+        attr: { title: level === 4 ? "4 条及以上" : `${level} 条` }
+      });
+      box.style.background = `var(--zz-heat-${level})`;
+    }
+    legend.createSpan({ text: "多" });
+  }
+
+  private statsStatusColorVar(key: string): string {
+    if (key === "在读") return "var(--st-在读-bar)";
+    if (key === "读完") return "var(--st-读完-bar)";
+    if (key === "想读") return "var(--st-想读-bar)";
+    if (key === "搁置") return "var(--st-搁置-bar)";
+    if (key === STATUS_UNSET_KEY) return "var(--st-未设-bar)";
+    return "var(--zz-accent)";
+  }
+
+  private renderStatusDonutSvg(parent: HTMLElement, items: ReadingStatsResult["statusItems"], total: number): void {
+    const svg = parent.createSvg("svg", {
+      attr: {
+        width: "116",
+        height: "116",
+        viewBox: "0 0 116 116",
+        role: "img",
+        "aria-label": `书目状态分布环形图，共 ${total} 本书`
+      }
+    });
+    const radius = 44;
+    const circumference = 2 * Math.PI * radius;
+    svg.createSvg("circle", {
+      attr: {
+        cx: "58",
+        cy: "58",
+        r: String(radius),
+        fill: "none",
+        stroke: "var(--zz-chart-track)",
+        "stroke-width": "14"
+      }
+    });
+    if (total <= 0 || items.length === 0) return;
+    let offset = 0;
+    const gap = items.length > 1 ? 2.2 : 0;
+    for (const item of items) {
+      const rawLen = (item.count / total) * circumference;
+      const segLen = Math.max(2, rawLen - gap);
+      const dashOffset = -offset;
+      offset += rawLen;
+      svg.createSvg("circle", {
+        attr: {
+          cx: "58",
+          cy: "58",
+          r: String(radius),
+          fill: "none",
+          stroke: this.statsStatusColorVar(item.key),
+          "stroke-width": "14",
+          "stroke-dasharray": `${segLen.toFixed(2)} ${(circumference - segLen).toFixed(2)}`,
+          "stroke-dashoffset": dashOffset.toFixed(2),
+          transform: "rotate(-90 58 58)"
+        }
+      });
+    }
+  }
+
+  private renderBookDistributionGrid(container: HTMLElement, stats: ReadingStatsResult): void {
+    const grid = container.createDiv({
+      cls: "zz-dist-3grid",
+      attr: { "aria-label": "书目元数据分布" }
+    });
+
+    // 书目状态分布
+    const statusPanel = grid.createDiv({ cls: "zz-chart-panel" });
+    this.renderStatsChartHeader(
+      statusPanel,
+      "pie-chart",
+      "书目状态分布",
+      `读取 Book.status${stats.legacyBoolStatusCount > 0 ? ` · 含 ${stats.legacyBoolStatusCount} 本布尔值归一化` : ""}`
+    );
+    if (stats.totalBooks === 0) {
+      statusPanel.createDiv({ cls: "zz-inline-empty", text: "暂无书目数据" });
+    } else {
+      const layout = statusPanel.createDiv({ cls: "zz-donut-layout" });
+      const donutWrap = layout.createDiv({ cls: "zz-donut-wrap" });
+      this.renderStatusDonutSvg(donutWrap, stats.statusItems, stats.totalBooks);
+      const center = donutWrap.createDiv({ cls: "zz-donut-center" });
+      center.createSpan({ cls: "zz-donut-num", text: String(stats.totalBooks) });
+      center.createSpan({ cls: "zz-donut-lbl", text: "本藏书" });
+      const legend = layout.createDiv({ cls: "zz-donut-legend" });
+      for (const item of stats.statusItems) {
+        const row = legend.createEl("button", {
+          cls: `zz-legend-row${item.isStandard ? "" : " is-static"}`,
+          attr: { type: "button" }
+        });
+        const tip = item.isStandard
+          ? `点击前往书架筛选「${item.label}」书籍`
+          : `${item.label}：${item.count} 本（${item.share}%）`;
+        this.applyTooltip(row, tip, "always");
+        const left = row.createSpan({ cls: "zz-legend-left" });
+        const dot = left.createSpan({ cls: "zz-legend-dot" });
+        dot.style.background = this.statsStatusColorVar(item.key);
+        left.createSpan({ text: item.label });
+        const nums = row.createSpan({ cls: "zz-legend-nums" });
+        nums.createEl("strong", { text: String(item.count) });
+        nums.createSpan({ text: `本 · ${item.share}%` });
+        if (item.isStandard) {
+          row.addEventListener("click", () => this.goBooksWithStatusFilter(item.key));
+        }
+      }
+    }
+
+    // 阅读年份分布
+    const yearPanel = grid.createDiv({ cls: "zz-chart-panel" });
+    this.renderStatsChartHeader(yearPanel, "calendar", "阅读年份分布", "按 Book.start 提取开始阅读年份");
+    if (stats.yearItems.length === 0) {
+      yearPanel.createDiv({ cls: "zz-inline-empty", text: "暂无阅读年份记录" });
+    } else {
+      const list = yearPanel.createDiv({ cls: "zz-hbar-list" });
+      const maxYearCount = Math.max(1, ...stats.yearItems.map((item) => item.count));
+      for (const item of stats.yearItems) {
+        const pct = Math.max(8, Math.round((item.count / maxYearCount) * 100));
+        const preview = item.bookNames.slice(0, 3).map((name) => `《${name}》`).join("");
+        const tip = `${item.label}：${item.count} 本（${item.share}%）${preview ? ` · ${preview}${item.bookNames.length > 3 ? "…" : ""}` : ""}`;
+        const row = list.createEl("button", {
+          cls: `zz-hbar-row${item.isUnset ? " is-static" : ""}`,
+          attr: { type: "button" }
+        });
+        this.applyTooltip(row, tip, "always");
+        const label = row.createSpan({ cls: `zz-hbar-label${item.isUnset ? " is-muted" : ""}` });
+        label.createSpan({ cls: "zz-hbar-label-text", text: item.label });
+        const track = row.createSpan({ cls: "zz-hbar-track" });
+        const fill = track.createSpan({ cls: "zz-hbar-fill" });
+        fill.style.width = `${pct}%`;
+        if (item.isUnset) fill.style.background = "var(--st-未设-bar)";
+        const val = row.createSpan({ cls: "zz-hbar-val" });
+        val.createEl("strong", { text: String(item.count) });
+        val.createSpan({ text: ` 本 (${item.share}%)` });
+        if (!item.isUnset) {
+          row.addEventListener("click", () => this.goBooksWithSearch(item.year));
+        }
+      }
+    }
+
+    // 书籍分类分布
+    const categoryPanel = grid.createDiv({ cls: "zz-chart-panel" });
+    const categoryCount = stats.categoryItems.filter((item) => !item.isUnset).length;
+    this.renderStatsChartHeader(
+      categoryPanel,
+      "layers",
+      "书籍分类分布",
+      `读取 Book.category · 共 ${categoryCount} 个分类`
+    );
+    if (stats.categoryItems.length === 0) {
+      categoryPanel.createDiv({ cls: "zz-inline-empty", text: "暂无分类数据" });
+    } else {
+      const list = categoryPanel.createDiv({ cls: "zz-hbar-list" });
+      const visibleItems = this.statsCategoriesExpanded
+        ? stats.categoryItems
+        : stats.categoryItems.slice(0, CATEGORY_TOP_LIMIT);
+      const hiddenCount = stats.categoryItems.length - visibleItems.length;
+      const maxCatCount = Math.max(1, ...stats.categoryItems.map((item) => item.count));
+      for (const item of visibleItems) {
+        const pct = Math.max(8, Math.round((item.count / maxCatCount) * 100));
+        const tip = `${item.label}：${item.count} 本书（${item.share}%）· 关联 ${item.excerptCount} 条摘抄${!item.isUnset ? " · 点击前往书架筛选" : ""}`;
+        const row = list.createEl("button", {
+          cls: `zz-hbar-row${item.isUnset ? " is-static" : ""}`,
+          attr: { type: "button" }
+        });
+        this.applyTooltip(row, tip, "always");
+        const label = row.createSpan({ cls: `zz-hbar-label${item.isUnset ? " is-muted" : ""}` });
+        label.createSpan({ cls: "zz-hbar-label-text", text: item.label });
+        const track = row.createSpan({ cls: "zz-hbar-track" });
+        const fill = track.createSpan({ cls: "zz-hbar-fill" });
+        fill.style.width = `${pct}%`;
+        if (item.isUnset) fill.style.background = "var(--st-未设-bar)";
+        const val = row.createSpan({ cls: "zz-hbar-val" });
+        val.createEl("strong", { text: String(item.count) });
+        val.createSpan({ text: " 本" });
+        if (!item.isUnset) {
+          row.addEventListener("click", () => this.goBooksWithSearch(item.category));
+        }
+      }
+      if (hiddenCount > 0 || (this.statsCategoriesExpanded && stats.categoryItems.length > CATEGORY_TOP_LIMIT)) {
+        const expandRow = list.createDiv({ cls: "zz-stats-expand-row" });
+        const toggle = expandRow.createEl("button", {
+          cls: "zz-subtle-link-btn",
+          text: this.statsCategoriesExpanded ? "收起分类" : `展开其余 ${hiddenCount} 个分类`,
+          attr: { type: "button" }
+        });
+        toggle.addEventListener("click", () => {
+          this.statsCategoriesExpanded = !this.statsCategoriesExpanded;
+          this.rerenderPreservingStageScroll();
+        });
+      }
+    }
+  }
+
+  private renderMoodThinkingGrid(
+    container: HTMLElement,
+    stats: ReadingStatsResult,
+    notesInfo: StatsNotesReadiness
+  ): void {
+    const grid = container.createDiv({
+      cls: "zz-dist-2grid",
+      attr: { "aria-label": "心情分布与思考沉淀" }
+    });
+
+    // 心情分布
+    const moodPanel = grid.createDiv({ cls: "zz-chart-panel" });
+    const moodHead = this.renderStatsChartHeader(
+      moodPanel,
+      "heart-pulse",
+      "心情分布",
+      "5 种默认心情 + 自定义心情 + 未设心情 · 点击可直达跨书聚合"
+    );
+    const exploreBtn = moodHead.createEl("button", {
+      cls: "zz-subtle-link-btn",
+      text: "去聚合总览 →",
+      attr: { type: "button" }
+    });
+    exploreBtn.addEventListener("click", () => this.backToExploreOverview());
+    if (stats.totalEx === 0) {
+      moodPanel.createDiv({ cls: "zz-inline-empty", text: "暂无摘抄心情数据" });
+    } else {
+      const stack = moodPanel.createDiv({
+        cls: "zz-mood-stack-bar",
+        attr: { role: "img", "aria-label": "心情占比分布条" }
+      });
+      for (const row of stats.moodRows.filter((item) => item.count > 0)) {
+        const seg = stack.createSpan({ cls: "zz-mood-stack-seg" });
+        seg.style.width = `${((row.count / stats.totalEx) * 100).toFixed(2)}%`;
+        seg.style.background = row.colorVar;
+        this.applyTooltip(seg, `${row.label}：${row.count} 条（${row.share}%）`, "always");
+      }
+      const list = moodPanel.createDiv({ cls: "zz-hbar-list" });
+      const maxMoodCount = Math.max(1, ...stats.moodRows.map((row) => row.count));
+      for (const row of stats.moodRows) {
+        const pct = row.count > 0 ? Math.max(6, Math.round((row.count / maxMoodCount) * 100)) : 0;
+        const tip = `${row.label}：${row.count} 条摘抄（${row.share}%）· 跨 ${row.bookCount} 本书 · 点击进入「心情与标签」浏览`;
+        const btn = list.createEl("button", {
+          cls: "zz-hbar-row",
+          attr: { type: "button" }
+        });
+        this.applyTooltip(btn, tip, "always");
+        const label = btn.createSpan({ cls: `zz-hbar-label${row.isUnset ? " is-muted" : ""}` });
+        const dot = label.createSpan({ cls: "zz-legend-dot" });
+        dot.style.background = row.colorVar;
+        label.createSpan({ cls: "zz-hbar-label-text", text: row.label });
+        if (row.isCustom) label.createSpan({ cls: "zz-custom-tag-mini", text: "自定义" });
+        const track = btn.createSpan({ cls: "zz-hbar-track" });
+        const fill = track.createSpan({ cls: "zz-hbar-fill" });
+        fill.style.width = `${pct}%`;
+        fill.style.background = row.colorVar;
+        const val = btn.createSpan({ cls: "zz-hbar-val" });
+        val.createEl("strong", { text: String(row.count) });
+        val.createSpan({ text: ` 条 (${row.share}%)` });
+        btn.addEventListener("click", () => this.openExploreMood(row.key));
+      }
+    }
+
+    // 思考卡与 AI 教练点评
+    const thinkingPanel = grid.createDiv({
+      cls: "zz-chart-panel",
+      attr: { "aria-label": "思考卡与教练点评" }
+    });
+    this.renderStatsChartHeader(
+      thinkingPanel,
+      "brain",
+      "思考卡与教练点评",
+      "解析正文费曼六步 callout 与文末教练点评（按 mtime 缓存）"
+    );
+    this.renderStatsThinkingBody(thinkingPanel, stats, notesInfo);
+  }
+
+  private renderStatsThinkingBody(
+    parent: HTMLElement,
+    stats: ReadingStatsResult,
+    notesInfo: StatsNotesReadiness
+  ): void {
+    if (notesInfo.pendingCount > 0) {
+      const pair = parent.createDiv({ cls: "zz-think-summary-pair" });
+      const loadingBox1 = pair.createDiv({ cls: "zz-think-mini-box" });
+      loadingBox1.createSpan({ cls: "zz-think-mini-label", text: "思考卡完成率（至少填 1 步）" });
+      const loadingVal1 = loadingBox1.createDiv({ cls: "zz-think-mini-val" });
+      loadingVal1.createEl("strong", { text: "…" });
+      loadingVal1.createSpan({ cls: "zz-think-mini-sub", text: "读取正文中" });
+      loadingBox1.createSpan({ cls: "zz-think-mini-sub", text: "六步全填 — 条 · 部分填写 — 条" });
+      const loadingBox2 = pair.createDiv({ cls: "zz-think-mini-box" });
+      loadingBox2.createSpan({ cls: "zz-think-mini-label", text: "AI 教练点评" });
+      const loadingVal2 = loadingBox2.createDiv({ cls: "zz-think-mini-val" });
+      loadingVal2.createEl("strong", { text: "…" });
+      loadingVal2.createSpan({ cls: "zz-think-mini-sub", text: "读取正文中" });
+      loadingBox2.createSpan({ cls: "zz-think-mini-sub", text: "暂未生成教练点评" });
+      const placeholder = parent.createDiv({ cls: "zz-inline-empty zz-stats-placeholder" });
+      const loadingTotal = Math.max(0, stats.totalEx - notesInfo.errorCount);
+      const progressText = placeholder.createSpan({
+        text: `正在读取摘抄正文 ${notesInfo.loadedCount} / ${loadingTotal} 条…`
+      });
+      progressText.setAttribute("data-zz-stats-thinking-progress", "");
+      return;
+    }
+
+    const pair = parent.createDiv({ cls: "zz-think-summary-pair" });
+    const box1 = pair.createDiv({ cls: "zz-think-mini-box" });
+    box1.createSpan({ cls: "zz-think-mini-label", text: "思考卡完成率（至少填 1 步）" });
+    const val1 = box1.createDiv({ cls: "zz-think-mini-val" });
+    val1.createEl("strong", { text: `${stats.thinkingRate}%` });
+    val1.createSpan({ cls: "zz-think-mini-sub", text: `${stats.thinkingAnyCount} / ${stats.totalEx} 条` });
+    box1.createSpan({
+      cls: "zz-think-mini-sub",
+      text: `六步全填 ${stats.thinkingFullCount} 条 · 部分填写 ${stats.thinkingPartialCount} 条`
+    });
+
+    const box2 = pair.createDiv({ cls: "zz-think-mini-box" });
+    box2.createSpan({ cls: "zz-think-mini-label", text: "AI 教练点评" });
+    const val2 = box2.createDiv({ cls: "zz-think-mini-val" });
+    val2.createEl("strong", { text: String(stats.reviewedCount) });
+    val2.createSpan({ cls: "zz-think-mini-sub", text: `条 (${stats.reviewRate}%)` });
+    const avgLine = box2.createDiv({ cls: "zz-think-mini-sub zz-think-avg-line" });
+    if (stats.avgCoachScore !== null) {
+      this.renderStarScore(avgLine, stats.avgCoachScore);
+      avgLine.createSpan({ text: `均分 ${stats.avgCoachScore} / 5` });
+    } else if (stats.reviewedCount > 0) {
+      avgLine.createSpan({ text: "点评暂无星级" });
+    } else {
+      avgLine.createSpan({ text: "暂未生成教练点评" });
+    }
+
+    const subgrid = parent.createDiv({ cls: "zz-think-subgrid" });
+    const stepsCol = subgrid.createDiv();
+    const stepsTitle = stepsCol.createDiv({ cls: "zz-subblock-title" });
+    stepsTitle.createSpan({ text: "六步思考填写分布" });
+    stepsTitle.createSpan({ cls: "zz-subblock-foot", text: "占比" });
+    const stepsList = stepsCol.createDiv({ cls: "zz-hbar-list zz-hbar-list-compact" });
+    for (const field of THINKING_FIELDS) {
+      const count = stats.stepFilledCounts[field.key] ?? 0;
+      const pct = stats.totalEx > 0 ? Math.round((count / stats.totalEx) * 100) : 0;
+      const stepTip = `${field.label}（${field.title}）：${count} / ${stats.totalEx} 条已填写（${pct}%）`;
+      const row = stepsList.createDiv({
+        cls: "zz-hbar-row is-static zz-think-step-row",
+        attr: { tabindex: "0", "aria-label": stepTip }
+      });
+      this.applyTooltip(row, stepTip, "always");
+      row.createSpan({ cls: "zz-hbar-label zz-think-step-label", text: field.label });
+      const track = row.createSpan({ cls: "zz-hbar-track zz-think-step-track" });
+      const fill = track.createSpan({ cls: "zz-hbar-fill" });
+      fill.style.width = `${count > 0 ? Math.max(5, pct) : 0}%`;
+      row.createSpan({ cls: "zz-hbar-val zz-think-step-val", text: `${pct}%` });
+    }
+
+    const scoreCol = subgrid.createDiv();
+    const scoreTitle = scoreCol.createDiv({ cls: "zz-subblock-title" });
+    scoreTitle.createSpan({ text: "教练评分分布" });
+    scoreTitle.createSpan({ cls: "zz-subblock-foot", text: "0.5–5 星" });
+    if (stats.reviewedCount === 0) {
+      const empty = scoreCol.createDiv({ cls: "zz-inline-empty zz-inline-empty-sm" });
+      empty.createDiv({ text: "暂无教练点评记录" });
+      empty.createDiv({ text: "在摘抄详情页点击「AI 点评」后自动统计" });
+    } else {
+      const maxBucket = Math.max(1, ...stats.scoreBuckets.map((bucket) => bucket.count));
+      const scoreList = scoreCol.createDiv({ cls: "zz-hbar-list zz-hbar-list-compact" });
+      for (const bucket of stats.scoreBuckets) {
+        const pct = bucket.count > 0 ? Math.max(8, Math.round((bucket.count / maxBucket) * 100)) : 0;
+        const scoreTip = `教练评分 ${bucket.label}：${bucket.count} 条`;
+        const row = scoreList.createDiv({
+          cls: "zz-hbar-row is-static zz-score-row",
+          attr: { tabindex: "0", "aria-label": scoreTip }
+        });
+        this.applyTooltip(row, scoreTip, "always");
+        row.createSpan({ cls: "zz-hbar-label zz-score-label", text: bucket.label });
+        const track = row.createSpan({ cls: "zz-hbar-track zz-score-track" });
+        const fill = track.createSpan({ cls: "zz-hbar-fill zz-score-fill" });
+        fill.style.width = `${pct}%`;
+        const val = row.createSpan({ cls: "zz-hbar-val zz-score-val" });
+        val.createEl("strong", { text: String(bucket.count) });
+        val.createSpan({ text: " 条" });
+      }
+    }
+
+    if (notesInfo.errorCount > 0) {
+      const errorBox = parent.createDiv({ cls: "zz-stats-notes-error" });
+      errorBox.createSpan({
+        text: `有 ${notesInfo.errorCount} 条摘抄正文读取失败，以上统计基于其余 ${Math.max(0, stats.totalEx - notesInfo.errorCount)} 条摘抄。`
+      });
+      const retry = errorBox.createEl("button", {
+        cls: "zz-btn zz-btn-sm",
+        text: "重试",
+        attr: { type: "button" }
+      });
+      retry.addEventListener("click", () => this.retryStatsNotes());
+    }
+  }
+
+  private renderTopTagsPanel(container: HTMLElement, stats: ReadingStatsResult): void {
+    const panel = container.createDiv({
+      cls: "zz-chart-panel",
+      attr: { "aria-label": "高频标签摘要" }
+    });
+    const head = this.renderStatsChartHeader(
+      panel,
+      "tags",
+      `高频标签 Top ${stats.topTags.length}`,
+      "仅展示前 8 项轻量摘要；完整搜索、排序与多标签交集在「心情与标签」中浏览"
+    );
+    const allBtn = head.createEl("button", {
+      cls: "zz-subtle-link-btn",
+      text: `查看全部 ${stats.totalTagsCount} 个标签 →`,
+      attr: { type: "button" }
+    });
+    allBtn.addEventListener("click", () => this.backToExploreOverview());
+    if (stats.topTags.length === 0) {
+      panel.createDiv({ cls: "zz-inline-empty", text: "当前还没有带标签的摘抄" });
+      return;
+    }
+    const row = panel.createDiv({ cls: "zz-top-tags-row" });
+    const maxTagCount = Math.max(1, ...stats.topTags.map((tag) => tag.count));
+    stats.topTags.forEach((tag, index) => {
+      const tip = `${tag.tag}：${tag.count} 条摘抄 · 占比 ${tag.share}% · 跨 ${tag.bookCount} 本书 · 点击进入标签聚合`;
+      const pill = row.createEl("button", {
+        cls: "zz-top-tag-pill",
+        attr: { type: "button" }
+      });
+      this.applyTooltip(pill, tip, "always");
+      pill.createSpan({ cls: "zz-top-tag-rank", text: String(index + 1) });
+      pill.createSpan({ text: tag.tag });
+      const bar = pill.createSpan({ cls: "zz-top-tag-bar", attr: { "aria-hidden": "true" } });
+      const inner = bar.createSpan();
+      inner.style.width = `${Math.max(16, Math.round((tag.count / maxTagCount) * 100))}%`;
+      pill.createSpan({ cls: "zz-top-tag-count", text: String(tag.count) });
+      pill.addEventListener("click", () => this.openExploreTag(tag.tag));
+    });
+  }
+
+  private goBooksWithStatusFilter(status: string): void {
+    this.bookStatusFilter = status;
+    this.bookSearch = "";
+    this.mode = "books";
+    this.resetTransientState();
+    this.render();
+  }
+
+  private goBooksWithSearch(query: string): void {
+    this.bookSearch = query;
+    this.bookStatusFilter = "all";
+    this.mode = "books";
+    this.resetTransientState();
+    this.render();
+  }
+
   // ============ 通用 ============
 
   private renderCrumbLink(parent: HTMLElement, label: string, icon: string, onClick: () => void): void {
@@ -3013,6 +4286,12 @@ export class ZhaiZhaiView extends ItemView {
         }, 140);
       });
       el.addEventListener("mouseleave", () => this.hideTooltip());
+      el.addEventListener("focus", () => {
+        if (onlyIfTruncated && !this.isElementTruncated(el)) return;
+        this.hideTooltip();
+        if (!this.closed) this.showTooltip(el, text);
+      });
+      el.addEventListener("blur", () => this.hideTooltip());
     }
   }
 

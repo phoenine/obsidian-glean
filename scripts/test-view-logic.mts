@@ -84,6 +84,7 @@ check("excerpt-detail 从全部摘抄进入 → 全部摘抄", activeTopTab("exc
 check("excerpt-detail 从书籍详情进入 → 书架", activeTopTab("excerpt-detail", "book-detail") === "books");
 check("explore → 心情与标签", activeTopTab("explore", "excerpts") === "explore");
 check("excerpt-detail 从聚合进入 → 心情与标签", activeTopTab("excerpt-detail", "explore") === "explore");
+check("stats → 统计", activeTopTab("stats", "excerpts") === "stats");
 
 console.log("书架筛选与统计");
 const books: Book[] = [

@@ -23,13 +23,14 @@ export function resolveLayoutTier(width: number): LayoutTier {
 /** 摘抄详情的返回目标：从全部摘抄、某本书详情，或心情/标签聚合进入。 */
 export type ExcerptReturnTo = "book-detail" | "excerpts" | "explore";
 
-export type TopTab = "books" | "excerpts" | "explore";
+export type TopTab = "books" | "excerpts" | "explore" | "stats";
 
 /** 顶部横向导航当前高亮的 Tab。 */
 export function activeTopTab(mode: ZhaiZhaiViewMode, excerptReturnTo: ExcerptReturnTo): TopTab {
   if (mode === "books" || mode === "book-detail") return "books";
   if (mode === "excerpts") return "excerpts";
   if (mode === "explore") return "explore";
+  if (mode === "stats") return "stats";
   if (excerptReturnTo === "excerpts") return "excerpts";
   if (excerptReturnTo === "explore") return "explore";
   return "books";

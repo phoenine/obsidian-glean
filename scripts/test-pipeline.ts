@@ -13,6 +13,7 @@ import {
   exploreSelectionForTag,
   filterExploreExcerpts
 } from "../src/utils/explore-logic.ts";
+import { computeReadingStats } from "../src/utils/stats-logic.ts";
 
 let failures = 0;
 
@@ -100,6 +101,7 @@ check("书名解析", seeded[0].name === "分心的孩子这样教");
 check("作者解析为数组", Array.isArray(seeded[0].author) && seeded[0].author[0] === "爱德华·哈洛韦尔");
 check("分类解析", seeded[0].category === "ADHD");
 check("legacy boolean status 归一化为「读完」", seeded[0].status === "读完");
+check("legacy boolean status 保留原始布尔标记（供统计轻标注）", seeded[0].rawStatus === true);
 check("摘抄计数为 1", seeded[0].excerptCount === 1, `got ${seeded[0].excerptCount}`);
 check("book_key 解析", seeded[0].bookKey === "super-parenting");
 
@@ -443,6 +445,31 @@ check(
     { search: "", bookFilter: "all", crossFilter: "all", sort: "newest" }
   ).length === 0
 );
+
+// ---- 读书统计派生（真实服务扫描 + 正文读取） ----
+console.log("读书统计派生（真实服务扫描 + 正文读取）");
+await app.vault.create(
+  "Books/《旧版布尔状态书》.md",
+  "---\nname: 旧版布尔状态书\nbook_key: legacy-bool-status\nstatus: true\ncategory: 统计\nstart: 2025/03/01\n---\n"
+);
+const statsBooks = books.listBooks();
+const statsExcerpts = excerpts.listExcerpts();
+const statsNotes = new Map<string, { thinking?: { topic: string; initial: string; kid: string; gap: string; analogy: string; final: string }; review?: { score: number; praise: string; gaps: string; questions: string[] } | null }>();
+for (const item of statsExcerpts) {
+  statsNotes.set(item.path, await excerpts.readExcerptNotes(item.file));
+}
+const readingStats = computeReadingStats({
+  books: statsBooks,
+  excerpts: statsExcerpts,
+  configuredMoods: settings.moods,
+  today: new Date(),
+  notesByPath: statsNotes
+});
+check("统计识别旧版布尔状态归一化标注", readingStats.legacyBoolStatusCount === 1, `got ${readingStats.legacyBoolStatusCount}`);
+check("统计总数与扫描结果一致", readingStats.totalEx === statsExcerpts.length && readingStats.totalBooks === statsBooks.length);
+check("统计读到思考卡完成率", readingStats.thinkingAnyCount >= 1 && readingStats.thinkingRate > 0);
+check("统计读到教练点评与平均星级", readingStats.reviewedCount >= 1 && readingStats.avgCoachScore !== null);
+check("统计分布与标签摘要非空", readingStats.categoryItems.length > 0 && readingStats.topTags.length > 0 && readingStats.heatmap.cells.length > 0);
 
 console.log("");
 if (failures > 0) {
