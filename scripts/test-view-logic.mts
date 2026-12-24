@@ -15,6 +15,7 @@ import {
   computeStarRatings,
   countReadingBooks,
   coverPaletteIndex,
+  decideNotesScanRefresh,
   decideExcerptNotesLoad,
   excerptPlaceLabel,
   extractReadingYear,
@@ -32,6 +33,7 @@ import {
   readFileMtime,
   resolveActiveExcerpt,
   resolveLayoutTier,
+  resolveViewedExcerptPath,
   summarizeExcerptQuote
 } from "../src/utils/view-logic.ts";
 import { normalizeTagLabel, normalizeTagLabels } from "../src/utils/tags.ts";
@@ -239,6 +241,137 @@ check(
 check(
   "loaded 且 mtime 变化且有草稿 → 重新读取持久化内容",
   decideExcerptNotesLoad({ status: "loaded", mtime: 100 }, 101, { hasUnsavedDraft: true }) === "load"
+);
+
+console.log("统计页正文扫描与当前摘抄视图刷新判定");
+check(
+  "独立详情：选中路径 / 待加载路径均可识别为正在查看的摘抄",
+  resolveViewedExcerptPath({ mode: "excerpt-detail", selectedExcerptPath: "a.md", pendingExcerptPath: null }) === "a.md"
+    && resolveViewedExcerptPath({ mode: "excerpt-detail", selectedExcerptPath: null, pendingExcerptPath: "b.md" }) === "b.md"
+);
+check(
+  "全部摘抄 Master-Detail：选中项视为正在查看的摘抄",
+  resolveViewedExcerptPath({ mode: "excerpts", selectedExcerptPath: "a.md" }) === "a.md"
+);
+check(
+  "聚合钻取识别选中项，聚合总览不视为查看摘抄",
+  resolveViewedExcerptPath({ mode: "explore", selectedExcerptPath: "a.md", exploreOverview: false }) === "a.md"
+    && resolveViewedExcerptPath({ mode: "explore", selectedExcerptPath: "a.md", exploreOverview: true }) === null
+);
+check(
+  "统计 / 书架视图不视为正在查看摘抄正文",
+  resolveViewedExcerptPath({ mode: "stats", selectedExcerptPath: "a.md" }) === null
+    && resolveViewedExcerptPath({ mode: "books", selectedExcerptPath: "a.md" }) === null
+    && resolveViewedExcerptPath({ mode: "book-detail", selectedExcerptPath: "a.md" }) === null
+);
+
+check(
+  "扫描中：当前 Master-Detail 选中项正文落地 → 立即刷新当前视图",
+  decideNotesScanRefresh({
+    mode: "excerpts",
+    viewingPath: "new.md",
+    landedPath: "new.md",
+    landed: true,
+    scanFinished: false
+  }) === "current"
+);
+check(
+  "扫描中：当前独立详情正文落地 → 立即刷新当前视图",
+  decideNotesScanRefresh({
+    mode: "excerpt-detail",
+    viewingPath: "new.md",
+    landedPath: "new.md",
+    landed: true,
+    scanFinished: false
+  }) === "current"
+);
+check(
+  "扫描中：非当前查看的旧摘抄落地 → 不触发渲染风暴",
+  decideNotesScanRefresh({
+    mode: "excerpts",
+    viewingPath: "new.md",
+    landedPath: "old.md",
+    landed: true,
+    scanFinished: false
+  }) === "none"
+);
+check(
+  "扫描全部结束时最后落地的是旧摘抄，当前摘抄视图仍刷新（不绑定最后完成路径）",
+  decideNotesScanRefresh({
+    mode: "excerpts",
+    viewingPath: "new.md",
+    landedPath: "old.md",
+    landed: true,
+    scanFinished: true
+  }) === "current"
+    && decideNotesScanRefresh({
+      mode: "excerpt-detail",
+      viewingPath: "new.md",
+      landedPath: "old.md",
+      landed: true,
+      scanFinished: true
+    }) === "current"
+    && decideNotesScanRefresh({
+      mode: "explore",
+      viewingPath: "new.md",
+      landedPath: "old.md",
+      landed: true,
+      scanFinished: true
+    }) === "current"
+);
+check(
+  "扫描中过期的落地任务不触发即时刷新",
+  decideNotesScanRefresh({
+    mode: "excerpts",
+    viewingPath: "new.md",
+    landedPath: "new.md",
+    landed: false,
+    scanFinished: false
+  }) === "none"
+);
+check(
+  "扫描结束时即使任务被取代也刷新当前摘抄视图一次",
+  decideNotesScanRefresh({
+    mode: "excerpts",
+    viewingPath: "new.md",
+    landedPath: "old.md",
+    landed: false,
+    scanFinished: true
+  }) === "current"
+);
+check(
+  "stats 模式仅扫描全部结束时刷新统计页",
+  decideNotesScanRefresh({
+    mode: "stats",
+    viewingPath: null,
+    landedPath: "a.md",
+    landed: true,
+    scanFinished: false
+  }) === "none"
+    && decideNotesScanRefresh({
+      mode: "stats",
+      viewingPath: null,
+      landedPath: "a.md",
+      landed: false,
+      scanFinished: true
+    }) === "stats"
+);
+check(
+  "书架 / 书籍详情不因扫描结束触发无关刷新",
+  decideNotesScanRefresh({
+    mode: "books",
+    viewingPath: null,
+    landedPath: "a.md",
+    landed: true,
+    scanFinished: true
+  }) === "none"
+    && decideNotesScanRefresh({
+      mode: "book-detail",
+      viewingPath: null,
+      landedPath: "a.md",
+      landed: true,
+      scanFinished: true
+    }) === "none"
 );
 
 check("仅 loaded 状态允许编辑与发起 AI 点评", isExcerptNotesReady("loaded") === true);

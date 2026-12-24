@@ -283,6 +283,43 @@ export function computeStreaks(
   return { currentStreak, longestStreak };
 }
 
+export interface WeekActivitySummary {
+  thisWeekCount: number;
+  lastWeekCount: number;
+  weekDelta: number;
+}
+
+/**
+ * KPI「本周 / 上周」计数：始终按当前自然周与上一自然周（周一至周日）从有效日期集合汇总，
+ * 独立于图表所选范围（近 8 周 / 近 12 周 / 今年），并排除晚于 today 的未来日期。
+ */
+export function computeWeekActivity(
+  byDay: ReadonlyMap<string, Excerpt[]>,
+  today: Date
+): WeekActivitySummary {
+  const anchor = resolveToday(today);
+  const anchorOrdinal = dayOrdinal(anchor);
+  const currentWeekStart = startOfIsoWeek(anchor);
+  const previousWeekStart = addDays(currentWeekStart, -7);
+  const countWeek = (weekStart: Date): number => {
+    let count = 0;
+    for (let offset = 0; offset < 7; offset += 1) {
+      const day = addDays(weekStart, offset);
+      if (dayOrdinal(day) > anchorOrdinal) continue;
+      const list = byDay.get(formatDateKey(day));
+      if (list) count += list.length;
+    }
+    return count;
+  };
+  const thisWeekCount = countWeek(currentWeekStart);
+  const lastWeekCount = countWeek(previousWeekStart);
+  return {
+    thisWeekCount,
+    lastWeekCount,
+    weekDelta: thisWeekCount - lastWeekCount
+  };
+}
+
 /* =====================================================================
    4) 活跃日历热力图（53 周 × 7 天 / 年份切换）
    ===================================================================== */
@@ -905,10 +942,7 @@ export function computeReadingStats(input: ReadingStatsInput): ReadingStatsResul
   const classification = classifyExcerptDates(input.excerpts, anchor);
   const streaks = computeStreaks(classification.byDay, anchor);
   const weeklySeries = buildWeeklySeries(classification.byDay, anchor, weeklyRange);
-  const thisWeek = weeklySeries[weeklySeries.length - 1];
-  const lastWeek = weeklySeries.length >= 2 ? weeklySeries[weeklySeries.length - 2] : null;
-  const thisWeekCount = thisWeek?.count ?? 0;
-  const weekDelta = thisWeekCount - (lastWeek?.count ?? 0);
+  const weekActivity = computeWeekActivity(classification.byDay, anchor);
   const heatmap = buildHeatmap(classification.byDay, anchor, heatmapRange, input.books);
   const status = buildStatusDistribution(input.books);
   const thinking = computeThinkingReviewStats(input.excerpts, input.notesByPath);
@@ -925,8 +959,8 @@ export function computeReadingStats(input: ReadingStatsInput): ReadingStatsResul
     currentStreak: streaks.currentStreak,
     longestStreak: streaks.longestStreak,
     weeklySeries,
-    thisWeekCount,
-    weekDelta,
+    thisWeekCount: weekActivity.thisWeekCount,
+    weekDelta: weekActivity.weekDelta,
     heatmap,
     heatmapYears,
     statusItems: status.items,

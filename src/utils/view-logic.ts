@@ -406,6 +406,57 @@ export function isExcerptNotesReady(status: NotesLoadStatus | undefined): boolea
   return status === "loaded";
 }
 
+export interface ViewedExcerptContext {
+  mode: ZhaiZhaiViewMode;
+  selectedExcerptPath: string | null;
+  pendingExcerptPath?: string | null;
+  /** 聚合视图是否停留在总览（总览不展示摘抄正文细节）。 */
+  exploreOverview?: boolean;
+}
+
+/** 当前界面正在展示正文（思考卡 / 教练点评）的摘抄路径：独立详情、Master-Detail 选中项或聚合钻取选中项。 */
+export function resolveViewedExcerptPath(context: ViewedExcerptContext): string | null {
+  if (context.mode === "excerpt-detail") {
+    return context.selectedExcerptPath ?? context.pendingExcerptPath ?? null;
+  }
+  if (context.mode === "excerpts") return context.selectedExcerptPath;
+  if (context.mode === "explore" && !context.exploreOverview) return context.selectedExcerptPath;
+  return null;
+}
+
+export type NotesScanRefreshTarget = "stats" | "current" | "none";
+
+export interface NotesScanRefreshInput {
+  mode: ZhaiZhaiViewMode;
+  /** 当前正在查看正文的摘抄路径（由 resolveViewedExcerptPath 计算；未查看摘抄时为 null）。 */
+  viewingPath: string | null;
+  /** 本次落地（成功写入缓存或进入 error）的正文路径。 */
+  landedPath: string;
+  /** 该路径的正文是否真正落地（被更新请求取代的过期任务不算落地）。 */
+  landed: boolean;
+  /** 是否全部扫描任务均已结束（队列与在途任务均为空）。 */
+  scanFinished: boolean;
+}
+
+/**
+ * 统计页异步正文扫描每次任务落地后的刷新判定：
+ * - stats 模式：仅扫描全部结束时刷新统计页（加载中只更新进度占位）；
+ * - 摘抄相关视图（独立详情 / 全部摘抄 Master-Detail / 聚合钻取）：当前正在查看的摘抄一落地立即刷新；
+ * - 扫描全部结束时，即使最后完成的是其他摘抄，也刷新一次当前视图，避免界面卡在 loading；
+ * - 其他视图不刷新，避免无关渲染。
+ */
+export function decideNotesScanRefresh(input: NotesScanRefreshInput): NotesScanRefreshTarget {
+  if (input.mode === "stats") return input.scanFinished ? "stats" : "none";
+  const viewsExcerptMode =
+    input.mode === "excerpt-detail" || input.mode === "excerpts" || input.mode === "explore";
+  if (!viewsExcerptMode) return "none";
+  if (input.landed && input.viewingPath !== null && input.viewingPath === input.landedPath) {
+    return "current";
+  }
+  if (input.scanFinished) return "current";
+  return "none";
+}
+
 /** 同一目标路径正在点评中或正文尚未加载完成时，禁止重复/提前发起 AI 点评。 */
 export function canStartCoachReview(
   targetPath: string,

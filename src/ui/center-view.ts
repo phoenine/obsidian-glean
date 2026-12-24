@@ -14,6 +14,7 @@ import {
   countReadingBooks,
   coverPaletteIndex,
   decideExcerptNotesLoad,
+  decideNotesScanRefresh,
   excerptPlaceLabel,
   extractReadingYear,
   filterBookExcerpts,
@@ -27,6 +28,7 @@ import {
   readFileMtime,
   resolveActiveExcerpt,
   resolveLayoutTier,
+  resolveViewedExcerptPath,
   WIDE_LAYOUT_MIN_WIDTH,
   type ExcerptDeletionPlan,
   type ExcerptReturnTo,
@@ -3021,12 +3023,14 @@ export class ZhaiZhaiView extends ItemView {
       const task = this.statsNotesQueue.shift()!;
       const taskKey = `${task.path}#${task.requestId}`;
       this.statsNotesInFlight.add(taskKey);
+      let landed = false;
       void this.plugin.excerpts.readExcerptNotes(task.file)
         .then(({ thinking, review }) => {
           if (this.closed) return;
           if (this.notesStates.get(task.path)?.requestId !== task.requestId) return;
           this.notesData.set(task.path, { thinking, review });
           this.notesStates.set(task.path, { status: "loaded", mtime: task.mtime, requestId: task.requestId });
+          landed = true;
         })
         .catch((error) => {
           if (this.closed) return;
@@ -3038,10 +3042,11 @@ export class ZhaiZhaiView extends ItemView {
             requestId: task.requestId,
             error: error instanceof Error ? error.message : String(error)
           });
+          landed = true;
         })
         .finally(() => {
           this.statsNotesInFlight.delete(taskKey);
-          this.onStatsNotesTaskSettled(task.path);
+          this.onStatsNotesTaskSettled(task.path, landed);
           if (!this.closed) this.pumpStatsNotes();
           else this.statsNotesScanRunning = false;
         });
@@ -3051,18 +3056,33 @@ export class ZhaiZhaiView extends ItemView {
     }
   }
 
-  private onStatsNotesTaskSettled(path: string): void {
+  private currentViewedExcerptPath(): string | null {
+    return resolveViewedExcerptPath({
+      mode: this.mode,
+      selectedExcerptPath: this.selectedExcerptPath,
+      pendingExcerptPath: this.pendingExcerptPath,
+      exploreOverview: this.exploreView === "overview"
+    });
+  }
+
+  private onStatsNotesTaskSettled(path: string, landed: boolean): void {
     if (this.closed) return;
     if (this.statsProgressState) {
       this.statsProgressState.done = Math.min(this.statsProgressState.total, this.statsProgressState.done + 1);
       this.updateStatsProgressText();
     }
-    if (this.statsNotesQueue.length === 0 && this.statsNotesInFlight.size === 0) {
-      if (this.mode === "stats") {
-        this.refreshStatsAfterNotes();
-      } else if (this.isViewingExcerpt(path)) {
-        this.render();
-      }
+    const scanFinished = this.statsNotesQueue.length === 0 && this.statsNotesInFlight.size === 0;
+    const target = decideNotesScanRefresh({
+      mode: this.mode,
+      viewingPath: this.currentViewedExcerptPath(),
+      landedPath: path,
+      landed,
+      scanFinished
+    });
+    if (target === "stats") {
+      this.refreshStatsAfterNotes();
+    } else if (target === "current") {
+      this.render();
     }
   }
 

@@ -19,6 +19,7 @@ import {
   computeReadingStats,
   computeStreaks,
   computeThinkingReviewStats,
+  computeWeekActivity,
   countRolling12mActiveDays,
   DEFAULT_STATS_HEATMAP_RANGE,
   DEFAULT_STATS_WEEKLY_RANGE,
@@ -460,6 +461,139 @@ check("非法热力图范围回退近 12 月", (() => {
   });
   return fallback.heatmap.rangeStartKey === "2025/12/22";
 })());
+
+console.log("KPI 本周 / 上周独立于图表范围（当年第一自然周 / 跨年周）");
+const firstWeekExcerpts: Excerpt[] = [
+  excerpt({ path: "fw1.md", created: "2025/12/23" }),
+  excerpt({ path: "fw2.md", created: "2025/12/25" }),
+  excerpt({ path: "fw3.md", created: "2025/12/28" }),
+  excerpt({ path: "fw4.md", created: "2025/12/30" }),
+  excerpt({ path: "fw5.md", created: "2026/01/02" }),
+  excerpt({ path: "fw6.md", created: "2026/01/05" })
+];
+const firstWeekToday = resolveToday("2026/01/02");
+const firstWeekYearStats = computeReadingStats({
+  books: [],
+  excerpts: firstWeekExcerpts,
+  configuredMoods,
+  today: firstWeekToday,
+  weeklyRange: "year"
+});
+check(
+  "当年第一自然周「今年」仅当前周 1 桶（且仅计 created <= today）",
+  firstWeekYearStats.weeklySeries.length === 1
+    && firstWeekYearStats.weeklySeries[0].key === "2025/12/29"
+    && firstWeekYearStats.weeklySeries[0].count === 2
+);
+check(
+  "当年第一自然周 KPI：本周 2 条 / 上周 3 条 / 较上周 -1",
+  firstWeekYearStats.thisWeekCount === 2 && firstWeekYearStats.weekDelta === -1
+);
+const firstWeek12Stats = computeReadingStats({
+  books: [],
+  excerpts: firstWeekExcerpts,
+  configuredMoods,
+  today: firstWeekToday,
+  weeklyRange: "12w"
+});
+const firstWeek8Stats = computeReadingStats({
+  books: [],
+  excerpts: firstWeekExcerpts,
+  configuredMoods,
+  today: firstWeekToday,
+  weeklyRange: "8w"
+});
+check(
+  "切换近 12 / 近 8 周范围时 KPI 与「今年」一致",
+  firstWeek12Stats.thisWeekCount === 2
+    && firstWeek12Stats.weekDelta === -1
+    && firstWeek8Stats.thisWeekCount === 2
+    && firstWeek8Stats.weekDelta === -1
+    && firstWeek12Stats.weeklySeries.length === 12
+    && firstWeek8Stats.weeklySeries.length === 8
+);
+const firstWeekByDay = classifyExcerptDates(firstWeekExcerpts, firstWeekToday).byDay;
+const firstWeekActivity = computeWeekActivity(firstWeekByDay, firstWeekToday);
+check(
+  "computeWeekActivity 直接从有效日期集合汇总本周 / 上周",
+  firstWeekActivity.thisWeekCount === 2
+    && firstWeekActivity.lastWeekCount === 3
+    && firstWeekActivity.weekDelta === -1
+);
+const emptyFirstWeek = computeReadingStats({
+  books: [],
+  excerpts: [],
+  configuredMoods,
+  today: firstWeekToday,
+  weeklyRange: "year"
+});
+check(
+  "当年第一自然周空周：图表保留 1 个 0 桶且 KPI 为 0 / 0",
+  emptyFirstWeek.weeklySeries.length === 1
+    && emptyFirstWeek.weeklySeries[0].count === 0
+    && emptyFirstWeek.thisWeekCount === 0
+    && emptyFirstWeek.weekDelta === 0
+);
+const crossYearExcerpts: Excerpt[] = [
+  excerpt({ path: "cy1.md", created: "2026/12/22" }),
+  excerpt({ path: "cy2.md", created: "2026/12/23" }),
+  excerpt({ path: "cy3.md", created: "2026/12/30" }),
+  excerpt({ path: "cy4.md", created: "2026/12/31" }),
+  excerpt({ path: "cy5.md", created: "2027/01/01" })
+];
+const crossYearStats = computeReadingStats({
+  books: [],
+  excerpts: crossYearExcerpts,
+  configuredMoods,
+  today: "2027/01/01",
+  weeklyRange: "year"
+});
+check(
+  "跨年自然周（2026/12/28–2027/01/03）：今年图 1 桶，本周 3 条 / 上周 2 条 / 差值 +1",
+  crossYearStats.weeklySeries.length === 1
+    && crossYearStats.weeklySeries[0].key === "2026/12/28"
+    && crossYearStats.weeklySeries[0].count === 3
+    && crossYearStats.thisWeekCount === 3
+    && crossYearStats.weekDelta === 1
+);
+
+console.log("历史闰年热力图（2024 年 366 天含 2 月 29 日）");
+const leapToday = resolveToday("2026/06/01");
+const leapEmptyHeatmap = buildHeatmap(new Map(), leapToday, "2024");
+const leapInRangeCells = leapEmptyHeatmap.cells.filter((cell) => cell.inRange);
+const leapFeb29Cell = leapEmptyHeatmap.cells.find((cell) => cell.key === "2024/02/29");
+check(
+  "2024 历史年份范围起止 1/1 ~ 12/31 且范围内共 366 天",
+  leapEmptyHeatmap.rangeStartKey === "2024/01/01"
+    && leapEmptyHeatmap.rangeEndKey === "2024/12/31"
+    && leapInRangeCells.length === 366
+);
+check(
+  "2024 热力图包含 2 月 29 日（周四）且为范围内有效格",
+  leapFeb29Cell !== undefined
+    && leapFeb29Cell.inRange === true
+    && leapFeb29Cell.weekday === "周四"
+    && leapFeb29Cell.level === 0
+);
+const leapExcerpts: Excerpt[] = [
+  excerpt({ path: "leap1.md", created: "2024/02/29", bookKey: "LEAP" })
+];
+const leapStats = computeReadingStats({
+  books: [book({ name: "闰年书", bookKey: "LEAP" })],
+  excerpts: leapExcerpts,
+  configuredMoods,
+  today: leapToday,
+  heatmapRange: "2024"
+});
+const leapStatsFeb29 = leapStats.heatmap.cells.find((cell) => cell.key === "2024/02/29");
+check(
+  "2024 闰年热力图统计 2 月 29 日摘抄并保留年份选项",
+  leapStats.heatmapYears.includes("2024")
+    && leapStats.heatmap.activeDays === 1
+    && leapStats.heatmap.totalInRange === 1
+    && leapStatsFeb29?.count === 1
+    && leapStatsFeb29?.level === 1
+);
 
 console.log("空库与稀疏态：无 NaN / Infinity / 零高度坍塌");
 const emptyStats: ReadingStatsResult = computeReadingStats({
