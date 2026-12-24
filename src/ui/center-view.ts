@@ -68,9 +68,9 @@ interface ExcerptNotesData {
 }
 
 /**
- * 摘摘中间主工作区视图（单标签页，无内部左侧栏）：
+ * 拾墨中间主工作区视图（单标签页，无内部左侧栏）：
  * 顶部横向导航 + 书架 / 书籍详情 / 全部摘抄（宽屏 Master-Detail）/ 摘抄详情。
- * 所有浏览、编辑与导航都在摘摘工作台内完成，不跳转原 Markdown 笔记。
+ * 所有浏览、编辑与导航都在拾墨工作台内完成，不跳转原 Markdown 笔记。
  */
 export class ZhaiZhaiView extends ItemView {
   private mode: ZhaiZhaiViewMode = "books";
@@ -131,7 +131,7 @@ export class ZhaiZhaiView extends ItemView {
   }
 
   getDisplayText(): string {
-    return "摘摘";
+    return "拾墨";
   }
 
   getIcon(): string {
@@ -171,7 +171,7 @@ export class ZhaiZhaiView extends ItemView {
 
   // ============ 对外导航 API（表单保存 / 命令调用） ============
 
-  /** 摘摘工作台内当前正在查看的书（供「新建摘抄」命令预选）。 */
+  /** 拾墨工作台内当前正在查看的书（供「新建摘抄」命令预选）。 */
   getPreferredBookForNewExcerpt(): Book | null {
     if (this.mode === "book-detail") {
       return this.resolveSelectedBook();
@@ -369,11 +369,11 @@ export class ZhaiZhaiView extends ItemView {
     const logo = brand.createSpan({ cls: "zz-brand-logo" });
     setIcon(logo, "book-open");
     const brandText = brand.createSpan({ cls: "zz-brand-text" });
-    brandText.createSpan({ cls: "zz-brand-title", text: "摘摘" });
+    brandText.createSpan({ cls: "zz-brand-title", text: "拾墨" });
     brandText.createSpan({ cls: "zz-brand-sub", text: "阅读 · 摘抄 · 思考" });
     brand.addEventListener("click", () => this.goBooks());
 
-    const nav = left.createEl("nav", { cls: "zz-nav-tabs", attr: { "aria-label": "摘摘主导航" } });
+    const nav = left.createEl("nav", { cls: "zz-nav-tabs", attr: { "aria-label": "拾墨主导航" } });
     this.renderNavTab(nav, "books", "书架", "library", books.length, activeTab === "books", () => this.goBooks());
     this.renderNavTab(nav, "excerpts", "全部摘抄", "quote", excerpts.length, activeTab === "excerpts", () => this.goExcerpts());
 

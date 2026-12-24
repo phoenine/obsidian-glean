@@ -34,7 +34,7 @@ export class ExcerptFormModal extends Modal {
       .addDropdown((dropdown) => {
         this.bookSelect = dropdown.selectEl;
         if (books.length === 0) {
-          dropdown.addOption("", "（请先在摘摘书架新建书籍）");
+          dropdown.addOption("", "（请先在拾墨书架新建书籍）");
         } else {
           for (const book of books) {
             dropdown.addOption(book.bookKey, book.name);

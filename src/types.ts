@@ -77,7 +77,7 @@ export interface ZhaiZhaiSettings {
   includeDataviewSection: boolean;
   /** 书名是否自动包裹《》。 */
   wrapNameInBookBrackets: boolean;
-  /** 历史设置：摘摘主页文件路径（兼容保留，一期改为工作台内导航，不再跳转笔记）。 */
+  /** 历史设置：拾墨主页文件路径（兼容保留，一期改为工作台内导航，不再跳转笔记）。 */
   homeFile: string;
   /** AI 教练模型配置。 */
   aiModel: AiModelConfig;

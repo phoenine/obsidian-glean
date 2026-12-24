@@ -106,7 +106,7 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
     const { containerEl } = this;
     containerEl.empty();
     containerEl.addClass("zhaizhai-settings");
-    containerEl.createEl("h2", { text: "摘摘 ZhaiZhai 设置" });
+    containerEl.createEl("h2", { text: "拾墨 Glean 设置" });
     containerEl.createDiv({
       text: "配置书籍与摘抄的保存方式，以及思考卡片使用的 AI 服务。",
       cls: "zz-settings-intro"
@@ -141,7 +141,7 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
       );
 
     new Setting(storageSection)
-      .setName("摘摘主页文件（兼容保留）")
+      .setName("拾墨主页文件（兼容保留）")
       .setDesc("保留旧配置项以兼容既有设置；一期改为中间主工作区站内导航，返回书架不再跳转笔记。")
       .addText((text) =>
         text

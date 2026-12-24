@@ -2,7 +2,7 @@
   "name": "zhaizhai",
   "version": "1.0.0",
   "type": "module",
-  "description": "摘摘 ZhaiZhai — Obsidian 读书摘抄插件：录入最近阅读的书籍与摘抄卡片，保存到 KnowledgeOS 格式的 Books/ 与 读书卡片/。",
+  "description": "拾墨 Glean — Obsidian 读书摘抄插件：录入最近阅读的书籍与摘抄卡片，保存到 KnowledgeOS 格式的 Books/ 与 读书卡片/。",
   "main": "main.js",
   "scripts": {
     "build": "tsc -noEmit -skipLibCheck && node esbuild.config.mjs production",

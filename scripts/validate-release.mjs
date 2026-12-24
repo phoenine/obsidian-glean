@@ -22,7 +22,7 @@ if (releaseTag) {
   assert(releaseTag === version, `release tag ${releaseTag} does not match manifest version ${version}`);
 }
 
-console.log(`Release metadata valid for 摘摘 ZhaiZhai ${version}.`);
+console.log(`Release metadata valid for 拾墨 Glean ${version}.`);
 
 function assert(condition, message) {
   if (!condition) throw new Error(message);

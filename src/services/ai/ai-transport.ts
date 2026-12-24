@@ -63,16 +63,16 @@ export class AiTransport {
 
 function assertModelConfig(config: AiModelConfig): void {
   if (config.runtime === "disabled") {
-    throw new Error("AI 教练未启用，请在摘摘设置中配置 AI 模型。");
+    throw new Error("AI 教练未启用，请在拾墨设置中配置 AI 模型。");
   }
   if (!config.apiBaseUrl.trim()) {
-    throw new Error("AI Base URL 为空，请在摘摘设置中配置。");
+    throw new Error("AI Base URL 为空，请在拾墨设置中配置。");
   }
   if (!config.model.trim()) {
-    throw new Error("AI 模型 ID 为空，请在摘摘设置中配置。");
+    throw new Error("AI 模型 ID 为空，请在拾墨设置中配置。");
   }
   if (config.runtime === "openai-compatible" && !config.apiKey.trim()) {
-    throw new Error("API Key 为空，请在摘摘设置中配置。");
+    throw new Error("API Key 为空，请在拾墨设置中配置。");
   }
 }
 

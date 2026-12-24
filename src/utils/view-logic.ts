@@ -1,5 +1,5 @@
 /**
- * 摘摘主工作区视图的纯逻辑辅助：筛选、导航、容器宽度档位与展示派生。
+ * 拾墨主工作区视图的纯逻辑辅助：筛选、导航、容器宽度档位与展示派生。
  * 与 DOM / Obsidian 无关，便于在 Node 下直接测试。
  */
 import type { Book, Excerpt, ZhaiZhaiViewMode } from "../types";
@@ -12,7 +12,7 @@ export const NARROW_LAYOUT_MAX_WIDTH = 619;
 
 export type LayoutTier = "wide" | "split" | "narrow";
 
-/** 按摘摘主工作区容器宽度划分为宽屏 / 分屏 / 窄屏三档。 */
+/** 按拾墨主工作区容器宽度划分为宽屏 / 分屏 / 窄屏三档。 */
 export function resolveLayoutTier(width: number): LayoutTier {
   if (width >= WIDE_LAYOUT_MIN_WIDTH) return "wide";
   if (width > NARROW_LAYOUT_MAX_WIDTH) return "split";

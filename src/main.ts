@@ -26,11 +26,11 @@ export default class ZhaiZhaiPlugin extends Plugin {
 
     this.registerView(ZHAIZHAI_VIEW_TYPE, (leaf) => new ZhaiZhaiView(leaf, this));
 
-    this.addRibbonIcon("book-open", "打开摘摘", () => void this.activateView());
+    this.addRibbonIcon("book-open", "打开拾墨", () => void this.activateView());
 
     this.addCommand({
       id: "open-sidebar",
-      name: "打开摘摘工作台",
+      name: "打开拾墨工作台",
       callback: () => void this.activateView()
     });
 
@@ -67,7 +67,7 @@ export default class ZhaiZhaiPlugin extends Plugin {
     }));
     this.registerEvent(this.app.metadataCache.on("changed", (file) => this.refreshViews(file.path)));
 
-    // 旧版本把摘摘挂在左右侧栏；布局恢复后清理这些遗留 leaf，必要时在中间主区重新打开。
+    // 旧版本把拾墨挂在左右侧栏；布局恢复后清理这些遗留 leaf，必要时在中间主区重新打开。
     this.app.workspace.onLayoutReady(() => {
       if (!this.unloaded) this.migrateLegacyLeaves();
     });
@@ -80,7 +80,7 @@ export default class ZhaiZhaiPlugin extends Plugin {
 
   /**
    * 当前活动文件若是书籍笔记则返回该书（兼容在普通笔记里触发「新建摘抄」）。
-   * 若当前正停留在摘摘工作台，则优先返回工作台内正在查看的书。
+   * 若当前正停留在拾墨工作台，则优先返回工作台内正在查看的书。
    */
   getActiveBook(): Book | null {
     const activeView = this.app.workspace.getActiveViewOfType(ZhaiZhaiView);
@@ -93,7 +93,7 @@ export default class ZhaiZhaiPlugin extends Plugin {
   }
 
   /**
-   * 在中间主工作区打开摘摘单例标签页：
+   * 在中间主工作区打开拾墨单例标签页：
    * 仅复用挂在主工作区（rootSplit）里的 leaf；左右侧栏等旧 leaf 先 detach 清理，
    * 再通过 getLeaf("tab") 在中间主区新建并设为活动标签。
    */
@@ -135,13 +135,13 @@ export default class ZhaiZhaiPlugin extends Plugin {
     return leaf.view instanceof ZhaiZhaiView ? leaf.view : null;
   }
 
-  /** 表单保存后：在摘摘工作台内打开书籍详情（不跳转原 Markdown 笔记）。 */
+  /** 表单保存后：在拾墨工作台内打开书籍详情（不跳转原 Markdown 笔记）。 */
   async showBookInWorkspace(target: { key?: string; path?: string }): Promise<void> {
     const view = await this.activateView();
     view?.openBook(target);
   }
 
-  /** 表单保存后：在摘摘工作台内打开摘抄详情（不跳转原 Markdown 笔记）。 */
+  /** 表单保存后：在拾墨工作台内打开摘抄详情（不跳转原 Markdown 笔记）。 */
   async showExcerptInWorkspace(
     path: string,
     options: { returnTo?: "book-detail" | "excerpts"; bookKey?: string } = {}
@@ -161,7 +161,7 @@ export default class ZhaiZhaiPlugin extends Plugin {
     }
   }
 
-  /** 清理旧版本遗留在左右侧栏 / 非主区的摘摘 leaf，必要时迁移到中间主区。 */
+  /** 清理旧版本遗留在左右侧栏 / 非主区的拾墨 leaf，必要时迁移到中间主区。 */
   private migrateLegacyLeaves(): void {
     const workspace = this.app.workspace;
     const { reusable, stale } = classifyZhaiZhaiLeaves(

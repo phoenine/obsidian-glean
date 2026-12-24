@@ -50,7 +50,7 @@ for (const [, source, target] of files) {
   await copyFile(source, target);
 }
 
-console.log(`Installed ZhaiZhai dev build to ${targetDir}`);
+console.log(`Installed 拾墨 Glean dev build to ${targetDir}`);
 console.log("Copied: main.js, manifest.json, styles.css");
 console.log(`Checked community-plugins.json. "${pluginId}" was not enabled automatically.`);
 console.log(`To enable: add "${pluginId}" to ${communityPluginsPath} and restart Obsidian.`);
