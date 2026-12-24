@@ -3,6 +3,7 @@
  * 与 DOM / Obsidian 无关，便于在 Node 下直接测试。
  */
 import type { Book, Excerpt, ZhaiZhaiViewMode } from "../types";
+import type { CoachReview } from "./coach-review";
 import type { ThinkingCard } from "./thinking-card";
 
 /** 宽屏（双栏）最小容器宽度，对应 styles.css 的 @container (max-width: 939px)。 */
@@ -161,6 +162,78 @@ export function buildExcerptNavigation<T extends { path: string }>(
     prev: index > 0 ? siblings[index - 1] : null,
     next: index >= 0 && index < siblings.length - 1 ? siblings[index + 1] : null
   };
+}
+
+/** 删除确认弹窗中的摘抄摘要：压缩空白后最多保留 maxLength 个字符。 */
+export function summarizeExcerptQuote(quote: string | null | undefined, maxLength = 78): string {
+  const clean = String(quote ?? "").replace(/\s+/g, " ").trim();
+  if (!clean) return "（无摘抄正文）";
+  if (clean.length <= maxLength) return clean;
+  return `${clean.slice(0, maxLength)}…`;
+}
+
+/** 删除确认弹窗里「同时包含」的关联内容提示（按实际内容显示）。 */
+export function collectExcerptAttachments(
+  excerpt: Pick<Excerpt, "insight">,
+  thinking: ThinkingCard | null | undefined,
+  review: CoachReview | null | undefined
+): string[] {
+  const attachments: string[] = [];
+  if ((excerpt.insight ?? "").trim()) attachments.push("个人感悟");
+  if (hasThinkingContent(thinking)) attachments.push("思考卡片");
+  if (review) attachments.push("教练点评");
+  return attachments;
+}
+
+export interface ExcerptDeletionPlan {
+  selectedPath: string | null;
+  mode: ZhaiZhaiViewMode;
+}
+
+export interface ExcerptDeletionInput {
+  mode: ZhaiZhaiViewMode;
+  selectedPath: string | null;
+  deletedPath: string;
+  returnTo: ExcerptReturnTo;
+  hasSourceBook: boolean;
+  /** 全部摘抄按展示顺序的路径（删除前）。 */
+  allPaths: string[];
+  /** 全部摘抄当前筛选结果路径（删除前，Master-Detail 使用）。 */
+  filteredPaths: string[];
+  /** 同书摘抄路径（删除前，从书籍详情进入摘抄详情时使用）。 */
+  bookPaths: string[];
+}
+
+/**
+ * 删除摘抄后的视图状态：若当前正在查看被删卡片，切到相邻卡片；没有相邻卡片时
+ * 独立详情退回全部摘抄或书籍详情，Master-Detail 回到空态。
+ * 若被删的不是当前选中卡片，保持当前选中项与模式不变。
+ */
+export function planExcerptDeletion(input: ExcerptDeletionInput): ExcerptDeletionPlan {
+  const { mode, selectedPath, deletedPath } = input;
+  if (mode === "excerpt-detail" && selectedPath === deletedPath) {
+    const withinBook = input.returnTo === "book-detail" && input.hasSourceBook;
+    const siblings = withinBook ? input.bookPaths : input.allPaths;
+    const adjacent = adjacentAfterDelete(siblings, deletedPath);
+    if (adjacent !== null) return { selectedPath: adjacent, mode };
+    return {
+      selectedPath: null,
+      mode: withinBook ? "book-detail" : "excerpts"
+    };
+  }
+  if (mode === "excerpts" && selectedPath === deletedPath) {
+    return { selectedPath: adjacentAfterDelete(input.filteredPaths, deletedPath), mode };
+  }
+  if (selectedPath === deletedPath) {
+    return { selectedPath: null, mode };
+  }
+  return { selectedPath, mode };
+}
+
+function adjacentAfterDelete(paths: string[], deletedPath: string): string | null {
+  const index = paths.indexOf(deletedPath);
+  if (index === -1) return null;
+  return paths[index + 1] ?? paths[index - 1] ?? null;
 }
 
 /** 全部摘抄的心情筛选选项：设置项优先，再补上数据中出现过的自定义心情。 */

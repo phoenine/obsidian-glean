@@ -265,6 +265,90 @@ includes(updatedExcerptContent, "## 思考卡片", "正文思考卡片保留");
 const reParsed = excerpts.getExcerptByFile(excerptFile);
 check("更新后重新解析", reParsed?.quote === "更新后的摘抄内容。" && reParsed?.insight === "更新后的感悟");
 
+// ---- 标签归一化解析 ----
+console.log("标签归一化解析");
+const taggedExcerptFile = await excerpts.createExcerpt({
+  book: newBook!,
+  quote: "带井号的标签测试。",
+  chapter: "", page: "", insight: "", tags: ["# 觉醒", "  行动  ", "# ", "成长"], mood: "认知"
+});
+const parsedTagged = excerpts.getExcerptByFile(taggedExcerptFile);
+check(
+  "parseExcerpt 归一化前导 # 与空格并过滤空标签",
+  parsedTagged?.tags?.join(",") === "觉醒,行动,成长",
+  `tags=${JSON.stringify(parsedTagged?.tags)}`
+);
+check("标签归一化不改写底层 frontmatter", (await app.vault.read(taggedExcerptFile)).includes("  - \"# 觉醒\""));
+
+// ---- 删除摘抄 ----
+console.log("删除摘抄（FileManager.trashFile + 计数同步）");
+const deleteTarget = await excerpts.createExcerpt({
+  book: newBook!,
+  quote: "待删除的摘抄卡片。",
+  chapter: "2", page: "18", insight: "待删除的感悟", tags: ["清理"], mood: "冷静"
+});
+const deleteBookKey = newBook!.bookKey;
+const beforeDeleteAll = excerpts.listExcerpts();
+const beforeDeleteBook = books.getBookByKey(deleteBookKey);
+const bookNoteBeforeDelete = await app.vault.read(newBook!.file);
+check("删除前全部摘抄包含目标卡片", beforeDeleteAll.some((item) => item.path === deleteTarget.path));
+check(
+  "删除前书籍摘抄计数包含目标卡片",
+  (beforeDeleteBook?.excerptCount ?? 0) === beforeDeleteAll.filter((item) => item.bookKey === deleteBookKey).length
+);
+const trashedBefore = app.fileManager.trashedPaths.length;
+await excerpts.deleteExcerpt(deleteTarget);
+check(
+  "deleteExcerpt 通过 FileManager.trashFile 删除",
+  app.fileManager.trashedPaths.length === trashedBefore + 1
+    && app.fileManager.trashedPaths[app.fileManager.trashedPaths.length - 1] === deleteTarget.path
+);
+check(
+  "删除后文件从 vault 移除",
+  app.vault.getAbstractFileByPath(deleteTarget.path) === null
+    && !app.vault.getFiles().some((file) => file.path === deleteTarget.path)
+);
+const afterDeleteAll = excerpts.listExcerpts();
+check("删除后全部摘抄列表不再包含目标卡片", !afterDeleteAll.some((item) => item.path === deleteTarget.path));
+check(
+  "删除后按书摘抄列表移除目标卡片",
+  excerpts.listExcerptsForBook(deleteBookKey).every((item) => item.path !== deleteTarget.path)
+);
+const afterDeleteBook = books.getBookByKey(deleteBookKey);
+check(
+  "删除后书籍摘抄计数同步减少",
+  afterDeleteBook?.excerptCount === (beforeDeleteBook?.excerptCount ?? 0) - 1,
+  `before=${beforeDeleteBook?.excerptCount} after=${afterDeleteBook?.excerptCount}`
+);
+check(
+  "重建服务重新扫描不复活已删卡片",
+  new ExcerptService(app, () => settings).listExcerpts().every((item) => item.path !== deleteTarget.path)
+    && new BookService(app, () => settings).getBookByKey(deleteBookKey)?.excerptCount === afterDeleteBook?.excerptCount
+);
+check("删除摘抄不改写书籍笔记（dataviewjs 动态查询）", (await app.vault.read(newBook!.file)) === bookNoteBeforeDelete);
+
+const trashCountBeforeGuards = app.fileManager.trashedPaths.length;
+let rejectedBookDelete = false;
+try {
+  await excerpts.deleteExcerpt(newBook!.file);
+} catch {
+  rejectedBookDelete = true;
+}
+check(
+  "拒绝删除非摘抄目录文件且不调用 trashFile",
+  rejectedBookDelete && app.fileManager.trashedPaths.length === trashCountBeforeGuards
+);
+let rejectedMissingDelete = false;
+try {
+  await excerpts.deleteExcerpt(new TFile("读书卡片/不存在.md", "不存在", "md", "不存在.md"));
+} catch {
+  rejectedMissingDelete = true;
+}
+check(
+  "拒绝删除不存在文件且不调用 trashFile",
+  rejectedMissingDelete && app.fileManager.trashedPaths.length === trashCountBeforeGuards
+);
+
 // ---- 编辑书籍 ----
 console.log("编辑书籍");
 const toEdit = books.getBookByKey("super-parenting")!;

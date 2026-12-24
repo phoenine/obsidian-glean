@@ -23,15 +23,19 @@ import {
   hasThinkingContent,
   isExcerptNotesReady,
   isThinkingDraftDirty,
+  planExcerptDeletion,
   readFileMtime,
   resolveActiveExcerpt,
   resolveLayoutTier,
   WIDE_LAYOUT_MIN_WIDTH,
+  type ExcerptDeletionPlan,
   type ExcerptReturnTo,
   type LayoutTier,
   type NotesLoadStatus
 } from "../utils/view-logic";
+import { normalizeTagLabels } from "../utils/tags";
 import { BookFormModal } from "./book-form-modal";
+import { DeleteExcerptModal } from "./delete-excerpt-modal";
 import { ExcerptFormModal } from "./excerpt-form-modal";
 
 /** 无封面 URL 时的书封渐变（绿系为主，与原型一致）。 */
@@ -811,9 +815,14 @@ export class ZhaiZhaiView extends ItemView {
 
     if (activeExcerpt) {
       const inner = detailPane.createDiv({ cls: "zz-detail-pane-inner" });
-      const hintRow = inner.createDiv({ cls: "zz-detail-hint-row" });
-      hintRow.createSpan({ cls: "zz-detail-hint", text: "站内详情 · 点击右上角可进入双栏对照精读" });
-      iconTextButton(hintRow, "双栏精读对照", "maximize", () => {
+      const detailBar = inner.createDiv({ cls: "zz-detail-pane-bar" });
+      detailBar.createSpan({ cls: "zz-detail-hint", text: "站内详情 · 点击右侧可删除或进入双栏精读" });
+      const detailActions = detailBar.createDiv({ cls: "zz-detail-pane-actions" });
+      const masterDeleteBtn = iconTextButton(detailActions, "删除", "trash", () => {
+        void this.openDeleteExcerptModal(activeExcerpt);
+      }, { small: true, className: "zz-btn-danger-ghost" });
+      masterDeleteBtn.title = "删除当前摘抄卡片";
+      iconTextButton(detailActions, "双栏精读对照", "maximize", () => {
         this.excerptReturnTo = "excerpts";
         this.selectedExcerptPath = activeExcerpt.path;
         this.mode = "excerpt-detail";
@@ -891,6 +900,11 @@ export class ZhaiZhaiView extends ItemView {
     });
     const nextBtn = actions.lastElementChild as HTMLButtonElement;
     nextBtn.disabled = !nav.next;
+    actions.createSpan({ cls: "zz-subbar-divider", attr: { "aria-hidden": "true" } });
+    const deleteBtn = iconTextButton(actions, "删除", "trash", () => {
+      void this.openDeleteExcerptModal(excerpt);
+    }, { small: true, className: "zz-btn-danger-ghost" });
+    deleteBtn.title = "删除当前摘抄卡片";
 
     const readingGrid = container.createDiv({ cls: "zz-reading-grid" });
     const main = readingGrid.createDiv({ cls: "zz-reading-main" });
@@ -961,10 +975,18 @@ export class ZhaiZhaiView extends ItemView {
     sourceBook: Book | null,
     options: { selected: boolean; onOpen: () => void }
   ): void {
+    const editing = this.inlineEditExcerptPath === excerpt.path;
     const card = parent.createEl("article", {
-      cls: `zz-excerpt-card${excerpt.mood ? ` zz-mood-${excerpt.mood}` : ""}${options.selected ? " is-selected" : ""}`
+      cls: `zz-excerpt-card${excerpt.mood ? ` zz-mood-${excerpt.mood}` : ""}${options.selected ? " is-selected" : ""}${editing ? " is-editing" : ""}`
     });
-    card.addEventListener("click", options.onOpen);
+    card.addEventListener("click", () => {
+      if (this.inlineEditExcerptPath === excerpt.path) return;
+      if (this.inlineEditExcerptPath) {
+        this.excerptDrafts.delete(this.inlineEditExcerptPath);
+        this.inlineEditExcerptPath = null;
+      }
+      options.onOpen();
+    });
 
     const top = card.createDiv({ cls: "zz-excerpt-top" });
     if (sourceBook) {
@@ -972,27 +994,42 @@ export class ZhaiZhaiView extends ItemView {
       source.title = sourceBook.name;
     } else {
       const tagsWrap = top.createDiv({ cls: "zz-excerpt-tags" });
-      const tags = (excerpt.tags ?? []).slice(0, 3);
+      const tags = normalizeTagLabels(excerpt.tags).slice(0, 3);
       if (tags.length === 0) {
         tagsWrap.createSpan({ cls: "zz-mini-badge", text: "摘抄" });
       } else {
         for (const tag of tags) {
-          tagsWrap.createSpan({ cls: "zz-tag", text: `# ${tag.replace(/^#\s*/, "")}` });
+          tagsWrap.createSpan({ cls: "zz-tag", text: tag });
         }
       }
     }
 
     const topRight = top.createDiv({ cls: "zz-excerpt-top-right" });
-    if (excerpt.mood) {
-      topRight.createSpan({ cls: `zz-mood-pill zz-mood-pill-${excerpt.mood}`, text: excerpt.mood });
+    if (editing) {
+      topRight.createSpan({ cls: "zz-editing-pill", text: "编辑中" });
     }
-    const editing = this.inlineEditExcerptPath === excerpt.path;
-    const editBtn = iconButton(topRight, editing ? "取消编辑" : "就地编辑摘抄与感悟", "pencil", (event) => {
+    const actions = topRight.createDiv({
+      cls: "zz-card-actions",
+      attr: { role: "group", "aria-label": "摘抄卡片操作" }
+    });
+    const editBtn = iconButton(actions, editing ? "取消就地编辑" : "就地编辑原文与感悟", editing ? "x" : "pencil", (event) => {
       event.stopPropagation();
       this.toggleExcerptEditor(excerpt);
     });
-    editBtn.addClass("zz-icon-btn-sm");
+    editBtn.addClass("zz-card-action-btn");
     if (editing) editBtn.addClass("is-active");
+    if (!editing) {
+      const deleteBtn = iconButton(actions, "删除摘抄卡片", "trash", (event) => {
+        event.stopPropagation();
+        void this.openDeleteExcerptModal(excerpt);
+      });
+      deleteBtn.addClass("zz-card-action-btn", "zz-icon-btn-danger");
+    }
+
+    if (editing) {
+      this.renderExcerptEditor(card, excerpt);
+      return;
+    }
 
     text(card, excerpt.quote ?? "", "zz-quote-text zz-quote-clamp");
     if (excerpt.insight) {
@@ -1016,10 +1053,6 @@ export class ZhaiZhaiView extends ItemView {
     if (review) {
       indicators.createSpan({ cls: "zz-mini-badge is-done", text: `★ ${review.score}` });
     }
-
-    if (editing) {
-      this.renderExcerptEditor(card, excerpt);
-    }
   }
 
   private toggleExcerptEditor(excerpt: Excerpt): void {
@@ -1037,19 +1070,39 @@ export class ZhaiZhaiView extends ItemView {
       });
     }
     this.render();
+    this.focusByKey(`inline-quote:${excerpt.path}`);
+  }
+
+  private cancelExcerptEdit(excerpt: Excerpt): void {
+    this.excerptDrafts.delete(excerpt.path);
+    if (this.inlineEditExcerptPath === excerpt.path) {
+      this.inlineEditExcerptPath = null;
+    }
+    this.render();
   }
 
   private renderExcerptEditor(card: HTMLElement, excerpt: Excerpt): void {
     const panel = card.createDiv({ cls: "zz-inline-editor" });
     panel.addEventListener("click", (event) => event.stopPropagation());
+    panel.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        this.cancelExcerptEdit(excerpt);
+      } else if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+        event.preventDefault();
+        event.stopPropagation();
+        void this.saveExcerptEdit(excerpt);
+      }
+    });
     const draft = this.excerptDrafts.get(excerpt.path)
       ?? { quote: excerpt.quote ?? "", insight: excerpt.insight ?? "" };
 
     const quoteField = panel.createDiv({ cls: "zz-field" });
-    quoteField.createEl("label", { cls: "zz-field-label", text: "摘抄内容" });
+    quoteField.createEl("label", { cls: "zz-field-label", text: "摘抄内容（原文）" });
     const quoteArea = quoteField.createEl("textarea", {
       cls: "zz-textarea",
-      attr: { rows: "3", "data-zz-focus": `inline-quote:${excerpt.path}` }
+      attr: { rows: "3", placeholder: "输入摘抄原文…", "data-zz-focus": `inline-quote:${excerpt.path}` }
     });
     quoteArea.value = draft.quote;
     quoteArea.addEventListener("input", () => {
@@ -1062,7 +1115,7 @@ export class ZhaiZhaiView extends ItemView {
     insightField.createEl("label", { cls: "zz-field-label", text: "个人感悟" });
     const insightArea = insightField.createEl("textarea", {
       cls: "zz-textarea",
-      attr: { rows: "2", "data-zz-focus": `inline-insight:${excerpt.path}` }
+      attr: { rows: "3", placeholder: "可选，写下此刻感悟…", "data-zz-focus": `inline-insight:${excerpt.path}` }
     });
     insightArea.value = draft.insight;
     insightArea.addEventListener("input", () => {
@@ -1071,13 +1124,13 @@ export class ZhaiZhaiView extends ItemView {
       this.excerptDrafts.set(excerpt.path, current);
     });
 
-    const actions = panel.createDiv({ cls: "zz-inline-actions" });
+    const foot = panel.createDiv({ cls: "zz-inline-editor-foot" });
+    foot.createSpan({ cls: "zz-inline-hint", text: "Esc 取消 · ⌘/Ctrl+Enter 保存" });
+    const actions = foot.createDiv({ cls: "zz-inline-actions" });
     const cancel = actions.createEl("button", { cls: "zz-btn zz-btn-sm", text: "取消" });
     cancel.addEventListener("click", (event) => {
       event.stopPropagation();
-      this.excerptDrafts.delete(excerpt.path);
-      this.inlineEditExcerptPath = null;
-      this.render();
+      this.cancelExcerptEdit(excerpt);
     });
     const save = actions.createEl("button", { cls: "zz-btn zz-btn-primary zz-btn-sm", text: "保存" });
     save.addEventListener("click", (event) => {
@@ -1091,6 +1144,7 @@ export class ZhaiZhaiView extends ItemView {
     if (!draft) return;
     if (!draft.quote.trim()) {
       new Notice("摘抄内容不能为空");
+      this.focusByKey(`inline-quote:${excerpt.path}`);
       return;
     }
     try {
@@ -1105,6 +1159,104 @@ export class ZhaiZhaiView extends ItemView {
     } catch (error) {
       new Notice(`摘抄保存失败：${error instanceof Error ? error.message : String(error)}`);
     }
+  }
+
+  // ============ 摘抄删除（列表卡 / Master-Detail / 独立详情共用确认弹窗） ============
+
+  private async openDeleteExcerptModal(excerpt: Excerpt): Promise<void> {
+    const book = excerpt.bookKey ? this.plugin.books.getBookByKey(excerpt.bookKey) : null;
+    const cached = this.notesData.get(excerpt.path);
+    let thinking = cached?.thinking ?? null;
+    let review = cached?.review ?? null;
+    try {
+      const notes = await this.plugin.excerpts.readExcerptNotes(excerpt.file);
+      thinking = notes.thinking;
+      review = notes.review;
+    } catch {
+      // 正文读取失败时沿用已有缓存，仅展示仍可确认的原文 / 感悟信息
+    }
+    if (this.closed) return;
+    new DeleteExcerptModal(this.plugin, {
+      excerpt,
+      book,
+      thinking,
+      review,
+      onConfirm: () => this.deleteExcerpt(excerpt)
+    }).open();
+  }
+
+  private buildDeletionPlan(excerpt: Excerpt): ExcerptDeletionPlan {
+    const allExcerpts = this.plugin.excerpts.listExcerpts();
+    const allPaths = allExcerpts.map((item) => item.path);
+    const filteredPaths = filterExcerpts(allExcerpts, {
+      query: this.excerptSearch,
+      bookFilter: this.excerptBookFilter,
+      moodFilter: this.excerptMoodFilter
+    }).map((item) => item.path);
+    const sourceBook = excerpt.bookKey ? this.plugin.books.getBookByKey(excerpt.bookKey) : null;
+    const bookPaths = sourceBook
+      ? allExcerpts.filter((item) => item.bookKey === sourceBook.bookKey).map((item) => item.path)
+      : [];
+    return planExcerptDeletion({
+      mode: this.mode,
+      selectedPath: this.selectedExcerptPath,
+      deletedPath: excerpt.path,
+      returnTo: this.excerptReturnTo,
+      hasSourceBook: Boolean(sourceBook),
+      allPaths,
+      filteredPaths,
+      bookPaths
+    });
+  }
+
+  private async deleteExcerpt(excerpt: Excerpt): Promise<boolean> {
+    const path = excerpt.path;
+    const wasSelected = this.selectedExcerptPath === path;
+    const plan = this.buildDeletionPlan(excerpt);
+    try {
+      await this.plugin.excerpts.deleteExcerpt(excerpt.file);
+    } catch (error) {
+      new Notice(`删除失败：${error instanceof Error ? error.message : String(error)}`);
+      return false;
+    }
+    if (this.closed) return true;
+    this.applyExcerptDeleted(path, plan, wasSelected);
+    new Notice("已移至废纸篓");
+    this.render();
+    return true;
+  }
+
+  /** 删除后清理被删卡片自身的状态；编辑他卡的草稿与编辑态保持不变。 */
+  private applyExcerptDeleted(deletedPath: string, plan: ExcerptDeletionPlan, wasSelected: boolean): void {
+    this.invalidateExcerptCache(deletedPath);
+    this.reviewInFlight.delete(deletedPath);
+    if (this.inlineEditExcerptPath === deletedPath) this.inlineEditExcerptPath = null;
+    this.excerptDrafts.delete(deletedPath);
+    if (this.editingThinkingPath === deletedPath) this.editingThinkingPath = null;
+    this.thinkingDrafts.delete(deletedPath);
+    if (this.detailDraft?.path === deletedPath) {
+      this.detailDraft = null;
+      this.detailEditExcerptInfo = false;
+    }
+    if (wasSelected) {
+      this.detailEditExcerptInfo = false;
+      this.detailDraft = null;
+      this.ai.analogies = null;
+      this.ai.analogyError = null;
+      this.ai.analogyBusy = false;
+      this.ai.excerptPath = null;
+      this.selectedExcerptPath = plan.selectedPath;
+      this.pendingExcerptPath = null;
+    } else if (this.selectedExcerptPath === deletedPath) {
+      this.selectedExcerptPath = plan.selectedPath;
+    } else if (this.ai.excerptPath === deletedPath) {
+      this.ai.excerptPath = null;
+      this.ai.analogies = null;
+      this.ai.analogyError = null;
+      this.ai.analogyBusy = false;
+    }
+    if (this.pendingExcerptPath === deletedPath) this.pendingExcerptPath = null;
+    this.mode = plan.mode;
   }
 
   // ============ 摘抄详情：信息卡 / 思考卡片 / 教练点评 ============
@@ -1134,11 +1286,8 @@ export class ZhaiZhaiView extends ItemView {
     }
 
     const metaGroup = head.createDiv({ cls: "zz-excerpt-meta-group" });
-    if (excerpt.mood) {
-      metaGroup.createSpan({ cls: `zz-mood-pill zz-mood-pill-${excerpt.mood}`, text: excerpt.mood });
-    }
-    for (const tag of excerpt.tags ?? []) {
-      metaGroup.createSpan({ cls: "zz-tag", text: tag.replace(/^#\s*/, "") });
+    for (const tag of normalizeTagLabels(excerpt.tags)) {
+      metaGroup.createSpan({ cls: "zz-tag", text: tag });
     }
     const editBtn = iconButton(
       metaGroup,
@@ -1152,10 +1301,10 @@ export class ZhaiZhaiView extends ItemView {
     if (editing && this.detailDraft) {
       const fields = card.createDiv({ cls: "zz-field-grid" });
       const quoteField = fields.createDiv({ cls: "zz-field" });
-      quoteField.createEl("label", { cls: "zz-field-label", text: "摘抄内容" });
+      quoteField.createEl("label", { cls: "zz-field-label", text: "摘抄内容（原文）" });
       const quoteInput = quoteField.createEl("textarea", {
         cls: "zz-textarea",
-        attr: { rows: "4", "data-zz-focus": `detail-quote:${excerpt.path}` }
+        attr: { rows: "4", placeholder: "输入摘抄原文…", "data-zz-focus": `detail-quote:${excerpt.path}` }
       });
       quoteInput.value = this.detailDraft.quote;
       quoteInput.addEventListener("input", () => {
@@ -1166,7 +1315,7 @@ export class ZhaiZhaiView extends ItemView {
       insightField.createEl("label", { cls: "zz-field-label", text: "个人感悟" });
       const insightInput = insightField.createEl("textarea", {
         cls: "zz-textarea",
-        attr: { rows: "2", "data-zz-focus": `detail-insight:${excerpt.path}` }
+        attr: { rows: "2", placeholder: "可选，写下此刻感悟…", "data-zz-focus": `detail-insight:${excerpt.path}` }
       });
       insightInput.value = this.detailDraft.insight;
       insightInput.addEventListener("input", () => {
@@ -1689,6 +1838,9 @@ export class ZhaiZhaiView extends ItemView {
       const review = await this.plugin.thinkingAi.review(
         this.plugin.settings.aiModel, bookName, quoteSnapshot, thinkingSnapshot
       );
+      if (!this.app.vault.getAbstractFileByPath(targetPath)) {
+        return;
+      }
       await this.plugin.excerpts.writeCoachReview(targetFile, review);
       if (!this.closed) {
         this.updateReviewCache(targetPath, targetFile, review);
@@ -1701,7 +1853,7 @@ export class ZhaiZhaiView extends ItemView {
         this.reviewInFlight.delete(targetPath);
       }
       if (this.closed) return;
-      if (failureMessage !== null) {
+      if (failureMessage !== null && this.app.vault.getAbstractFileByPath(targetPath)) {
         this.reviewErrors.set(targetPath, failureMessage);
       }
       const viewing = this.isViewingExcerpt(targetPath);
@@ -1875,6 +2027,20 @@ export class ZhaiZhaiView extends ItemView {
   }
 
   /** 记录输入框 / textarea 的焦点与选区，供重建 DOM 后恢复。 */
+  private focusByKey(key: string): void {
+    const candidates = Array.from(this.containerEl.querySelectorAll<HTMLElement>("[data-zz-focus]"));
+    const el = candidates.find((candidate) => candidate.dataset.zzFocus === key);
+    if (!el) return;
+    el.focus();
+    if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+      try {
+        el.setSelectionRange(el.value.length, el.value.length);
+      } catch {
+        // 某些 input type 不支持选区，忽略即可
+      }
+    }
+  }
+
   private captureFocus(root: HTMLElement): void {
     const active = document.activeElement;
     if (!active || !(active instanceof HTMLElement) || !root.contains(active)) return;

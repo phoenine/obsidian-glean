@@ -27,10 +27,14 @@ import {
   isExcerptNotesReady,
   isMainAreaLeaf,
   isThinkingDraftDirty,
+  collectExcerptAttachments,
+  planExcerptDeletion,
   readFileMtime,
   resolveActiveExcerpt,
-  resolveLayoutTier
+  resolveLayoutTier,
+  summarizeExcerptQuote
 } from "../src/utils/view-logic.ts";
+import { normalizeTagLabel, normalizeTagLabels } from "../src/utils/tags.ts";
 import type { Book, Excerpt } from "../src/types.ts";
 
 let failures = 0;
@@ -248,6 +252,185 @@ const savedCard = { topic: "主题", initial: "初理解", kid: "讲给孩子", 
 check("思考草稿与已保存完全一致不算未保存草稿", isThinkingDraftDirty({ ...savedCard }, savedCard) === false);
 check("思考草稿改了一个字段即视为未保存草稿", isThinkingDraftDirty({ ...savedCard, analogy: "新类比" }, savedCard) === true);
 check("空白差异也会被识别为草稿改动", isThinkingDraftDirty({ ...savedCard, topic: "主题 " }, savedCard) === true);
+
+console.log("标签归一化（统一纯标签文本）");
+check("去掉前导 # 与空格", normalizeTagLabel("# 觉醒") === "觉醒");
+check("去掉多个前导 # 与首尾空白", normalizeTagLabel("  ## 边界感  ") === "边界感");
+check("普通标签保持不变", normalizeTagLabel("原生家庭") === "原生家庭");
+check("纯空白与纯 # 归一化为空", normalizeTagLabel("   ") === "" && normalizeTagLabel("# ") === "");
+check("null / undefined 归一化为空", normalizeTagLabel(null) === "" && normalizeTagLabel(undefined) === "");
+check(
+  "标签列表归一化并过滤空项",
+  normalizeTagLabels(["# 觉醒", "  行动  ", "#", "", " ## 边界感"]).join(",") === "觉醒,行动,边界感"
+);
+check("空标签列表返回空数组", normalizeTagLabels(undefined).length === 0 && normalizeTagLabels([]).length === 0);
+
+console.log("删除确认弹窗摘要与关联内容提示");
+check("空白摘抄摘要显示占位", summarizeExcerptQuote("") === "（无摘抄正文）");
+check("空白字符摘抄摘要显示占位", summarizeExcerptQuote("  \n\t ") === "（无摘抄正文）");
+check("摘要压缩连续空白", summarizeExcerptQuote("第一行\n\n第二行\t第三行") === "第一行 第二行 第三行");
+check("短摘要原样返回", summarizeExcerptQuote("真正的觉醒是一种内心的渴望。") === "真正的觉醒是一种内心的渴望。");
+const longQuote = "摘".repeat(90);
+const summarized = summarizeExcerptQuote(longQuote);
+check("超长摘要截断为 78 字 + 省略号", summarized === `${"摘".repeat(78)}…` && summarized.length === 79);
+
+const emptyCard = { topic: "", initial: "", kid: "", gap: "", analogy: "", final: "" };
+check("无感悟 / 无思考 / 无点评不显示关联内容", collectExcerptAttachments({ insight: "" }, emptyCard, null).length === 0);
+check(
+  "按实际内容显示个人感悟 / 思考卡片 / 教练点评",
+  collectExcerptAttachments(
+    { insight: "我的感悟" },
+    savedCard,
+    { score: 4, praise: "亮点", gaps: "", questions: [] }
+  ).join(",") === "个人感悟,思考卡片,教练点评"
+);
+check(
+  "空白感悟不计入关联内容",
+  collectExcerptAttachments({ insight: "  " }, null, null).length === 0
+);
+
+console.log("删除摘抄后的选中卡片与视图回退");
+const allPaths = ["a.md", "b.md", "c.md"];
+const planMasterMiddle = planExcerptDeletion({
+  mode: "excerpts",
+  selectedPath: "b.md",
+  deletedPath: "b.md",
+  returnTo: "excerpts",
+  hasSourceBook: false,
+  allPaths,
+  filteredPaths: allPaths,
+  bookPaths: []
+});
+check(
+  "Master-Detail 删除选中卡片切到相邻下一张",
+  planMasterMiddle.selectedPath === "c.md" && planMasterMiddle.mode === "excerpts"
+);
+const planMasterLast = planExcerptDeletion({
+  mode: "excerpts",
+  selectedPath: "c.md",
+  deletedPath: "c.md",
+  returnTo: "excerpts",
+  hasSourceBook: false,
+  allPaths,
+  filteredPaths: allPaths,
+  bookPaths: []
+});
+check(
+  "Master-Detail 删除最后一张切到相邻上一张",
+  planMasterLast.selectedPath === "b.md" && planMasterLast.mode === "excerpts"
+);
+const planMasterOnly = planExcerptDeletion({
+  mode: "excerpts",
+  selectedPath: "a.md",
+  deletedPath: "a.md",
+  returnTo: "excerpts",
+  hasSourceBook: false,
+  allPaths: ["a.md"],
+  filteredPaths: ["a.md"],
+  bookPaths: []
+});
+check(
+  "Master-Detail 删除唯一卡片进入空态",
+  planMasterOnly.selectedPath === null && planMasterOnly.mode === "excerpts"
+);
+const planMasterOther = planExcerptDeletion({
+  mode: "excerpts",
+  selectedPath: "a.md",
+  deletedPath: "b.md",
+  returnTo: "excerpts",
+  hasSourceBook: false,
+  allPaths,
+  filteredPaths: allPaths,
+  bookPaths: []
+});
+check(
+  "删除非选中卡片保持当前选中",
+  planMasterOther.selectedPath === "a.md" && planMasterOther.mode === "excerpts"
+);
+const planMasterFiltered = planExcerptDeletion({
+  mode: "excerpts",
+  selectedPath: "a.md",
+  deletedPath: "a.md",
+  returnTo: "excerpts",
+  hasSourceBook: false,
+  allPaths,
+  filteredPaths: ["a.md", "c.md"],
+  bookPaths: []
+});
+check(
+  "Master-Detail 相邻卡片从当前筛选结果中选取",
+  planMasterFiltered.selectedPath === "c.md"
+);
+const planDetailNext = planExcerptDeletion({
+  mode: "excerpt-detail",
+  selectedPath: "b.md",
+  deletedPath: "b.md",
+  returnTo: "excerpts",
+  hasSourceBook: false,
+  allPaths,
+  filteredPaths: allPaths,
+  bookPaths: []
+});
+check(
+  "独立详情删除后切到相邻下一张",
+  planDetailNext.selectedPath === "c.md" && planDetailNext.mode === "excerpt-detail"
+);
+const planDetailBook = planExcerptDeletion({
+  mode: "excerpt-detail",
+  selectedPath: "b.md",
+  deletedPath: "b.md",
+  returnTo: "book-detail",
+  hasSourceBook: true,
+  allPaths,
+  filteredPaths: allPaths,
+  bookPaths: ["a.md", "b.md"]
+});
+check(
+  "从书籍详情进入详情时按同书范围切到上一张",
+  planDetailBook.selectedPath === "a.md" && planDetailBook.mode === "excerpt-detail"
+);
+const planDetailBookEmpty = planExcerptDeletion({
+  mode: "excerpt-detail",
+  selectedPath: "b.md",
+  deletedPath: "b.md",
+  returnTo: "book-detail",
+  hasSourceBook: true,
+  allPaths,
+  filteredPaths: allPaths,
+  bookPaths: ["b.md"]
+});
+check(
+  "同书最后一张删除后回到书籍详情",
+  planDetailBookEmpty.selectedPath === null && planDetailBookEmpty.mode === "book-detail"
+);
+const planDetailEmpty = planExcerptDeletion({
+  mode: "excerpt-detail",
+  selectedPath: "a.md",
+  deletedPath: "a.md",
+  returnTo: "excerpts",
+  hasSourceBook: false,
+  allPaths: ["a.md"],
+  filteredPaths: ["a.md"],
+  bookPaths: []
+});
+check(
+  "独立详情最后一张删除后回到全部摘抄空态",
+  planDetailEmpty.selectedPath === null && planDetailEmpty.mode === "excerpts"
+);
+const planBookDetail = planExcerptDeletion({
+  mode: "book-detail",
+  selectedPath: "b.md",
+  deletedPath: "b.md",
+  returnTo: "book-detail",
+  hasSourceBook: true,
+  allPaths,
+  filteredPaths: allPaths,
+  bookPaths: ["a.md", "b.md"]
+});
+check(
+  "书籍详情删除摘抄保持书籍详情并清理失效选中",
+  planBookDetail.selectedPath === null && planBookDetail.mode === "book-detail"
+);
 
 console.log("阅读年份提取与 v4 五星评分（0.5 步进）");
 check("YYYY/MM/DD 提取年份", extractReadingYear("2026/05/22") === "2026");

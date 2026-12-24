@@ -25,6 +25,11 @@
   --zz-faint: #98a499;
   --zz-insight: #d65a4a;
   --zz-insight-divider: rgba(214, 90, 74, 0.22);
+  --zz-danger: #c94038;
+  --zz-danger-hover: #b2332c;
+  --zz-danger-soft: rgba(201, 64, 56, 0.10);
+  --zz-danger-softer: rgba(201, 64, 56, 0.055);
+  --zz-danger-border: rgba(201, 64, 56, 0.28);
   --zz-score: #e8a33d;
   --zz-star-empty: #e4ebe2;
   --zz-star-stroke: #c6d4c3;
@@ -100,6 +105,11 @@
   --zz-faint: #6c7a6e;
   --zz-insight: #ff9b92;
   --zz-insight-divider: rgba(255, 155, 146, 0.22);
+  --zz-danger: #eb7268;
+  --zz-danger-hover: #f2887f;
+  --zz-danger-soft: rgba(235, 114, 104, 0.16);
+  --zz-danger-softer: rgba(235, 114, 104, 0.09);
+  --zz-danger-border: rgba(235, 114, 104, 0.36);
   --zz-score: #f0b95c;
   --zz-star-empty: #2e3830;
   --zz-star-stroke: #465749;
@@ -389,6 +399,34 @@
   padding: 0 10px;
 }
 
+.zz-workspace .zz-btn-danger {
+  background: var(--zz-danger);
+  border-color: var(--zz-danger);
+  color: #ffffff;
+}
+
+.theme-dark .zhaizhai-view .zz-btn-danger {
+  color: #1f0e0d;
+}
+
+.zz-workspace .zz-btn-danger:hover {
+  background: var(--zz-danger-hover);
+  border-color: var(--zz-danger-hover);
+}
+
+.zz-workspace .zz-btn-danger-ghost {
+  background: var(--zz-surface-card);
+  border-color: var(--zz-border-soft);
+  color: var(--zz-muted);
+}
+
+.zz-workspace .zz-btn-danger-ghost:hover,
+.zz-workspace .zz-btn-danger-ghost:focus-visible {
+  background: var(--zz-danger-soft);
+  border-color: var(--zz-danger-border);
+  color: var(--zz-danger);
+}
+
 .zz-btn-icon,
 .zz-btn-label {
   align-items: center;
@@ -427,6 +465,13 @@
   background: var(--zz-accent-soft);
   border-color: var(--zz-border);
   color: var(--zz-accent);
+}
+
+.zz-workspace .zz-icon-btn-danger:hover,
+.zz-workspace .zz-icon-btn-danger:focus-visible {
+  background: var(--zz-danger-soft);
+  border-color: var(--zz-danger-border);
+  color: var(--zz-danger);
 }
 
 .zz-workspace .zz-icon-btn:disabled {
@@ -1107,6 +1152,14 @@
   font-variant-numeric: tabular-nums;
 }
 
+.zz-subbar-divider {
+  background: var(--zz-divider);
+  flex: 0 0 1px;
+  height: 16px;
+  margin: 0 2px;
+  width: 1px;
+}
+
 /* ===== 视图二：书籍详情 ===== */
 
 .zz-book-detail-layout {
@@ -1253,6 +1306,12 @@
   box-shadow: inset 3px 0 0 var(--zz-accent);
 }
 
+.zz-excerpt-card.is-editing {
+  border-color: var(--zz-accent);
+  box-shadow: 0 0 0 2px var(--zz-accent-soft);
+  cursor: default;
+}
+
 .zz-mood-冷静 {
   background: var(--mood-冷静-bg);
   border-color: var(--mood-冷静-border);
@@ -1276,44 +1335,6 @@
 .zz-mood-治愈 {
   background: var(--mood-治愈-bg);
   border-color: var(--mood-治愈-border);
-}
-
-.zz-mood-pill {
-  border-radius: 5px;
-  font-size: 10.5px;
-  font-weight: 650;
-  line-height: 1.25;
-  padding: 2px 7px;
-}
-
-.zz-mood-pill-冷静 {
-  background: var(--mood-冷静-bg);
-  border: 1px solid var(--mood-冷静-border);
-  color: var(--mood-冷静-text);
-}
-
-.zz-mood-pill-警醒 {
-  background: var(--mood-警醒-bg);
-  border: 1px solid var(--mood-警醒-border);
-  color: var(--mood-警醒-text);
-}
-
-.zz-mood-pill-成长 {
-  background: var(--mood-成长-bg);
-  border: 1px solid var(--mood-成长-border);
-  color: var(--mood-成长-text);
-}
-
-.zz-mood-pill-认知 {
-  background: var(--mood-认知-bg);
-  border: 1px solid var(--mood-认知-border);
-  color: var(--mood-认知-text);
-}
-
-.zz-mood-pill-治愈 {
-  background: var(--mood-治愈-bg);
-  border: 1px solid var(--mood-治愈-border);
-  color: var(--mood-治愈-text);
 }
 
 .zz-excerpt-top {
@@ -1343,7 +1364,63 @@
   align-items: center;
   display: flex;
   flex-shrink: 0;
+  gap: 6px;
+}
+
+.zz-card-actions {
+  align-items: center;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  display: inline-flex;
+  gap: 2px;
+  opacity: 0.48;
+  padding: 2px;
+  transition: opacity 130ms ease, background 130ms ease, border-color 130ms ease;
+}
+
+.zz-excerpt-card:hover .zz-card-actions,
+.zz-excerpt-card:focus-within .zz-card-actions,
+.zz-excerpt-card.is-selected .zz-card-actions,
+.zz-excerpt-card.is-editing .zz-card-actions {
+  background: color-mix(in srgb, var(--zz-surface) 78%, transparent);
+  border-color: var(--zz-border-soft);
+  opacity: 1;
+}
+
+.zz-workspace .zz-card-action-btn {
+  border-radius: 5px;
+  height: 24px;
+  width: 24px;
+}
+
+/* 触屏设备操作区常驻全显并增大点击热区 */
+@media (hover: none), (pointer: coarse) {
+  .zz-card-actions {
+    background: color-mix(in srgb, var(--zz-surface) 80%, transparent);
+    border-color: var(--zz-border-soft);
+    gap: 4px;
+    opacity: 1;
+  }
+
+  .zz-workspace .zz-card-action-btn {
+    height: 28px;
+    width: 28px;
+  }
+}
+
+.zz-editing-pill {
+  align-items: center;
+  background: var(--zz-accent-soft);
+  border: 1px solid var(--zz-border);
+  border-radius: 999px;
+  color: var(--zz-accent);
+  display: inline-flex;
+  font-size: 10.5px;
+  font-weight: 650;
   gap: 4px;
+  padding: 1px 7px;
+  white-space: nowrap;
 }
 
 .zz-tag {
@@ -1438,15 +1515,27 @@
 }
 
 .zz-inline-editor {
-  background: var(--zz-surface-card);
+  background: var(--zz-surface);
   border: 1px solid var(--zz-border);
   border-radius: var(--zz-radius-sm);
   cursor: default;
   display: flex;
   flex-direction: column;
   gap: 9px;
-  margin-top: 4px;
-  padding: 12px;
+  padding: 11px 12px;
+}
+
+.zz-inline-editor-foot {
+  align-items: center;
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+  padding-top: 2px;
+}
+
+.zz-inline-hint {
+  color: var(--zz-faint);
+  font-size: 11px;
 }
 
 .zz-inline-actions {
@@ -1515,11 +1604,19 @@
   max-width: 720px;
 }
 
-.zz-detail-hint-row {
+.zz-detail-pane-bar {
   align-items: center;
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
   justify-content: space-between;
+}
+
+.zz-detail-pane-actions {
+  align-items: center;
+  display: inline-flex;
+  flex-shrink: 0;
+  gap: 8px;
 }
 
 .zz-detail-hint {
@@ -2218,6 +2315,18 @@
   .zz-hero-quote {
     font-size: 15.5px;
   }
+
+  .zz-card-actions {
+    background: color-mix(in srgb, var(--zz-surface) 84%, transparent);
+    border-color: var(--zz-border-soft);
+    gap: 4px;
+    opacity: 1;
+  }
+
+  .zz-workspace .zz-card-action-btn {
+    height: 28px;
+    width: 28px;
+  }
 }
 
 /* 不支持 Container Query 的旧环境回退到视口宽度断点 */
@@ -2387,6 +2496,18 @@
     .zz-hero-quote {
       font-size: 15.5px;
     }
+
+    .zz-card-actions {
+      background: color-mix(in srgb, var(--zz-surface) 84%, transparent);
+      border-color: var(--zz-border-soft);
+      gap: 4px;
+      opacity: 1;
+    }
+
+    .zz-workspace .zz-card-action-btn {
+      height: 28px;
+      width: 28px;
+    }
   }
 }
 
@@ -2413,6 +2534,10 @@
   --zz-accent: #3e7f34;
   --zz-border: #c8dcc4;
   --zz-border-soft: #d9e8d5;
+  --zz-danger: #c94038;
+  --zz-danger-hover: #b2332c;
+  --zz-danger-soft: rgba(201, 64, 56, 0.10);
+  --zz-danger-border: rgba(201, 64, 56, 0.28);
   --zz-form-bg: #fbfcf8;
   --zz-form-muted: #6f7d70;
   --zz-form-surface: #fafcf8;
@@ -2428,6 +2553,10 @@
   --zz-accent: #8bc681;
   --zz-border: color-mix(in srgb, #8bc681 34%, var(--background-modifier-border));
   --zz-border-soft: color-mix(in srgb, #8bc681 22%, var(--background-modifier-border));
+  --zz-danger: #eb7268;
+  --zz-danger-hover: #f2887f;
+  --zz-danger-soft: rgba(235, 114, 104, 0.16);
+  --zz-danger-border: rgba(235, 114, 104, 0.36);
   --zz-form-bg: color-mix(in srgb, #18361d 18%, var(--background-primary));
   --zz-form-muted: var(--text-muted);
   --zz-form-surface: color-mix(in srgb, #18361d 10%, var(--background-secondary));
@@ -2574,6 +2703,206 @@
   border-bottom: 1px solid var(--zz-border-soft);
   margin-bottom: 12px;
   padding: 2px 2px 12px;
+}
+
+/* ===== 摘抄删除二次确认弹窗 ===== */
+
+.zhaizhai-modal.zz-delete-modal {
+  --zz-muted: var(--zz-form-muted);
+  --zz-surface: var(--background-primary);
+  --zz-text: var(--zz-form-text);
+  width: min(456px, calc(100vw - 32px));
+}
+
+.zz-delete-modal .modal-title {
+  align-items: center;
+  border-bottom: 1px solid var(--zz-border-soft);
+  display: flex;
+  margin-bottom: 0;
+  padding: 2px 2px 12px;
+}
+
+.zz-delete-modal .modal-content {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 15px 18px;
+}
+
+.zz-delete-modal-content {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.zz-modal-title-wrap {
+  align-items: center;
+  display: inline-flex;
+  gap: 9px;
+  min-width: 0;
+}
+
+.zz-modal-danger-icon {
+  align-items: center;
+  background: var(--zz-danger-soft);
+  border: 1px solid var(--zz-danger-border);
+  border-radius: 8px;
+  color: var(--zz-danger);
+  display: inline-flex;
+  flex-shrink: 0;
+  height: 28px;
+  justify-content: center;
+  width: 28px;
+}
+
+.zz-modal-danger-icon svg {
+  height: 15px;
+  width: 15px;
+}
+
+.zz-delete-modal .zz-modal-title {
+  color: var(--zz-text);
+  font-size: 15.5px;
+  font-weight: 700;
+}
+
+.zz-delete-summary-card {
+  background: var(--background-primary);
+  border: 1px solid var(--zz-border-soft);
+  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+}
+
+.zz-delete-source-row {
+  align-items: center;
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 10px;
+  justify-content: space-between;
+}
+
+.zz-delete-book-name {
+  align-items: center;
+  color: var(--zz-accent);
+  display: inline-flex;
+  flex: 1;
+  font-size: 12.5px;
+  font-weight: 700;
+  gap: 6px;
+  min-width: 0;
+}
+
+.zz-delete-book-name svg {
+  flex-shrink: 0;
+  height: 14px;
+  width: 14px;
+}
+
+.zz-delete-book-name span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.zz-delete-meta-text {
+  color: var(--zz-muted);
+  flex-shrink: 0;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.zz-delete-quote-preview {
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  border-left: 2.5px solid var(--zz-border);
+  color: var(--zz-text);
+  display: -webkit-box;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.65;
+  overflow: hidden;
+  padding: 2px 0 2px 11px;
+  word-break: break-word;
+}
+
+.zz-delete-attached-row {
+  align-items: center;
+  border-top: 1px dashed var(--zz-divider);
+  color: var(--zz-muted);
+  display: flex;
+  flex-wrap: wrap;
+  font-size: 11px;
+  gap: 6px;
+  padding-top: 4px;
+}
+
+.zz-delete-modal-foot {
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+  padding-top: 2px;
+}
+
+.zz-delete-modal .zz-btn {
+  align-items: center;
+  background: var(--zz-form-surface);
+  border: 1px solid var(--zz-border-soft);
+  border-radius: 8px;
+  box-shadow: none;
+  color: var(--zz-text);
+  cursor: pointer;
+  display: inline-flex;
+  font-size: 12.5px;
+  font-weight: 600;
+  gap: 6px;
+  height: 34px;
+  justify-content: center;
+  padding: 0 13px;
+  transition: background 120ms ease, border-color 120ms ease, transform 90ms ease;
+  white-space: nowrap;
+}
+
+.zz-delete-modal .zz-btn:hover {
+  background: var(--zz-bg-soft, var(--zz-form-bg));
+  border-color: var(--zz-accent);
+}
+
+.zz-delete-modal .zz-btn:active {
+  transform: scale(0.98);
+}
+
+.zz-delete-modal .zz-btn:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.zz-delete-modal .zz-btn-danger {
+  background: var(--zz-danger);
+  border-color: var(--zz-danger);
+  color: #ffffff;
+}
+
+.theme-dark .zz-delete-modal .zz-btn-danger {
+  color: #1f0e0d;
+}
+
+.zz-delete-modal .zz-btn-danger:hover {
+  background: var(--zz-danger-hover);
+  border-color: var(--zz-danger-hover);
+}
+
+.zz-delete-modal .zz-btn-icon {
+  align-items: center;
+  display: inline-flex;
+}
+
+.zz-delete-modal .zz-btn-icon svg {
+  height: 14px;
+  width: 14px;
 }
 
 .zz-capture-form .zz-form-section {

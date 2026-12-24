@@ -11,6 +11,7 @@ import {
   type ThinkingCard
 } from "../utils/thinking-card";
 import { parseCoachReview, replaceCoachReview, type CoachReview } from "../utils/coach-review";
+import { normalizeTagLabels } from "../utils/tags";
 
 const EXCERPT_FIELD_ORDER = ["created", "book_key", "quote", "book", "insight", "chapter", "page", "tags", "mood"] as const;
 
@@ -120,6 +121,21 @@ export class ExcerptService {
     await this.app.vault.process(file, (data) => replaceFrontmatter(data, frontmatter));
   }
 
+  /**
+   * 删除整张摘抄笔记（原文、感悟、思考卡片与教练点评都写在同一 Markdown 文件中）。
+   * 使用 Obsidian FileManager.trashFile 遵循用户「删除的文件」设置（系统废纸篓 / 库内 .trash）。
+   */
+  async deleteExcerpt(file: TFile): Promise<void> {
+    if (!this.isExcerptPath(file.path)) {
+      throw new Error(`只能删除摘抄目录中的文件：${file.path}`);
+    }
+    const current = this.app.vault.getAbstractFileByPath(file.path);
+    if (!(current instanceof TFile)) {
+      throw new Error(`摘抄文件不存在：${file.path}`);
+    }
+    await this.app.fileManager.trashFile(current);
+  }
+
   /** 生成唯一的摘抄文件名：文章摘要_YYYY-MM-DD-HH-mm-ss.md。 */
   private uniquePath(folderPath: string): string {
     const base = `文章摘要_${timestampForFilename()}`;
@@ -151,10 +167,17 @@ export class ExcerptService {
       insight: fm.insight !== undefined && fm.insight !== null ? String(fm.insight) : undefined,
       chapter: toNumberOrUndefined(fm.chapter),
       page: toNumberOrUndefined(fm.page),
-      tags: toStringList(fm.tags) ?? undefined,
+      tags: normalizeTagsFromFrontmatter(fm.tags),
       mood: fm.mood !== undefined && fm.mood !== null ? String(fm.mood) : undefined
     };
   }
+}
+
+function normalizeTagsFromFrontmatter(value: unknown): string[] | undefined {
+  const list = toStringList(value);
+  if (!list) return undefined;
+  const normalized = normalizeTagLabels(list);
+  return normalized.length > 0 ? normalized : undefined;
 }
 
 function orderedFields(fields: Record<string, unknown>): Record<string, unknown> {

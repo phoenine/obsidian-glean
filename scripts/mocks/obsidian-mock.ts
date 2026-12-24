@@ -81,6 +81,11 @@ class MemoryVault {
     const data = await this.read(file);
     this.contents.set(file.path, fn(data));
   }
+
+  removeFile(path: string): void {
+    this.files.delete(path);
+    this.contents.delete(path);
+  }
 }
 
 class MetadataCache {
@@ -97,13 +102,27 @@ class MetadataCache {
   }
 }
 
+/** Obsidian FileManager.trashFile 的最小 mock：记录并移除文件，模拟遵循删除设置。 */
+export class FileManager {
+  trashedPaths: string[] = [];
+
+  constructor(private vault: MemoryVault) {}
+
+  async trashFile(file: TFile): Promise<void> {
+    this.trashedPaths.push(file.path);
+    this.vault.removeFile(file.path);
+  }
+}
+
 export class App {
   vault: MemoryVault;
   metadataCache: MetadataCache;
+  fileManager: FileManager;
 
   constructor(files: Record<string, string>) {
     this.vault = new MemoryVault(files);
     this.metadataCache = new MetadataCache(this.vault);
+    this.fileManager = new FileManager(this.vault);
   }
 }
 
