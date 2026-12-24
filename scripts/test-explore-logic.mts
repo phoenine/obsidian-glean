@@ -24,6 +24,7 @@ import {
   exploreSelectionForUntagged,
   exploreBaseExcerpts,
   filterExploreExcerpts,
+  exploreSiblingExcerpts,
   collectExploreBookOptions,
   collectExploreTagFilterOptions,
   collectExploreMoodFilterOptions,
@@ -373,6 +374,47 @@ const planExploreDetailLast = planExcerptDeletion({
   filteredPaths: ["e6.md"], bookPaths: []
 });
 check("聚合详情删除最后一张回到聚合钻取空态", planExploreDetailLast.selectedPath === null && planExploreDetailLast.mode === "explore");
+
+const overviewSiblingExcerpts = exploreSiblingExcerpts(excerpts, books, overviewSelection, defaultFilters);
+const overviewSiblingPaths = overviewSiblingExcerpts.map((item) => item.path);
+const allPathsForOverview = excerpts.map((item) => item.path);
+check(
+  "总览进入详情：兄弟集合为全部摘抄（与详情翻页一致）",
+  overviewSiblingPaths.join(",") === allPathsForOverview.join(",")
+);
+const planOverviewDetailNext = planExcerptDeletion({
+  mode: "excerpt-detail", selectedPath: "e3.md", deletedPath: "e3.md", returnTo: "explore",
+  hasSourceBook: false, allPaths: allPathsForOverview,
+  filteredPaths: overviewSiblingPaths, bookPaths: []
+});
+check(
+  "总览进入详情删除当前卡：按全部摘抄切到相邻下一张且不退回总览",
+  planOverviewDetailNext.selectedPath === "e4.md" && planOverviewDetailNext.mode === "excerpt-detail",
+  JSON.stringify(planOverviewDetailNext)
+);
+const planOverviewDetailLast = planExcerptDeletion({
+  mode: "excerpt-detail", selectedPath: "e8.md", deletedPath: "e8.md", returnTo: "explore",
+  hasSourceBook: false, allPaths: allPathsForOverview,
+  filteredPaths: overviewSiblingPaths, bookPaths: []
+});
+check(
+  "总览进入详情删除末张：切到全部摘抄中的上一张且不退回总览",
+  planOverviewDetailLast.selectedPath === "e7.md" && planOverviewDetailLast.mode === "excerpt-detail",
+  JSON.stringify(planOverviewDetailLast)
+);
+const planOverviewDetailOnly = planExcerptDeletion({
+  mode: "excerpt-detail", selectedPath: "e6.md", deletedPath: "e6.md", returnTo: "explore",
+  hasSourceBook: false, allPaths: ["e6.md"],
+  filteredPaths: ["e6.md"], bookPaths: []
+});
+check(
+  "总览进入详情删除唯一卡：无相邻卡时回到聚合总览",
+  planOverviewDetailOnly.selectedPath === null && planOverviewDetailOnly.mode === "explore"
+);
+check(
+  "钻取态详情兄弟集合仍限定在当前聚合结果集",
+  exploreSiblingExcerpts(excerpts, books, tagSelection, defaultFilters).map((item) => item.path).join(",") === "e1.md,e3.md,e4.md,e8.md"
+);
 
 const remaining = excerpts.filter((item) => item.path !== "e6.md");
 const afterDeleteMood = aggregateMoods(configuredMoods, remaining);

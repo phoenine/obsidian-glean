@@ -350,6 +350,20 @@ export function filterExploreExcerpts(
   });
 }
 
+/**
+ * 聚合详情的兄弟摘抄集合：详情「上一张 / 下一张」与删除后相邻卡必须共用同一套集合。
+ * 从聚合总览进入详情时没有筛选结果集，使用全部摘抄；钻取态使用当前聚合 + 二次筛选结果集。
+ */
+export function exploreSiblingExcerpts(
+  excerpts: readonly Excerpt[],
+  books: readonly Book[],
+  selection: ExploreSelection,
+  filters: ExploreDetailFilters
+): Excerpt[] {
+  if (selection.view === "overview") return excerpts.slice();
+  return filterExploreExcerpts(excerpts, books, selection, filters);
+}
+
 export interface ExploreBookOption {
   bookKey: string;
   name: string;

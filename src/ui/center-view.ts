@@ -53,6 +53,7 @@ import {
   exploreSelectionForMood,
   exploreSelectionForTag,
   exploreSelectionForUntagged,
+  exploreSiblingExcerpts,
   filterExploreExcerpts,
   getMoodTone,
   hasExploreSubFilters,
@@ -1801,15 +1802,13 @@ export class ZhaiZhaiView extends ItemView {
     const sourceBook = excerpt.bookKey ? this.plugin.books.getBookByKey(excerpt.bookKey) : null;
     let siblings: Excerpt[];
     if (this.excerptReturnTo === "explore") {
-      // 从聚合进入详情：上一张 / 下一张严格限定在当前聚合结果集内
-      siblings = this.exploreView === "overview"
-        ? allExcerpts
-        : filterExploreExcerpts(
-            allExcerpts,
-            this.plugin.books.listBooks(),
-            this.exploreSelection(),
-            this.exploreFilters()
-          );
+      // 从聚合进入详情：与删除后相邻卡共用同一套兄弟集合（总览=全部摘抄，钻取=聚合结果集）
+      siblings = exploreSiblingExcerpts(
+        allExcerpts,
+        this.plugin.books.listBooks(),
+        this.exploreSelection(),
+        this.exploreFilters()
+      );
     } else if (this.excerptReturnTo === "book-detail" && sourceBook) {
       siblings = allExcerpts.filter((item) => item.bookKey === sourceBook.bookKey);
     } else {
@@ -2171,7 +2170,7 @@ export class ZhaiZhaiView extends ItemView {
     const inExploreContext = this.mode === "explore"
       || (this.mode === "excerpt-detail" && this.excerptReturnTo === "explore");
     const filteredPaths = inExploreContext
-      ? filterExploreExcerpts(
+      ? exploreSiblingExcerpts(
           allExcerpts,
           this.plugin.books.listBooks(),
           this.exploreSelection(),
