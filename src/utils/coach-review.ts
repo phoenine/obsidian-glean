@@ -60,7 +60,7 @@ export function findCoachReviewIndex(content: string): number {
   const lines = content.split("\n");
   let offset = 0;
   for (const line of lines) {
-    if (TITLE_RE.test(line)) return offset;
+    if (TITLE_RE.test(line.replace(/\r$/, ""))) return offset;
     offset += line.length + 1;
   }
   return -1;
@@ -69,12 +69,13 @@ export function findCoachReviewIndex(content: string): number {
 export function parseCoachReview(content: string): CoachReview | null {
   const start = findCoachReviewIndex(content);
   if (start === -1) return null;
-  const lines = content.slice(start).split("\n");
+  const lines = content.slice(start).split(/\r?\n/);
   const title = lines[0] ?? "";
   if (!TITLE_RE.test(title)) return null;
 
   const body: string[] = [];
   for (let i = 1; i < lines.length; i += 1) {
+    if (!isReviewBodyLine(lines[i])) break;
     const quoteMatch = /^>\s?(.*)$/.exec(lines[i]);
     if (!quoteMatch) break;
     body.push(quoteMatch[1]);
@@ -145,18 +146,28 @@ export function serializeCoachReview(review: CoachReview): string {
 
 /** 替换已有点评 callout；没有则追加到文末。 */
 export function replaceCoachReview(content: string, review: CoachReview): string {
-  const block = serializeCoachReview(review);
+  const eol = content.match(/\r?\n/)?.[0] ?? "\n";
+  const block = serializeCoachReview(review).replace(/\n/g, eol);
   const range = coachReviewRange(content);
   if (!range) {
-    return content.replace(/\s*$/, "") + "\n\n" + block + "\n";
+    return content.replace(/\s*$/, "") + eol + eol + block + eol;
   }
-  const before = content.slice(0, range.start).replace(/\s*$/, "");
-  const after = content.slice(range.end).replace(/^\s*/, "");
-  return before + "\n\n" + block + (after ? "\n" + after : "\n");
+  const before = content.slice(0, range.start);
+  let after = content.slice(range.end);
+  // 旧版本可能把紧随点评的独立 callout 拼在同一个引用块中，恢复分隔空行。
+  if (/^\r?\n>\s*\[!\w+\]/.test(after)) {
+    after = eol + after;
+  }
+  return before + block + after;
 }
 
 function toQuoteLines(value: string): string[] {
   return value.split("\n").map((line) => (line.trim() ? `> ${line}` : ">"));
+}
+
+/** 遇到下一个独立 callout 时停止，不能将其误当成点评正文。 */
+function isReviewBodyLine(line: string): boolean {
+  return /^>/.test(line) && !/^>\s*\[!\w+\]/.test(line);
 }
 
 function coachReviewRange(content: string): { start: number; end: number } | null {
@@ -165,11 +176,12 @@ function coachReviewRange(content: string): { start: number; end: number } | nul
   const lines = content.slice(start).split("\n");
   let consumed = lines[0]?.length ?? 0;
   for (let i = 1; i < lines.length; i += 1) {
-    if (!/^>/.test(lines[i])) break;
+    if (!isReviewBodyLine(lines[i])) break;
     consumed += 1 + lines[i].length;
   }
+  // 保留点评最后一行的换行及之后的所有字节（包括空行和缩进）。
   let end = start + consumed;
-  if (content[end] === "\n") end += 1;
+  if (content[end - 1] === "\r" && content[end] === "\n") end -= 1;
   return { start, end };
 }
 
