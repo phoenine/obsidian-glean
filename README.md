@@ -99,6 +99,8 @@ Books/《书名》.md          ← 书籍笔记（frontmatter + dataviewjs 读�
 
 ## 安装（开发安装）
 
+已发布版本可从 [Releases](https://github.com/phoenine/zhaizhai/releases) 获取。
+
 ```bash
 npm install
 npm run build
@@ -172,6 +174,40 @@ npm run dev         # esbuild watch 模式
 测试使用 mock Obsidian API（`scripts/mocks/obsidian-mock.ts`），无需启动
 Obsidian 即可验证：扫描既有 KnowledgeOS 数据 → 新建书籍 → 新建摘抄 → 思考卡片
 创建/读回/写回 → 编辑书籍 → 开关设置 的完整链路。
+
+## 发布
+
+GitHub Actions 包含两条发布相关工作流：
+
+- `CI`：在 main 和 Pull Request 上执行版本校验、完整测试和生产构建，并上传 `zhaizhai-ci.zip`。
+- `Release`：在推送语义版本 tag 后重新验证和构建，创建或更新 GitHub Release，并上传可安装 ZIP 及 Obsidian 标准插件文件。也可以手动运行该工作流，为已存在的 Release 补传产物。
+
+发布前应确保 `package.json`、`package-lock.json`、`manifest.json` 和 `versions.json` 使用同一版本。可以在本地运行：
+
+```bash
+npm run release:check
+npm test
+```
+
+以 `1.0.0` 为例：
+
+```bash
+git tag -a 1.0.0 -m "摘摘 ZhaiZhai 1.0.0"
+git push origin main
+git push origin 1.0.0
+```
+
+Release 将包含：
+
+```text
+zhaizhai-1.0.0.zip
+main.js
+manifest.json
+styles.css
+```
+
+Tag 必须与 `manifest.json` 的版本完全一致，例如 `1.0.0`。Release 见
+<https://github.com/phoenine/zhaizhai/releases>。
 
 ## 路线图
 

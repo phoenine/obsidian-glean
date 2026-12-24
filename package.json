@@ -8,6 +8,7 @@
     "build": "tsc -noEmit -skipLibCheck && node esbuild.config.mjs production",
     "dev": "node esbuild.config.mjs",
     "install:dev": "npm run build && node scripts/install-dev.mjs",
+    "release:check": "node scripts/validate-release.mjs",
     "typecheck": "tsc -noEmit -skipLibCheck",
     "test": "node scripts/test-view-logic.mts && node scripts/test-frontmatter.mts && node scripts/test-thinking-card.mts && node scripts/test-coach-review.mts && node scripts/test-pipeline.mjs"
   },
