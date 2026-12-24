@@ -7,7 +7,7 @@ import { ZHAIZHAI_VIEW_TYPE, type Book, type ZhaiZhaiSettings } from "./types";
 import { BookFormModal } from "./ui/book-form-modal";
 import { ExcerptFormModal } from "./ui/excerpt-form-modal";
 import { ZhaiZhaiView } from "./ui/center-view";
-import { classifyZhaiZhaiLeaves, isMainAreaLeaf } from "./utils/view-logic";
+import { classifyZhaiZhaiLeaves, isMainAreaLeaf, type ExcerptReturnTo } from "./utils/view-logic";
 
 export default class ZhaiZhaiPlugin extends Plugin {
   settings: ZhaiZhaiSettings;
@@ -144,7 +144,7 @@ export default class ZhaiZhaiPlugin extends Plugin {
   /** 表单保存后：在拾墨工作台内打开摘抄详情（不跳转原 Markdown 笔记）。 */
   async showExcerptInWorkspace(
     path: string,
-    options: { returnTo?: "book-detail" | "excerpts"; bookKey?: string } = {}
+    options: { returnTo?: ExcerptReturnTo; bookKey?: string } = {}
   ): Promise<void> {
     const view = await this.activateView();
     view?.openExcerpt(path, options);

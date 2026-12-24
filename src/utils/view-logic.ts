@@ -20,16 +20,19 @@ export function resolveLayoutTier(width: number): LayoutTier {
   return "narrow";
 }
 
-/** 摘抄详情的返回目标：从全部摘抄进入，或从某本书详情进入。 */
-export type ExcerptReturnTo = "book-detail" | "excerpts";
+/** 摘抄详情的返回目标：从全部摘抄、某本书详情，或心情/标签聚合进入。 */
+export type ExcerptReturnTo = "book-detail" | "excerpts" | "explore";
 
-export type TopTab = "books" | "excerpts";
+export type TopTab = "books" | "excerpts" | "explore";
 
 /** 顶部横向导航当前高亮的 Tab。 */
 export function activeTopTab(mode: ZhaiZhaiViewMode, excerptReturnTo: ExcerptReturnTo): TopTab {
   if (mode === "books" || mode === "book-detail") return "books";
   if (mode === "excerpts") return "excerpts";
-  return excerptReturnTo === "excerpts" ? "excerpts" : "books";
+  if (mode === "explore") return "explore";
+  if (excerptReturnTo === "excerpts") return "excerpts";
+  if (excerptReturnTo === "explore") return "explore";
+  return "books";
 }
 
 /** 书架搜索 + 阅读状态筛选。 */
@@ -212,16 +215,21 @@ export interface ExcerptDeletionInput {
 export function planExcerptDeletion(input: ExcerptDeletionInput): ExcerptDeletionPlan {
   const { mode, selectedPath, deletedPath } = input;
   if (mode === "excerpt-detail" && selectedPath === deletedPath) {
+    const withinExplore = input.returnTo === "explore";
     const withinBook = input.returnTo === "book-detail" && input.hasSourceBook;
-    const siblings = withinBook ? input.bookPaths : input.allPaths;
+    const siblings = withinExplore
+      ? input.filteredPaths
+      : withinBook
+        ? input.bookPaths
+        : input.allPaths;
     const adjacent = adjacentAfterDelete(siblings, deletedPath);
     if (adjacent !== null) return { selectedPath: adjacent, mode };
     return {
       selectedPath: null,
-      mode: withinBook ? "book-detail" : "excerpts"
+      mode: withinExplore ? "explore" : withinBook ? "book-detail" : "excerpts"
     };
   }
-  if (mode === "excerpts" && selectedPath === deletedPath) {
+  if ((mode === "excerpts" || mode === "explore") && selectedPath === deletedPath) {
     return { selectedPath: adjacentAfterDelete(input.filteredPaths, deletedPath), mode };
   }
   if (selectedPath === deletedPath) {
@@ -237,7 +245,7 @@ function adjacentAfterDelete(paths: string[], deletedPath: string): string | nul
 }
 
 /** 全部摘抄的心情筛选选项：设置项优先，再补上数据中出现过的自定义心情。 */
-export function collectMoodOptions(configured: string[], excerpts: Pick<Excerpt, "mood">[]): string[] {
+export function collectMoodOptions(configured: readonly string[], excerpts: readonly Pick<Excerpt, "mood">[]): string[] {
   const seen = new Set<string>();
   const result: string[] = [];
   for (const mood of configured) {

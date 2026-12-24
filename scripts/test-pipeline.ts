@@ -7,6 +7,12 @@ import { App, TFile } from "./mocks/obsidian-mock.ts";
 import { BookService } from "../src/services/book-service.ts";
 import { ExcerptService } from "../src/services/excerpt-service.ts";
 import type { ZhaiZhaiSettings } from "../src/types.ts";
+import {
+  aggregateMoods,
+  aggregateTags,
+  exploreSelectionForTag,
+  filterExploreExcerpts
+} from "../src/utils/explore-logic.ts";
 
 let failures = 0;
 
@@ -392,6 +398,51 @@ const minimalExcerpt = await excerptsMin.createExcerpt({
 });
 const minimalExcerptContent = await app.vault.read(minimalExcerpt);
 check("不写入 callout 骨架", !minimalExcerptContent.includes("思考卡片"));
+
+// ---- 聚合浏览派生与删除联动（真实服务扫描） ----
+console.log("聚合浏览派生与删除联动（真实服务扫描）");
+const aggTarget = await excerpts.createExcerpt({
+  book: books.getBookByPath("Books/《极简主义》.md")!,
+  quote: "聚合联动摘抄。",
+  chapter: "", page: "", insight: "", tags: ["# 聚合标签", "聚合标签"], mood: "治愈"
+});
+const aggBeforeAll = excerpts.listExcerpts();
+const aggBeforeExcerpt = aggBeforeAll.find((item) => item.path === aggTarget.path);
+const aggBeforeTags = aggregateTags(aggBeforeAll);
+const aggBeforeMoods = aggregateMoods(settings.moods, aggBeforeAll);
+const aggBookKey = books.getBookByPath("Books/《极简主义》.md")!.bookKey;
+const aggBeforeBookCount = books.getBookByKey(aggBookKey)?.excerptCount ?? 0;
+const aggTagBefore = aggBeforeTags.items.find((item) => item.tag === "聚合标签");
+const healingBefore = aggBeforeMoods.items.find((item) => item.mood === "治愈")?.count ?? 0;
+check("新建摘抄解析后标签去 # 并去重", aggBeforeExcerpt?.tags?.join(",") === "聚合标签");
+check("聚合标签计数 1 / 跨 1 本书", aggTagBefore?.count === 1 && aggTagBefore?.bookCount === 1);
+const aggTagSelection = exploreSelectionForTag("聚合标签")!;
+check(
+  "按标签聚合钻取命中新建摘抄",
+  filterExploreExcerpts(
+    aggBeforeAll,
+    books.listBooks(),
+    aggTagSelection,
+    { search: "", bookFilter: "all", crossFilter: "all", sort: "newest" }
+  ).map((item) => item.path).join(",") === aggTarget.path
+);
+await excerpts.deleteExcerpt(aggTarget);
+const aggAfterAll = excerpts.listExcerpts();
+const aggAfterTags = aggregateTags(aggAfterAll);
+const aggAfterMoods = aggregateMoods(settings.moods, aggAfterAll);
+const aggAfterBookCount = books.getBookByKey(aggBookKey)?.excerptCount ?? 0;
+check("删除后聚合标签消失", !aggAfterTags.items.some((item) => item.tag === "聚合标签"));
+check("删除后治愈心情计数减 1", (aggAfterMoods.items.find((item) => item.mood === "治愈")?.count ?? 0) === healingBefore - 1);
+check("删除后全部摘抄与书籍计数同步减少", aggAfterAll.length === aggBeforeAll.length - 1 && aggAfterBookCount === aggBeforeBookCount - 1);
+check(
+  "删除后标签聚合钻取结果为空",
+  filterExploreExcerpts(
+    aggAfterAll,
+    books.listBooks(),
+    aggTagSelection,
+    { search: "", bookFilter: "all", crossFilter: "all", sort: "newest" }
+  ).length === 0
+);
 
 console.log("");
 if (failures > 0) {

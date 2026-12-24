@@ -34,6 +34,44 @@ import {
   type NotesLoadStatus
 } from "../utils/view-logic";
 import { normalizeTagLabels } from "../utils/tags";
+import {
+  addIntersectTag,
+  aggregateMoods,
+  aggregateTags,
+  canAddIntersectTag,
+  collectCoOccurringTags,
+  collectExploreBookOptions,
+  collectExploreMoodFilterOptions,
+  collectExploreTagFilterOptions,
+  computeTagOverview,
+  exploreBaseExcerpts,
+  exploreBreadcrumbLabel,
+  exploreGroupName,
+  exploreHighlightTags,
+  exploreOverviewSelection,
+  explorePrefill,
+  exploreSelectionForMood,
+  exploreSelectionForTag,
+  exploreSelectionForUntagged,
+  filterExploreExcerpts,
+  getMoodTone,
+  hasExploreSubFilters,
+  moodBarPercent,
+  removeIntersectTag,
+  sortTagStats,
+  tagTier,
+  MAX_INTERSECT_TAGS,
+  MOOD_UNSET_KEY,
+  TAG_COLLAPSE_LIMIT,
+  TAG_UNSET_KEY,
+  type ExploreDetailFilters,
+  type ExploreDetailSort,
+  type ExploreSelection,
+  type ExploreTagSort,
+  type ExploreView,
+  type MoodStatItem,
+  type TagStatItem
+} from "../utils/explore-logic";
 import { BookFormModal } from "./book-form-modal";
 import { DeleteExcerptModal } from "./delete-excerpt-modal";
 import { ExcerptFormModal } from "./excerpt-form-modal";
@@ -91,6 +129,22 @@ export class ZhaiZhaiView extends ItemView {
   private excerptBookFilter = "all";
   private excerptMoodFilter = "all";
 
+  // P1 聚合浏览（心情与标签）状态
+  private exploreView: ExploreView = "overview";
+  private exploreMood: string | null = null;
+  private exploreTags: string[] = [];
+  private exploreUntagged = false;
+  private exploreTagSearch = "";
+  private exploreTagSort: ExploreTagSort = "count";
+  private exploreTagsExpanded = false;
+  private exploreIntersectOpen = false;
+  private exploreDetailSearch = "";
+  private exploreDetailBookFilter = "all";
+  private exploreDetailCrossFilter = "all";
+  private exploreDetailSort: ExploreDetailSort = "newest";
+  private docClickHandler: ((event: MouseEvent) => void) | null = null;
+  private docKeydownHandler: ((event: KeyboardEvent) => void) | null = null;
+
   /** 列表里展开「就地编辑摘抄」的摘抄路径。 */
   private inlineEditExcerptPath: string | null = null;
   /** 摘抄详情信息卡是否处于站内编辑态。 */
@@ -144,11 +198,20 @@ export class ZhaiZhaiView extends ItemView {
 
   async onOpen(): Promise<void> {
     this.closed = false;
+    this.docClickHandler = (event: MouseEvent) => this.handleDocumentClick(event);
+    this.docKeydownHandler = (event: KeyboardEvent) => this.handleDocumentKeydown(event);
+    document.addEventListener("click", this.docClickHandler);
+    document.addEventListener("keydown", this.docKeydownHandler);
     this.render();
   }
 
   async onClose(): Promise<void> {
     this.closed = true;
+    if (this.docClickHandler) document.removeEventListener("click", this.docClickHandler);
+    if (this.docKeydownHandler) document.removeEventListener("keydown", this.docKeydownHandler);
+    this.docClickHandler = null;
+    this.docKeydownHandler = null;
+    this.exploreIntersectOpen = false;
     this.hideTooltip();
     if (this.tooltipEl) {
       this.tooltipEl.remove();
@@ -177,6 +240,20 @@ export class ZhaiZhaiView extends ItemView {
 
   /** 拾墨工作台内当前正在查看的书（供「新建摘抄」命令预选）。 */
   getPreferredBookForNewExcerpt(): Book | null {
+    if (this.mode === "explore") {
+      if (this.exploreView !== "overview") {
+        const active = resolveActiveExcerpt(this.currentExploreExcerpts(), this.selectedExcerptPath);
+        if (active?.bookKey) {
+          const book = this.plugin.books.getBookByKey(active.bookKey);
+          if (book) return book;
+        }
+        if (this.exploreDetailBookFilter !== "all") {
+          const book = this.plugin.books.getBookByKey(this.exploreDetailBookFilter);
+          if (book) return book;
+        }
+      }
+      return null;
+    }
     if (this.mode === "book-detail") {
       return this.resolveSelectedBook();
     }
@@ -248,6 +325,7 @@ export class ZhaiZhaiView extends ItemView {
   }
 
   private resetTransientState(): void {
+    this.exploreIntersectOpen = false;
     this.inlineEditExcerptPath = null;
     this.detailEditExcerptInfo = false;
     this.detailDraft = null;
@@ -287,7 +365,7 @@ export class ZhaiZhaiView extends ItemView {
         this.finishRender(root);
         return;
       }
-      this.mode = "books";
+      this.mode = this.excerptReturnTo === "explore" ? "explore" : "books";
     }
 
     if (this.mode === "book-detail") {
@@ -309,6 +387,12 @@ export class ZhaiZhaiView extends ItemView {
     if (this.mode === "excerpts") {
       stage.addClass("is-locked-scroll");
       this.renderAllExcerpts(stage);
+      this.finishRender(root);
+      return;
+    }
+
+    if (this.mode === "explore") {
+      this.renderExplore(stage);
       this.finishRender(root);
       return;
     }
@@ -380,20 +464,29 @@ export class ZhaiZhaiView extends ItemView {
     const nav = left.createEl("nav", { cls: "zz-nav-tabs", attr: { "aria-label": "拾墨主导航" } });
     this.renderNavTab(nav, "books", "书架", "library", books.length, activeTab === "books", () => this.goBooks());
     this.renderNavTab(nav, "excerpts", "全部摘抄", "quote", excerpts.length, activeTab === "excerpts", () => this.goExcerpts());
+    this.renderNavTab(
+      nav,
+      "explore",
+      "心情与标签",
+      "tags",
+      null,
+      activeTab === "explore",
+      () => this.goExploreTab()
+    );
 
     const actions = topbar.createDiv({ cls: "zz-topbar-actions" });
     iconTextButton(actions, "新建书籍", "plus", () => new BookFormModal(this.plugin).open());
     iconTextButton(actions, "新建摘抄", "plus", () => {
-      new ExcerptFormModal(this.plugin, this.getPreferredBookForNewExcerpt()).open();
+      this.openNewExcerptModal();
     }, { primary: true });
   }
 
   private renderNavTab(
     parent: HTMLElement,
-    tab: "books" | "excerpts",
+    tab: "books" | "excerpts" | "explore",
     label: string,
     icon: string,
-    count: number,
+    count: number | null,
     active: boolean,
     onClick: () => void
   ): void {
@@ -404,7 +497,7 @@ export class ZhaiZhaiView extends ItemView {
     const iconEl = btn.createSpan({ cls: "zz-nav-icon" });
     setIcon(iconEl, icon);
     btn.createSpan({ text: label });
-    btn.createSpan({ text: String(count), cls: "zz-nav-count" });
+    if (count !== null) btn.createSpan({ text: String(count), cls: "zz-nav-count" });
     btn.addEventListener("click", onClick);
   }
 
@@ -418,6 +511,31 @@ export class ZhaiZhaiView extends ItemView {
     this.mode = "excerpts";
     this.resetTransientState();
     this.render();
+  }
+
+  /** 顶部第 3 个一级 Tab：进入 / 回到聚合总览；钻取态再点一次同样回总览。 */
+  private goExploreTab(): void {
+    this.mode = "explore";
+    this.exploreView = "overview";
+    this.exploreIntersectOpen = false;
+    this.prepareExploreNavigation();
+    this.render();
+  }
+
+  /** 聚合内新建摘抄：预填当前浏览的心情或标签，保存后返回聚合钻取态。 */
+  private openNewExcerptModal(): void {
+    if (this.mode === "explore") {
+      const prefill = this.exploreView === "overview"
+        ? { mood: "", tags: [] }
+        : explorePrefill(this.exploreSelection());
+      new ExcerptFormModal(this.plugin, this.getPreferredBookForNewExcerpt(), {
+        mood: prefill.mood,
+        tags: prefill.tags,
+        returnTo: "explore"
+      }).open();
+      return;
+    }
+    new ExcerptFormModal(this.plugin, this.getPreferredBookForNewExcerpt()).open();
   }
 
   // ============ 视图一：书架 ============
@@ -719,6 +837,821 @@ export class ZhaiZhaiView extends ItemView {
     rowEl.createSpan({ cls: "zz-meta-val", text: value });
   }
 
+  // ============ 视图（P1）：心情与标签聚合浏览 ============
+
+  private exploreSelection(): ExploreSelection {
+    return {
+      view: this.exploreView,
+      mood: this.exploreMood,
+      tags: [...this.exploreTags],
+      untagged: this.exploreUntagged
+    };
+  }
+
+  private exploreFilters(): ExploreDetailFilters {
+    return {
+      search: this.exploreDetailSearch,
+      bookFilter: this.exploreDetailBookFilter,
+      crossFilter: this.exploreDetailCrossFilter,
+      sort: this.exploreDetailSort
+    };
+  }
+
+  private currentExploreExcerpts(): Excerpt[] {
+    const excerpts = this.plugin.excerpts.listExcerpts();
+    const books = this.plugin.books.listBooks();
+    return filterExploreExcerpts(excerpts, books, this.exploreSelection(), this.exploreFilters());
+  }
+
+  /** 聚合内导航前清理就地编辑 / 详情编辑 / AI 候选等瞬时状态，保留聚合钻取上下文。 */
+  private prepareExploreNavigation(): void {
+    if (this.inlineEditExcerptPath) this.excerptDrafts.delete(this.inlineEditExcerptPath);
+    this.inlineEditExcerptPath = null;
+    this.resetTransientState();
+  }
+
+  private resetExploreDetailFilters(): void {
+    this.exploreDetailSearch = "";
+    this.exploreDetailBookFilter = "all";
+    this.exploreDetailCrossFilter = "all";
+  }
+
+  private openExploreMood(moodKey: string): void {
+    this.mode = "explore";
+    const selection = exploreSelectionForMood(moodKey);
+    this.exploreView = selection.view;
+    this.exploreMood = selection.mood;
+    this.exploreTags = selection.tags;
+    this.exploreUntagged = selection.untagged;
+    this.exploreIntersectOpen = false;
+    this.resetExploreDetailFilters();
+    this.prepareExploreNavigation();
+    this.selectedExcerptPath = this.currentExploreExcerpts()[0]?.path ?? null;
+    this.pendingExcerptPath = null;
+    this.render();
+  }
+
+  private openExploreTag(tagLabel: string): void {
+    const selection = exploreSelectionForTag(tagLabel);
+    if (!selection) return;
+    this.mode = "explore";
+    this.exploreView = selection.view;
+    this.exploreMood = selection.mood;
+    this.exploreTags = selection.tags;
+    this.exploreUntagged = selection.untagged;
+    this.exploreIntersectOpen = false;
+    this.resetExploreDetailFilters();
+    this.prepareExploreNavigation();
+    this.selectedExcerptPath = this.currentExploreExcerpts()[0]?.path ?? null;
+    this.pendingExcerptPath = null;
+    this.render();
+  }
+
+  private openExploreUntagged(): void {
+    this.mode = "explore";
+    const selection = exploreSelectionForUntagged();
+    this.exploreView = selection.view;
+    this.exploreMood = selection.mood;
+    this.exploreTags = selection.tags;
+    this.exploreUntagged = selection.untagged;
+    this.exploreIntersectOpen = false;
+    this.resetExploreDetailFilters();
+    this.prepareExploreNavigation();
+    this.selectedExcerptPath = this.currentExploreExcerpts()[0]?.path ?? null;
+    this.pendingExcerptPath = null;
+    this.render();
+  }
+
+  private backToExploreOverview(): void {
+    this.mode = "explore";
+    const selection = exploreOverviewSelection();
+    this.exploreView = selection.view;
+    this.exploreMood = selection.mood;
+    this.exploreTags = selection.tags;
+    this.exploreUntagged = selection.untagged;
+    this.exploreIntersectOpen = false;
+    this.prepareExploreNavigation();
+    this.render();
+  }
+
+  private removeExploreTag(tag: string): void {
+    this.exploreTags = removeIntersectTag(this.exploreTags, tag);
+    this.exploreIntersectOpen = false;
+    this.prepareExploreNavigation();
+    if (this.exploreTags.length === 0) {
+      this.exploreView = "overview";
+      this.render();
+      return;
+    }
+    this.selectedExcerptPath = this.currentExploreExcerpts()[0]?.path ?? null;
+    this.render();
+  }
+
+  private addExploreIntersectTag(tag: string): void {
+    if (canAddIntersectTag(this.exploreTags, tag)) {
+      this.exploreTags = addIntersectTag(this.exploreTags, tag);
+    }
+    this.exploreIntersectOpen = false;
+    this.prepareExploreNavigation();
+    this.selectedExcerptPath = this.currentExploreExcerpts()[0]?.path ?? null;
+    this.render();
+  }
+
+  private handleExploreCardClick(excerpt: Excerpt): void {
+    this.selectedExcerptPath = excerpt.path;
+    this.selectedBookKey = excerpt.bookKey ?? this.selectedBookKey;
+    this.detailEditExcerptInfo = false;
+    this.detailDraft = null;
+    this.editingThinkingPath = null;
+    this.ai.analogies = null;
+    this.ai.analogyError = null;
+    if (this.isWideMasterDetail()) {
+      this.render();
+      return;
+    }
+    this.excerptReturnTo = "explore";
+    this.mode = "excerpt-detail";
+    this.render();
+  }
+
+  private handleDocumentClick(event: MouseEvent): void {
+    if (!this.exploreIntersectOpen || this.closed) return;
+    const target = event.target;
+    if (target instanceof Element && target.closest(".zz-intersect-wrap")) return;
+    this.exploreIntersectOpen = false;
+    this.render();
+  }
+
+  private handleDocumentKeydown(event: KeyboardEvent): void {
+    if (event.key !== "Escape" || !this.exploreIntersectOpen || this.closed) return;
+    this.exploreIntersectOpen = false;
+    this.render();
+  }
+
+  private renderExplore(stage: HTMLElement): void {
+    if (this.exploreView === "overview") {
+      this.renderExploreOverview(stage);
+      return;
+    }
+    stage.addClass("is-locked-scroll");
+    this.renderExploreDrilldown(stage);
+  }
+
+  private renderExploreOverview(stage: HTMLElement): void {
+    const excerpts = this.plugin.excerpts.listExcerpts();
+    const moodAgg = aggregateMoods(this.plugin.settings.moods, excerpts);
+    const tagAgg = aggregateTags(excerpts);
+    const coveredBooks = new Set(
+      excerpts.map((excerpt) => (excerpt.bookKey ?? "").trim()).filter(Boolean)
+    ).size;
+    const activeMoodCount = moodAgg.items.filter((item) => item.count > 0).length;
+    const tagOverview = computeTagOverview(tagAgg.items, {
+      search: this.exploreTagSearch,
+      sort: this.exploreTagSort,
+      expanded: this.exploreTagsExpanded
+    });
+    const tagQuery = this.exploreTagSearch.trim();
+
+    const container = stage.createDiv({ cls: "zz-container" });
+
+    const summary = container.createDiv({
+      cls: "zz-explore-summary-bar",
+      attr: { "aria-label": "跨书聚合概览" }
+    });
+    const summaryHead = summary.createDiv({ cls: "zz-explore-summary-head" });
+    const summaryTitle = summaryHead.createDiv({ cls: "zz-explore-summary-title" });
+    const summaryIcon = summaryTitle.createSpan();
+    setIcon(summaryIcon, "layers");
+    summaryTitle.createSpan({ text: "按心情与标签聚合浏览" });
+    summaryHead.createDiv({
+      cls: "zz-explore-summary-sub",
+      text: "跳出单本书籍边界，按阅读心境或主题关键词跨书复盘摘抄"
+    });
+    const metrics = summary.createDiv({ cls: "zz-explore-metrics" });
+    this.renderExploreMetric(metrics, excerpts.length, "条摘抄");
+    this.renderExploreMetric(metrics, coveredBooks, "本书");
+    this.renderExploreMetric(metrics, activeMoodCount, "种心情");
+    this.renderExploreMetric(metrics, tagAgg.items.length, "个标签");
+
+    const moodPanel = container.createDiv({
+      cls: "zz-library-panel",
+      attr: { "aria-label": "按心情分布" }
+    });
+    const moodHeader = moodPanel.createDiv({ cls: "zz-library-header" });
+    const moodTitle = moodHeader.createDiv({ cls: "zz-library-title" });
+    const moodTitleIcon = moodTitle.createSpan();
+    setIcon(moodTitleIcon, "heart-pulse");
+    moodTitle.createSpan({ text: "按心情浏览" });
+    const moodHeaderRight = moodHeader.createDiv({ cls: "zz-explore-header-right" });
+    moodHeaderRight.createSpan({
+      cls: "zz-explore-header-hint",
+      text: "点击任意心情卡片，跨书查看对应摘抄"
+    });
+    if (moodAgg.unset.count > 0) {
+      const unsetBtn = moodHeaderRight.createEl("button", {
+        cls: "zz-subtle-link-btn",
+        text: `未设心情 · ${moodAgg.unset.count}`,
+        attr: { type: "button", title: "查看尚未设置心情的摘抄" }
+      });
+      unsetBtn.addEventListener("click", () => this.openExploreMood(MOOD_UNSET_KEY));
+    }
+    const moodGrid = moodPanel.createDiv({ cls: "zz-mood-grid" });
+    for (const item of moodAgg.items) this.renderExploreMoodCard(moodGrid, item);
+
+    const tagPanel = container.createDiv({
+      cls: "zz-library-panel",
+      attr: { "aria-label": "按标签聚合" }
+    });
+    const tagHeader = tagPanel.createDiv({ cls: "zz-library-header" });
+    const tagTitle = tagHeader.createDiv({ cls: "zz-library-title" });
+    const tagTitleIcon = tagTitle.createSpan();
+    setIcon(tagTitleIcon, "tags");
+    tagTitle.createSpan({ text: `按标签浏览 · ${tagAgg.items.length}` });
+    if (tagAgg.untagged.count > 0) {
+      const untaggedBtn = tagTitle.createEl("button", {
+        cls: "zz-subtle-link-btn",
+        text: `无标签 · ${tagAgg.untagged.count}`,
+        attr: { type: "button", title: "查看没有标签的摘抄" }
+      });
+      untaggedBtn.addEventListener("click", () => this.openExploreUntagged());
+    }
+    const tagToolbar = tagHeader.createDiv({ cls: "zz-tags-toolbar" });
+    this.renderSearchInput(
+      tagToolbar,
+      "explore-tag-search",
+      "搜索标签…",
+      this.exploreTagSearch,
+      (value) => {
+        this.exploreTagSearch = value;
+        this.render();
+      },
+      "zz-explore-tag-search"
+    );
+    const sortControl = tagToolbar.createDiv({
+      cls: "zz-seg-control",
+      attr: { role: "group", "aria-label": "标签排序方式" }
+    });
+    const sortOptions: Array<[ExploreTagSort, string]> = [["count", "按频次"], ["name", "按名称"]];
+    for (const [sort, label] of sortOptions) {
+      const sortBtn = sortControl.createEl("button", {
+        cls: `zz-seg-btn${this.exploreTagSort === sort ? " is-active" : ""}`,
+        text: label,
+        attr: { type: "button", "data-tag-sort": sort }
+      });
+      sortBtn.addEventListener("click", () => {
+        this.exploreTagSort = sort;
+        this.render();
+      });
+    }
+
+    if (tagAgg.items.length === 0) {
+      const empty = tagPanel.createDiv({ cls: "zz-empty-state" });
+      empty.createDiv({ cls: "zz-empty-title", text: "还没有带标签的摘抄" });
+      empty.createDiv({
+        cls: "zz-empty-sub",
+        text: "在新建摘抄时填入 1–3 个关键词（如「边界感」「精力管理」），这里会自动形成跨书主题索引。"
+      });
+      const actions = empty.createDiv({ cls: "zz-empty-actions" });
+      if (tagAgg.untagged.count > 0) {
+        const viewUntagged = actions.createEl("button", {
+          cls: "zz-btn zz-btn-sm",
+          text: `查看无标签摘抄（${tagAgg.untagged.count}）`,
+          attr: { type: "button" }
+        });
+        viewUntagged.addEventListener("click", () => this.openExploreUntagged());
+      }
+      iconTextButton(actions, "新建摘抄", "plus", () => this.openNewExcerptModal(), {
+        primary: true,
+        small: true
+      });
+    } else if (tagOverview.matched.length === 0) {
+      const empty = tagPanel.createDiv({ cls: "zz-empty-state" });
+      empty.createDiv({
+        cls: "zz-empty-title",
+        text: `没有匹配「${tagQuery}」的标签`
+      });
+      const actions = empty.createDiv({ cls: "zz-empty-actions" });
+      const resetSearch = actions.createEl("button", {
+        cls: "zz-btn zz-btn-sm",
+        text: "清空标签搜索",
+        attr: { type: "button" }
+      });
+      resetSearch.addEventListener("click", () => {
+        this.exploreTagSearch = "";
+        this.render();
+      });
+    } else {
+      const cloud = tagPanel.createDiv({
+        cls: "zz-tag-cloud",
+        attr: { role: "list", "aria-label": "全部标签" }
+      });
+      for (const item of tagOverview.visible) this.renderExploreTagChip(cloud, item);
+      if (!tagQuery && tagOverview.matched.length > TAG_COLLAPSE_LIMIT) {
+        const footer = tagPanel.createDiv({ cls: "zz-tag-cloud-footer" });
+        footer.createSpan({
+          text: tagOverview.shouldCollapse
+            ? `已优先展示前 ${TAG_COLLAPSE_LIMIT} 个高频标签，其余 ${tagOverview.hiddenTailCount} 个长尾标签已折叠`
+            : `已展示全部 ${tagOverview.matched.length} 个标签`
+        });
+        const toggle = footer.createEl("button", {
+          cls: "zz-btn zz-btn-sm",
+          text: tagOverview.shouldCollapse
+            ? `展开其余 ${tagOverview.hiddenTailCount} 个长尾标签`
+            : "收起长尾标签",
+          attr: { type: "button" }
+        });
+        toggle.addEventListener("click", () => {
+          this.exploreTagsExpanded = !this.exploreTagsExpanded;
+          this.render();
+        });
+      } else if (tagQuery) {
+        const footer = tagPanel.createDiv({ cls: "zz-tag-cloud-footer" });
+        footer.createSpan({
+          text: `匹配到 ${tagOverview.matched.length} 个标签（共 ${tagAgg.items.length} 个）`
+        });
+        const resetSearch = footer.createEl("button", {
+          cls: "zz-btn zz-btn-sm",
+          text: "清空搜索",
+          attr: { type: "button" }
+        });
+        resetSearch.addEventListener("click", () => {
+          this.exploreTagSearch = "";
+          this.render();
+        });
+      }
+    }
+  }
+
+  private renderExploreMetric(parent: HTMLElement, value: number, label: string): void {
+    const metric = parent.createDiv({ cls: "zz-explore-metric" });
+    metric.createSpan({ cls: "zz-explore-metric-val", text: String(value) });
+    metric.createSpan({ cls: "zz-explore-metric-label", text: label });
+  }
+
+  private renderExploreMoodCard(parent: HTMLElement, item: MoodStatItem): void {
+    const card = parent.createEl("button", {
+      cls: `zz-mood-card${item.count === 0 ? " is-empty" : ""}`,
+      attr: { type: "button", "data-mood-tone": item.tone }
+    });
+    card.addEventListener("click", () => this.openExploreMood(item.mood));
+
+    const top = card.createDiv({ cls: "zz-mood-card-top" });
+    const nameWrap = top.createSpan({ cls: "zz-mood-name-wrap" });
+    nameWrap.createSpan({ cls: "zz-mood-dot", attr: { "aria-hidden": "true" } });
+    nameWrap.createSpan({ cls: "zz-mood-card-name", text: item.mood });
+    const arrow = top.createSpan({ cls: "zz-mood-card-arrow" });
+    setIcon(arrow, "arrow-right");
+
+    card.createDiv({ cls: "zz-mood-card-hint", text: item.hint });
+    const nums = card.createDiv({ cls: "zz-mood-card-nums" });
+    const countWrap = nums.createSpan({ cls: "zz-mood-card-count" });
+    countWrap.createEl("strong", { text: String(item.count) });
+    countWrap.createSpan({ text: "条摘抄" });
+    nums.createSpan({
+      cls: "zz-mood-card-books",
+      text: item.bookCount > 0 ? `跨 ${item.bookCount} 本书` : "暂无"
+    });
+    const track = card.createDiv({
+      cls: "zz-mood-bar-track",
+      attr: { "aria-hidden": "true" }
+    });
+    const fill = track.createDiv({ cls: "zz-mood-bar-fill" });
+    fill.style.width = `${moodBarPercent(item)}%`;
+    card.createDiv({
+      cls: "zz-mood-card-preview",
+      text: item.latestQuote ? item.latestQuote : "暂无该心情下的摘抄"
+    });
+  }
+
+  private renderExploreTagChip(parent: HTMLElement, item: TagStatItem): void {
+    const tier = tagTier(item.count);
+    const cls = `zz-tag-chip${tier === "hot" ? " is-hot" : tier === "tail" ? " is-tail" : ""}`;
+    const chip = parent.createEl("button", {
+      cls,
+      attr: { type: "button", role: "listitem" }
+    });
+    this.applyTooltip(chip, `${item.count} 条摘抄 · 跨 ${item.bookCount} 本书`, "always");
+    chip.createSpan({ text: item.tag });
+    chip.createSpan({ cls: "zz-tag-chip-count", text: String(item.count) });
+    chip.addEventListener("click", () => this.openExploreTag(item.tag));
+  }
+
+  private renderExploreDrilldown(stage: HTMLElement): void {
+    const excerpts = this.plugin.excerpts.listExcerpts();
+    const books = this.plugin.books.listBooks();
+    const bookByKey = new Map(books.map((book) => [book.bookKey, book]));
+    const selection = this.exploreSelection();
+    const isMoodMode = selection.view === "mood";
+    const base = exploreBaseExcerpts(excerpts, selection);
+    const baseBookCount = new Set(
+      base.map((excerpt) => (excerpt.bookKey ?? "").trim()).filter(Boolean)
+    ).size;
+
+    // 先校验并修正已失效的二次筛选，再派生结果集，避免删除/切换后出现陈旧筛选
+    const bookOptions = collectExploreBookOptions(base, books);
+    if (
+      this.exploreDetailBookFilter !== "all"
+      && !bookOptions.some((option) => option.bookKey === this.exploreDetailBookFilter)
+    ) {
+      this.exploreDetailBookFilter = "all";
+    }
+    const tagCross = collectExploreTagFilterOptions(base);
+    const moodCross = collectExploreMoodFilterOptions(base, this.plugin.settings.moods);
+    if (isMoodMode) {
+      const valid = new Set<string>(["all", ...tagCross.options.map((option) => option.tag)]);
+      if (tagCross.untaggedCount > 0) valid.add(TAG_UNSET_KEY);
+      if (!valid.has(this.exploreDetailCrossFilter)) this.exploreDetailCrossFilter = "all";
+    } else {
+      const valid = new Set<string>(["all", ...moodCross.options.map((option) => option.mood)]);
+      if (moodCross.unsetCount > 0) valid.add(MOOD_UNSET_KEY);
+      if (!valid.has(this.exploreDetailCrossFilter)) this.exploreDetailCrossFilter = "all";
+    }
+    const filters = this.exploreFilters();
+    const filtered = filterExploreExcerpts(excerpts, books, selection, filters);
+    const activeExcerpt = resolveActiveExcerpt(filtered, this.selectedExcerptPath);
+    if (activeExcerpt) {
+      this.selectedExcerptPath = activeExcerpt.path;
+      this.pendingExcerptPath = null;
+    }
+
+    const shell = stage.createDiv({ cls: "zz-excerpts-shell" });
+
+    const contextBar = shell.createDiv({ cls: "zz-explore-context-bar" });
+    const contextTop = contextBar.createDiv({ cls: "zz-explore-context-top" });
+    const contextLeft = contextTop.createDiv({ cls: "zz-explore-context-left" });
+    this.renderCrumbLink(contextLeft, "聚合总览", "arrow-left", () => this.backToExploreOverview());
+    contextLeft.createSpan({ cls: "zz-crumb-sep", text: "/" });
+
+    if (isMoodMode) {
+      if (selection.mood === MOOD_UNSET_KEY) {
+        contextLeft.createSpan({ cls: "zz-explore-active-title", text: "未设心情" });
+      } else {
+        const tone = getMoodTone(selection.mood);
+        const title = contextLeft.createSpan({ cls: "zz-explore-active-title" });
+        title.style.color = `var(--mood-${tone}-text, var(--zz-accent))`;
+        const dot = title.createSpan({ cls: "zz-mood-dot" });
+        dot.style.background = `var(--mood-${tone}-dot, var(--zz-accent))`;
+        title.createSpan({ text: selection.mood ?? "" });
+      }
+    } else if (selection.untagged) {
+      const title = contextLeft.createSpan({ cls: "zz-explore-active-title" });
+      const titleIcon = title.createSpan();
+      setIcon(titleIcon, "tag");
+      title.createSpan({ text: "无标签" });
+    } else {
+      selection.tags.forEach((tag, index) => {
+        if (index > 0) {
+          contextLeft.createSpan({ cls: "zz-explore-intersect-op", text: "∩" });
+        }
+        const removable = selection.tags.length > 1;
+        const badge = contextLeft.createSpan({
+          cls: `zz-explore-active-badge${removable ? " is-removable" : ""}`
+        });
+        const badgeIcon = badge.createSpan();
+        setIcon(badgeIcon, "tag");
+        badge.createSpan({ text: tag });
+        if (removable) {
+          const removeBtn = badge.createEl("button", {
+            cls: "zz-badge-remove-btn",
+            attr: { type: "button", title: "移除该标签交集", "aria-label": `移除 ${tag}` }
+          });
+          setIcon(removeBtn, "x");
+          removeBtn.addEventListener("click", (event) => {
+            event.stopPropagation();
+            this.removeExploreTag(tag);
+          });
+        }
+      });
+    }
+    contextTop.createSpan({
+      cls: "zz-explore-context-meta",
+      text: `${base.length} 条摘抄 · 跨 ${baseBookCount} 本书`
+    });
+
+    const railWrap = contextBar.createDiv({ cls: "zz-explore-rail-wrap" });
+    if (isMoodMode) {
+      const moodAgg = aggregateMoods(this.plugin.settings.moods, excerpts);
+      const rail = railWrap.createDiv({
+        cls: "zz-explore-rail",
+        attr: { role: "tablist", "aria-label": "快速切换心情" }
+      });
+      for (const item of moodAgg.items) {
+        const active = selection.mood === item.mood;
+        const chip = rail.createEl("button", {
+          cls: `zz-rail-chip${active ? " is-active" : ""}`,
+          attr: {
+            type: "button",
+            role: "tab",
+            "aria-selected": active ? "true" : "false",
+            "data-mood-tone": item.tone
+          }
+        });
+        const dot = chip.createSpan({ cls: "zz-mood-dot" });
+        dot.style.width = "7px";
+        dot.style.height = "7px";
+        dot.style.background = `var(--mood-${item.tone}-dot, var(--zz-accent))`;
+        chip.createSpan({ text: item.mood });
+        chip.createSpan({ cls: "zz-rail-chip-count", text: String(item.count) });
+        chip.addEventListener("click", () => {
+          if (selection.mood === item.mood) return;
+          this.openExploreMood(item.mood);
+        });
+      }
+      if (moodAgg.unset.count > 0 || selection.mood === MOOD_UNSET_KEY) {
+        const active = selection.mood === MOOD_UNSET_KEY;
+        const chip = rail.createEl("button", {
+          cls: `zz-rail-chip${active ? " is-active" : ""}`,
+          attr: {
+            type: "button",
+            role: "tab",
+            "aria-selected": active ? "true" : "false"
+          }
+        });
+        chip.createSpan({ text: "未设心情" });
+        chip.createSpan({ cls: "zz-rail-chip-count", text: String(moodAgg.unset.count) });
+        chip.addEventListener("click", () => {
+          if (selection.mood === MOOD_UNSET_KEY) return;
+          this.openExploreMood(MOOD_UNSET_KEY);
+        });
+      }
+    } else {
+      const tagAgg = aggregateTags(excerpts);
+      const hotTags = sortTagStats(tagAgg.items, "count").slice(0, 10);
+      const coTags = !selection.untagged
+        ? collectCoOccurringTags(base, selection.tags)
+        : [];
+      const canIntersect = !selection.untagged
+        && coTags.length > 0
+        && selection.tags.length < MAX_INTERSECT_TAGS;
+      if (canIntersect) {
+        const wrap = railWrap.createDiv({ cls: "zz-intersect-wrap" });
+        const trigger = wrap.createEl("button", {
+          cls: `zz-intersect-trigger${this.exploreIntersectOpen ? " is-open" : ""}`,
+          attr: { type: "button", title: "叠加共现标签查看交集" }
+        });
+        const plusIcon = trigger.createSpan();
+        setIcon(plusIcon, "plus");
+        trigger.createSpan({ text: "叠加标签" });
+        trigger.addEventListener("click", (event) => {
+          event.stopPropagation();
+          this.exploreIntersectOpen = !this.exploreIntersectOpen;
+          this.render();
+        });
+        if (this.exploreIntersectOpen) {
+          const popover = wrap.createDiv({
+            cls: "zz-intersect-popover",
+            attr: { role: "dialog", "aria-label": "叠加共现标签" }
+          });
+          const popTitle = popover.createDiv({ cls: "zz-intersect-popover-title" });
+          popTitle.createSpan({ text: "与当前结果共现的标签（交集）" });
+          const closeBtn = popTitle.createEl("button", {
+            cls: "zz-icon-btn",
+            attr: { type: "button", title: "关闭", "aria-label": "关闭" }
+          });
+          setIcon(closeBtn, "x");
+          closeBtn.addEventListener("click", (event) => {
+            event.stopPropagation();
+            this.exploreIntersectOpen = false;
+            this.render();
+          });
+          const list = popover.createDiv({ cls: "zz-intersect-list" });
+          for (const ct of coTags) {
+            const option = list.createEl("button", {
+              cls: "zz-intersect-option",
+              attr: { type: "button" }
+            });
+            option.createSpan({ text: ct.tag });
+            option.createSpan({ cls: "zz-rail-chip-count", text: String(ct.count) });
+            option.addEventListener("click", (event) => {
+              event.stopPropagation();
+              this.addExploreIntersectTag(ct.tag);
+            });
+          }
+        }
+        railWrap.createSpan({ cls: "zz-rail-sep", attr: { "aria-hidden": "true" } });
+      }
+      const rail = railWrap.createDiv({
+        cls: "zz-explore-rail",
+        attr: { role: "tablist", "aria-label": "快速切换标签" }
+      });
+      for (const item of hotTags) {
+        const active = !selection.untagged && selection.tags.includes(item.tag);
+        const chip = rail.createEl("button", {
+          cls: `zz-rail-chip${active ? " is-active" : ""}`,
+          attr: {
+            type: "button",
+            role: "tab",
+            "aria-selected": active ? "true" : "false"
+          }
+        });
+        chip.createSpan({ text: item.tag });
+        chip.createSpan({ cls: "zz-rail-chip-count", text: String(item.count) });
+        chip.addEventListener("click", () => this.openExploreTag(item.tag));
+      }
+      if (tagAgg.untagged.count > 0 || selection.untagged) {
+        const chip = rail.createEl("button", {
+          cls: `zz-rail-chip${selection.untagged ? " is-active" : ""}`,
+          attr: {
+            type: "button",
+            role: "tab",
+            "aria-selected": selection.untagged ? "true" : "false"
+          }
+        });
+        chip.createSpan({ text: "无标签" });
+        chip.createSpan({ cls: "zz-rail-chip-count", text: String(tagAgg.untagged.count) });
+        chip.addEventListener("click", () => this.openExploreUntagged());
+      }
+    }
+
+    const filterbar = shell.createDiv({ cls: "zz-excerpts-filterbar zz-explore-filterbar" });
+    this.renderSearchInput(
+      filterbar,
+      "explore-detail-search",
+      "在当前聚合内搜索原文 / 感悟 / 书名…",
+      this.exploreDetailSearch,
+      (value) => {
+        this.exploreDetailSearch = value;
+        this.render();
+      },
+      "zz-explore-detail-search"
+    );
+
+    const bookSelect = filterbar.createEl("select", {
+      cls: "zz-select",
+      attr: { "aria-label": "按书筛选" }
+    });
+    bookSelect.add(new Option(`全部书籍（${bookOptions.length} 本）`, "all"));
+    for (const option of bookOptions) {
+      bookSelect.add(new Option(`${option.name}（${option.count}）`, option.bookKey));
+    }
+    bookSelect.value = this.exploreDetailBookFilter;
+    bookSelect.addEventListener("change", () => {
+      this.exploreDetailBookFilter = bookSelect.value;
+      this.render();
+    });
+
+    const crossSelect = filterbar.createEl("select", {
+      cls: "zz-select",
+      attr: { "aria-label": isMoodMode ? "按标签二次筛选" : "按心情二次筛选" }
+    });
+    if (isMoodMode) {
+      crossSelect.add(new Option("全部标签", "all"));
+      for (const option of tagCross.options) {
+        crossSelect.add(new Option(`${option.tag}（${option.count}）`, option.tag));
+      }
+      if (tagCross.untaggedCount > 0) {
+        crossSelect.add(new Option(`无标签（${tagCross.untaggedCount}）`, TAG_UNSET_KEY));
+      }
+    } else {
+      crossSelect.add(new Option("全部心情", "all"));
+      for (const option of moodCross.options) {
+        crossSelect.add(new Option(`${option.mood}（${option.count}）`, option.mood));
+      }
+      if (moodCross.unsetCount > 0) {
+        crossSelect.add(new Option(`未设心情（${moodCross.unsetCount}）`, MOOD_UNSET_KEY));
+      }
+    }
+    crossSelect.value = this.exploreDetailCrossFilter;
+    crossSelect.addEventListener("change", () => {
+      this.exploreDetailCrossFilter = crossSelect.value;
+      this.render();
+    });
+
+    const sortSelect = filterbar.createEl("select", {
+      cls: "zz-select",
+      attr: { "aria-label": "排序方式" }
+    });
+    sortSelect.add(new Option("最新创建", "newest"));
+    sortSelect.add(new Option("最早创建", "oldest"));
+    sortSelect.add(new Option("按书名排序", "book"));
+    sortSelect.value = this.exploreDetailSort;
+    sortSelect.addEventListener("change", () => {
+      this.exploreDetailSort = sortSelect.value as ExploreDetailSort;
+      this.render();
+    });
+
+    if (hasExploreSubFilters(filters)) {
+      const clearBtn = filterbar.createEl("button", {
+        cls: "zz-btn zz-btn-sm",
+        text: "清空筛选",
+        attr: { type: "button" }
+      });
+      clearBtn.addEventListener("click", () => {
+        this.resetExploreDetailFilters();
+        this.render();
+      });
+    }
+    filterbar.createSpan({ cls: "zz-filter-count", text: `${filtered.length} 张卡片` });
+
+    const masterDetail = shell.createDiv({ cls: "zz-master-detail" });
+    const masterPane = masterDetail.createDiv({ cls: "zz-master-pane" });
+    const detailPane = masterDetail.createDiv({ cls: "zz-detail-pane" });
+
+    if (base.length === 0) {
+      const empty = masterPane.createDiv({ cls: "zz-empty-state zz-empty-span" });
+      empty.createDiv({
+        cls: "zz-empty-title",
+        text: `「${exploreGroupName(selection)}」下暂无摘抄卡片`
+      });
+      empty.createDiv({
+        cls: "zz-empty-sub",
+        text: "该分组的摘抄已清空或尚未录入，你可以返回聚合总览切换其他心情与标签，或立即新建一条。"
+      });
+      const actions = empty.createDiv({ cls: "zz-empty-actions" });
+      const backBtn = actions.createEl("button", {
+        cls: "zz-btn zz-btn-sm",
+        attr: { type: "button" }
+      });
+      const backIcon = backBtn.createSpan({ cls: "zz-btn-icon" });
+      setIcon(backIcon, "arrow-left");
+      backBtn.createSpan({ cls: "zz-btn-label", text: "返回聚合总览" });
+      backBtn.addEventListener("click", () => this.backToExploreOverview());
+      iconTextButton(actions, "新建摘抄", "plus", () => this.openNewExcerptModal(), {
+        primary: true,
+        small: true
+      });
+    } else if (filtered.length === 0) {
+      const empty = masterPane.createDiv({ cls: "zz-empty-state zz-empty-span" });
+      empty.createDiv({
+        cls: "zz-empty-title",
+        text: "当前筛选条件下没有匹配的摘抄"
+      });
+      empty.createDiv({
+        cls: "zz-empty-sub",
+        text: "可以放宽关键词或清除书名 / 交叉维度筛选。"
+      });
+      const actions = empty.createDiv({ cls: "zz-empty-actions" });
+      const resetBtn = actions.createEl("button", {
+        cls: "zz-btn zz-btn-sm",
+        text: "清空筛选条件",
+        attr: { type: "button" }
+      });
+      resetBtn.addEventListener("click", () => {
+        this.resetExploreDetailFilters();
+        this.render();
+      });
+      const backBtn = actions.createEl("button", {
+        cls: "zz-btn zz-btn-sm",
+        attr: { type: "button" }
+      });
+      const backIcon = backBtn.createSpan({ cls: "zz-btn-icon" });
+      setIcon(backIcon, "arrow-left");
+      backBtn.createSpan({ cls: "zz-btn-label", text: "返回聚合总览" });
+      backBtn.addEventListener("click", () => this.backToExploreOverview());
+      iconTextButton(actions, "新建摘抄", "plus", () => this.openNewExcerptModal(), {
+        primary: true,
+        small: true
+      });
+    } else {
+      const highlightTags = exploreHighlightTags(selection, filters);
+      for (const excerpt of filtered) {
+        const sourceBook = excerpt.bookKey ? bookByKey.get(excerpt.bookKey) ?? null : null;
+        this.renderExcerptCard(masterPane, excerpt, sourceBook, {
+          selected: activeExcerpt?.path === excerpt.path,
+          onOpen: () => this.handleExploreCardClick(excerpt),
+          showTagsRow: true,
+          highlightTags
+        });
+      }
+    }
+
+    if (activeExcerpt) {
+      const inner = detailPane.createDiv({ cls: "zz-detail-pane-inner" });
+      const detailBar = inner.createDiv({ cls: "zz-detail-pane-bar" });
+      detailBar.createSpan({
+        cls: "zz-detail-hint",
+        text: "跨书聚合详情 · 点击标签可直达对应标签聚合"
+      });
+      const detailActions = detailBar.createDiv({ cls: "zz-detail-pane-actions" });
+      const masterDeleteBtn = iconTextButton(detailActions, "删除", "trash", () => {
+        void this.openDeleteExcerptModal(activeExcerpt);
+      }, { small: true, className: "zz-btn-danger-ghost" });
+      masterDeleteBtn.title = "删除当前摘抄卡片";
+      iconTextButton(detailActions, "双栏精读对照", "maximize", () => {
+        this.excerptReturnTo = "explore";
+        this.selectedExcerptPath = activeExcerpt.path;
+        this.mode = "excerpt-detail";
+        this.render();
+      }, { small: true });
+      this.renderExcerptInfoCard(inner, activeExcerpt);
+      this.renderThinkingCard(inner, activeExcerpt);
+      this.renderCoachReviewCard(inner, activeExcerpt);
+    } else {
+      const inner = detailPane.createDiv({ cls: "zz-detail-pane-inner" });
+      const empty = inner.createDiv({ cls: "zz-empty-state" });
+      empty.createDiv({
+        cls: "zz-empty-title",
+        text: base.length === 0 ? "当前分组已清空" : "没有可预览的摘抄"
+      });
+      empty.createDiv({
+        cls: "zz-empty-sub",
+        text: base.length === 0
+          ? "所有计数与目录已同步更新，可点击上方快切条切换其他心情或标签。"
+          : "调整筛选条件或从左侧选择一张卡片即可站内查看与思考。"
+      });
+    }
+  }
+
   // ============ 视图三：全部摘抄（宽屏 Master-Detail） ============
 
   private renderAllExcerpts(stage: HTMLElement): void {
@@ -866,15 +1799,30 @@ export class ZhaiZhaiView extends ItemView {
   private renderExcerptDetail(stage: HTMLElement, excerpt: Excerpt): void {
     const allExcerpts = this.plugin.excerpts.listExcerpts();
     const sourceBook = excerpt.bookKey ? this.plugin.books.getBookByKey(excerpt.bookKey) : null;
-    const siblings = this.excerptReturnTo === "book-detail" && sourceBook
-      ? allExcerpts.filter((item) => item.bookKey === sourceBook.bookKey)
-      : allExcerpts;
+    let siblings: Excerpt[];
+    if (this.excerptReturnTo === "explore") {
+      // 从聚合进入详情：上一张 / 下一张严格限定在当前聚合结果集内
+      siblings = this.exploreView === "overview"
+        ? allExcerpts
+        : filterExploreExcerpts(
+            allExcerpts,
+            this.plugin.books.listBooks(),
+            this.exploreSelection(),
+            this.exploreFilters()
+          );
+    } else if (this.excerptReturnTo === "book-detail" && sourceBook) {
+      siblings = allExcerpts.filter((item) => item.bookKey === sourceBook.bookKey);
+    } else {
+      siblings = allExcerpts;
+    }
     const nav = buildExcerptNavigation(siblings, excerpt.path);
-    const backLabel = this.excerptReturnTo === "excerpts"
-      ? "全部摘抄"
-      : sourceBook
-        ? sourceBook.name
-        : "书架";
+    const backLabel = this.excerptReturnTo === "explore"
+      ? exploreBreadcrumbLabel(this.exploreSelection())
+      : this.excerptReturnTo === "excerpts"
+        ? "全部摘抄"
+        : sourceBook
+          ? sourceBook.name
+          : "书架";
 
     const container = stage.createDiv({ cls: "zz-container" });
 
@@ -916,6 +1864,11 @@ export class ZhaiZhaiView extends ItemView {
 
   private goBackFromExcerpt(excerpt: Excerpt, sourceBook: Book | null): void {
     this.resetDetailState();
+    if (this.excerptReturnTo === "explore") {
+      this.mode = "explore";
+      this.render();
+      return;
+    }
     if (this.excerptReturnTo === "excerpts") {
       this.mode = "excerpts";
       this.render();
@@ -969,12 +1922,30 @@ export class ZhaiZhaiView extends ItemView {
 
   // ============ 摘抄卡片（共用） ============
 
+  /** 可点击标签 pill：列表卡 / 详情 Hero / Master-Detail 详情点击直达对应标签聚合。 */
+  private renderTagPill(parent: HTMLElement, tag: string, matched = false): HTMLButtonElement {
+    const btn = parent.createEl("button", {
+      cls: `zz-tag${matched ? " is-tag-match" : ""}`,
+      text: tag,
+      attr: {
+        type: "button",
+        title: `查看「${tag}」标签下的全部摘抄`
+      }
+    });
+    btn.addEventListener("click", (event) => {
+      event.stopPropagation();
+      this.openExploreTag(tag);
+    });
+    return btn;
+  }
+
   private renderExcerptCard(
     parent: HTMLElement,
     excerpt: Excerpt,
     sourceBook: Book | null,
-    options: { selected: boolean; onOpen: () => void }
+    options: { selected: boolean; onOpen: () => void; showTagsRow?: boolean; highlightTags?: string[] }
   ): void {
+    const highlightTags = options.highlightTags ?? [];
     const editing = this.inlineEditExcerptPath === excerpt.path;
     const card = parent.createEl("article", {
       cls: `zz-excerpt-card${excerpt.mood ? ` zz-mood-${excerpt.mood}` : ""}${options.selected ? " is-selected" : ""}${editing ? " is-editing" : ""}`
@@ -999,7 +1970,7 @@ export class ZhaiZhaiView extends ItemView {
         tagsWrap.createSpan({ cls: "zz-mini-badge", text: "摘抄" });
       } else {
         for (const tag of tags) {
-          tagsWrap.createSpan({ cls: "zz-tag", text: tag });
+          this.renderTagPill(tagsWrap, tag, highlightTags.includes(tag));
         }
       }
     }
@@ -1034,6 +2005,15 @@ export class ZhaiZhaiView extends ItemView {
     text(card, excerpt.quote ?? "", "zz-quote-text zz-quote-clamp");
     if (excerpt.insight) {
       text(card, `✦ ${excerpt.insight}`, "zz-insight-line");
+    }
+    if (options.showTagsRow && sourceBook) {
+      const tags = normalizeTagLabels(excerpt.tags).slice(0, 3);
+      if (tags.length > 0) {
+        const tagsRow = card.createDiv({ cls: "zz-excerpt-tags zz-excerpt-card-tags" });
+        for (const tag of tags) {
+          this.renderTagPill(tagsRow, tag, highlightTags.includes(tag));
+        }
+      }
     }
 
     const footer = card.createDiv({ cls: "zz-excerpt-footer" });
@@ -1188,11 +2168,20 @@ export class ZhaiZhaiView extends ItemView {
   private buildDeletionPlan(excerpt: Excerpt): ExcerptDeletionPlan {
     const allExcerpts = this.plugin.excerpts.listExcerpts();
     const allPaths = allExcerpts.map((item) => item.path);
-    const filteredPaths = filterExcerpts(allExcerpts, {
-      query: this.excerptSearch,
-      bookFilter: this.excerptBookFilter,
-      moodFilter: this.excerptMoodFilter
-    }).map((item) => item.path);
+    const inExploreContext = this.mode === "explore"
+      || (this.mode === "excerpt-detail" && this.excerptReturnTo === "explore");
+    const filteredPaths = inExploreContext
+      ? filterExploreExcerpts(
+          allExcerpts,
+          this.plugin.books.listBooks(),
+          this.exploreSelection(),
+          this.exploreFilters()
+        ).map((item) => item.path)
+      : filterExcerpts(allExcerpts, {
+          query: this.excerptSearch,
+          bookFilter: this.excerptBookFilter,
+          moodFilter: this.excerptMoodFilter
+        }).map((item) => item.path);
     const sourceBook = excerpt.bookKey ? this.plugin.books.getBookByKey(excerpt.bookKey) : null;
     const bookPaths = sourceBook
       ? allExcerpts.filter((item) => item.bookKey === sourceBook.bookKey).map((item) => item.path)
@@ -1287,7 +2276,7 @@ export class ZhaiZhaiView extends ItemView {
 
     const metaGroup = head.createDiv({ cls: "zz-excerpt-meta-group" });
     for (const tag of normalizeTagLabels(excerpt.tags)) {
-      metaGroup.createSpan({ cls: "zz-tag", text: tag });
+      this.renderTagPill(metaGroup, tag);
     }
     const editBtn = iconButton(
       metaGroup,
@@ -1798,7 +2787,9 @@ export class ZhaiZhaiView extends ItemView {
   }
 
   private isViewingExcerpt(path: string): boolean {
-    if (this.mode !== "excerpt-detail" && this.mode !== "excerpts") return false;
+    if (this.mode !== "excerpt-detail" && this.mode !== "excerpts" && this.mode !== "explore") {
+      return false;
+    }
     return this.selectedExcerptPath === path;
   }
 

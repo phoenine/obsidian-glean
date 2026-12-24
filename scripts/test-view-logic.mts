@@ -82,6 +82,8 @@ check("book-detail → 书架", activeTopTab("book-detail", "excerpts") === "boo
 check("excerpts → 全部摘抄", activeTopTab("excerpts", "book-detail") === "excerpts");
 check("excerpt-detail 从全部摘抄进入 → 全部摘抄", activeTopTab("excerpt-detail", "excerpts") === "excerpts");
 check("excerpt-detail 从书籍详情进入 → 书架", activeTopTab("excerpt-detail", "book-detail") === "books");
+check("explore → 心情与标签", activeTopTab("explore", "excerpts") === "explore");
+check("excerpt-detail 从聚合进入 → 心情与标签", activeTopTab("excerpt-detail", "explore") === "explore");
 
 console.log("书架筛选与统计");
 const books: Book[] = [
@@ -262,6 +264,10 @@ check("null / undefined 归一化为空", normalizeTagLabel(null) === "" && norm
 check(
   "标签列表归一化并过滤空项",
   normalizeTagLabels(["# 觉醒", "  行动  ", "#", "", " ## 边界感"]).join(",") === "觉醒,行动,边界感"
+);
+check(
+  "标签列表归一化后按首次出现顺序去重",
+  normalizeTagLabels(["# 觉醒", "觉醒", "行动", "# 行动", "边界感"]).join(",") === "觉醒,行动,边界感"
 );
 check("空标签列表返回空数组", normalizeTagLabels(undefined).length === 0 && normalizeTagLabels([]).length === 0);
 

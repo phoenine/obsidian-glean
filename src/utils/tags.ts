@@ -6,8 +6,16 @@ export function normalizeTagLabel(tag: unknown): string {
   return String(tag ?? "").trim().replace(/^#+\s*/, "").trim();
 }
 
-/** 归一化标签列表并过滤掉归一化后为空的项。 */
+/** 归一化标签列表：去前导 `#`、过滤空项并按首次出现顺序去重。 */
 export function normalizeTagLabels(tags: readonly unknown[] | null | undefined): string[] {
   if (!tags) return [];
-  return tags.map(normalizeTagLabel).filter(Boolean);
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const tag of tags) {
+    const label = normalizeTagLabel(tag);
+    if (!label || seen.has(label)) continue;
+    seen.add(label);
+    result.push(label);
+  }
+  return result;
 }

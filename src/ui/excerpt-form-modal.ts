@@ -2,6 +2,16 @@ import { Modal, Notice, Setting } from "obsidian";
 import type ZhaiZhaiPlugin from "../main";
 import type { Book, ExcerptInput } from "../types";
 import { formPanel, inlineInput, inlineSelect, pairRow, splitList } from "../utils/form";
+import { collectMoodOptions, type ExcerptReturnTo } from "../utils/view-logic";
+
+export interface ExcerptFormModalPreset {
+  /** 从心情聚合钻取新建时预填当前浏览的心情。 */
+  mood?: string;
+  /** 从标签聚合钻取新建时预填当前浏览的标签。 */
+  tags?: string[];
+  /** 保存后打开摘抄详情时的返回目标（聚合内新建返回聚合钻取态）。 */
+  returnTo?: ExcerptReturnTo;
+}
 
 /** 新建摘抄的表单：摘抄 + 元数据（思考卡片留待摘抄详情里再填）。 */
 export class ExcerptFormModal extends Modal {
@@ -15,7 +25,8 @@ export class ExcerptFormModal extends Modal {
 
   constructor(
     private plugin: ZhaiZhaiPlugin,
-    private presetBook: Book | null = null
+    private presetBook: Book | null = null,
+    private preset: ExcerptFormModalPreset = {}
   ) {
     super(plugin.app);
     this.titleEl.setText("新建摘抄");
@@ -71,11 +82,17 @@ export class ExcerptFormModal extends Modal {
 
     const metaRow = pairRow(panel);
     this.tagsEl = inlineInput(metaRow, "标签", "ADHD, 育儿");
+    this.tagsEl.value = (this.preset.tags ?? []).join(", ");
     this.moodEl = inlineSelect(metaRow, "心情");
     this.moodEl.createEl("option", { text: "（无）", attr: { value: "" } });
-    for (const mood of this.plugin.settings.moods) {
+    const moodOptions = collectMoodOptions(this.plugin.settings.moods, this.plugin.excerpts.listExcerpts());
+    const presetMood = (this.preset.mood ?? "").trim();
+    if (presetMood && !moodOptions.includes(presetMood)) moodOptions.push(presetMood);
+    for (const mood of moodOptions) {
       this.moodEl.createEl("option", { text: mood, attr: { value: mood } });
     }
+    this.moodEl.value = presetMood;
+    if (this.moodEl.value !== presetMood) this.moodEl.value = "";
 
     const actions = contentEl.createDiv({ cls: "zz-modal-actions" });
     const cancel = actions.createEl("button", { text: "取消" });
@@ -108,7 +125,7 @@ export class ExcerptFormModal extends Modal {
     new Notice("摘抄已保存");
     this.close();
     await this.plugin.showExcerptInWorkspace(file.path, {
-      returnTo: "book-detail",
+      returnTo: this.preset.returnTo ?? "book-detail",
       bookKey: book.bookKey
     });
   }
