@@ -1,7 +1,7 @@
 {
   "id": "zhaizhai",
   "name": "摘摘 ZhaiZhai",
-  "version": "0.6.22",
+  "version": "1.0.0",
   "minAppVersion": "1.7.0",
   "description": "读书摘抄插件：录入最近阅读的书籍与摘抄卡片，以 KnowledgeOS 格式保存到 Books/ 与 读书卡片/。",
   "author": "phoenine",
