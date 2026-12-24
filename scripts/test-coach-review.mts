@@ -52,6 +52,26 @@ check("无点评时追加到文末", replaced.includes("> [!quote] 教练点评"
 const updated = replaceCoachReview(replaced, { ...review, praise: "新的点评", score: 4.5 });
 check("替换已有点评", updated.includes("新的点评") && !updated.includes(review.praise) && updated.includes("★★★★½"));
 
+// 点评后允许有用户手工追加的 Markdown，重复点评不能吞掉它。
+const prefix = "---\nx: 1\n---\n\n正文  \n\n";
+const tail = "\n\n> [!note] 我的读书笔记\n> 重要补充，不应删除\n\n    保留缩进\n";
+const adjacent = prefix + block + tail;
+const firstUpdate = replaceCoachReview(adjacent, { ...review, praise: "第一次点评" });
+const secondUpdate = replaceCoachReview(firstUpdate, { ...review, praise: "第二次点评" });
+check("重复点评保持前文和后续 callout 原样", firstUpdate.startsWith(prefix) && firstUpdate.endsWith(tail) && secondUpdate.startsWith(prefix) && secondUpdate.endsWith(tail));
+check("后续 callout 不属于点评", parseCoachReview(firstUpdate)?.questions.length === 1 && parseCoachReview(secondUpdate)?.questions.length === 1);
+
+// 兼容旧实现已去掉空行的相邻 callout，避免再次点评时删除用户内容。
+const joined = prefix + block + tail.slice(1);
+const repaired = replaceCoachReview(joined, { ...review, praise: "修复点评" });
+check("紧接的独立 callout 不被覆盖", repaired.endsWith(tail) && parseCoachReview(joined)?.questions.length === 1);
+
+// Windows / 同步后的 CRLF 笔记也必须更新而非追加重复点评。
+const crlf = adjacent.replaceAll("\n", "\r\n");
+const crlfUpdated = replaceCoachReview(crlf, { ...review, praise: "CRLF 点评" });
+check("CRLF 点评可解析", parseCoachReview(crlf)?.praise === review.praise);
+check("CRLF 更新保留换行符、前后正文且不重复", crlfUpdated === (prefix + serializeCoachReview({ ...review, praise: "CRLF 点评" }) + tail).replaceAll("\n", "\r\n"));
+
 const card: ThinkingCard = {
   topic: "主题A",
   initial: "",
