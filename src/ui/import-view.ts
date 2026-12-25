@@ -754,7 +754,7 @@ export class ImportWorkspace {
     const body = parent.createDiv({ cls: "zz-imp-apple-mode-body" });
     body.createDiv({
       cls: "zz-imp-apple-lead",
-      text: `先按 ⌘Q 退出 Apple Books，在 Terminal 运行下面命令复制到 ${APPLE_TMP_COPY_DIR}（含 -wal/-shm）；若 Terminal 无权限，请在系统设置中授权 Terminal，或改用自动读取。`
+      text: `先按 ⌘Q 退出 Apple Books，在 Terminal / iTerm 运行下面命令复制到 ${APPLE_TMP_COPY_DIR}（含 -wal/-shm）；手动模式需要终端具备读取 Apple Books 数据的权限，若无权限请在 系统设置 → 隐私与安全性 中授权终端，或改用「自动读取」（授权 Obsidian 访问 Apple Books 数据）。`
     });
     const commandBox = body.createDiv({ cls: "zz-imp-command-box" });
     commandBox.createEl("code", { text: command });
@@ -877,7 +877,7 @@ export class ImportWorkspace {
     if (status.tmpCopyReady) {
       this.renderAppleValidationLine(body, "check-circle", "is-ok", `已检测到 ${APPLE_TMP_COPY_DIR}/ 中的副本，点击「读取 /tmp 中的数据库副本」开始校验。`);
     } else {
-      this.renderAppleValidationLine(body, "info", "is-warn", `尚未在 ${APPLE_TMP_COPY_DIR}/ 发现有效副本：请先退出 Apple Books 并在 Terminal 运行上方命令。`);
+      this.renderAppleValidationLine(body, "info", "is-warn", `尚未在 ${APPLE_TMP_COPY_DIR}/ 发现有效副本：请先退出 Apple Books 并在 Terminal / iTerm 运行上方命令（终端需具备读取权限，否则请改用「自动读取」）。`);
     }
   }
 
@@ -889,14 +889,16 @@ export class ImportWorkspace {
     const kind = result.appleAccessError;
     if (kind === "permission") {
       return {
-        text: "权限未授予：请在系统设置中允许 Obsidian 读取 Apple Books 数据（Apple Books 受保护文件夹 / App 或完全磁盘访问权限），必要时重启 Obsidian 后再点「读取 Apple Books 数据」。"
+        text: mode === "auto"
+          ? "权限未授予：请在系统设置中允许 Obsidian 读取 Apple Books 数据（Apple Books 受保护文件夹 / App 或完全磁盘访问权限），必要时重启 Obsidian 后再点「读取 Apple Books 数据」。"
+          : "权限不足：请确认 Terminal / iTerm 已在系统设置中获得读取 Apple Books 数据的权限后重新运行复制命令，或改用「自动读取」（授权 Obsidian 访问 Apple Books 数据）。"
       };
     }
     if (kind === "missing") {
       return {
         text: mode === "auto"
           ? "未找到 Apple Books 数据：请确认本机 Apple Books 有本地划线/笔记，或切换到「手动读取（/tmp）」复制副本后读取。"
-          : `未找到 ${APPLE_TMP_COPY_DIR}/ 中的有效副本：请先按 ⌘Q 退出 Apple Books，在 Terminal 运行上方命令后重试。`
+          : `未找到 ${APPLE_TMP_COPY_DIR}/ 中的有效副本：请先按 ⌘Q 退出 Apple Books，在 Terminal / iTerm 运行上方命令后重试（若终端无读取权限，请改用「自动读取」或先授权终端）。`
       };
     }
     if (kind === "books-running") {

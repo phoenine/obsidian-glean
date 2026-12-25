@@ -847,17 +847,59 @@ console.log("Apple Books 读取重设计：手动命令 / 错误分类 / 副本�
 {
   const command = buildAppleManualCopyCommand();
   check("默认 /tmp 目标目录常量固定", APPLE_TMP_COPY_DIR === "/tmp/zhaizhai-apple-books");
-  check("手动复制命令使用固定 /tmp 目标", command.includes("mkdir -p /tmp/zhaizhai-apple-books") && command.includes("/tmp/zhaizhai-apple-books/"));
   check(
-    "手动复制命令包含正确的 AEAnnotation 与 BKLibrary 源路径及通配符",
-    command.includes('"$HOME/Library/Containers/com.apple.iBooksX/Data/Documents/AEAnnotation/"AEAnnotation*.sqlite*')
-      && command.includes('"$HOME/Library/Containers/com.apple.iBooksX/Data/Documents/BKLibrary/"BKLibrary*.sqlite*')
+    "手动复制命令使用固定 /tmp 目标目录并带安全引号",
+    command.includes("DST='/tmp/zhaizhai-apple-books';")
+      && command.includes('mkdir -p "$DST"')
+      && command.includes("已复制到 $DST/")
   );
-  check("手动复制命令使用 set -e 使错误可见并引用 $HOME 路径", command.startsWith("set -e;") && command.includes("-v "));
+  check(
+    "手动复制命令安全引用 AEAnnotation 与 BKLibrary 源路径",
+    command.includes('ANN="$HOME/Library/Containers/com.apple.iBooksX/Data/Documents/AEAnnotation";')
+      && command.includes('LIB="$HOME/Library/Containers/com.apple.iBooksX/Data/Documents/BKLibrary";')
+  );
+  check(
+    "手动复制命令用 find 匹配并 cp 到目标目录（含 -wal/-shm 通配）",
+    command.includes("find \"$ANN\" -maxdepth 1 -type f -name 'AEAnnotation*.sqlite*' -print")
+      && command.includes("find \"$LIB\" -maxdepth 1 -type f -name 'BKLibrary*.sqlite*' -print")
+      && command.includes('cp -v "$f" "$DST/"')
+  );
+  const commandWithoutQuotedPatterns = command.replace(/'[^']*'/g, "''");
+  check(
+    "手动复制命令不含会触发 zsh no matches found 的裸 glob",
+    !commandWithoutQuotedPatterns.includes("*")
+      && command.includes("-name 'AEAnnotation*.sqlite*'")
+      && command.includes("-name 'BKLibrary*.sqlite*'")
+  );
+  check("手动复制命令使用 set -e 使错误可见且不执行 rm/sudo", command.startsWith("set -e;") && !command.includes("sudo") && !/\brm\b/.test(command));
+  check(
+    "手动复制命令先检测目录可读性并在无权限时给出权限提示与自动读取替代方案",
+    command.includes('if ! ls "$ANN" >/dev/null 2>&1 || ! ls "$LIB" >/dev/null 2>&1; then')
+      && command.includes("无法读取 Apple Books 数据库")
+      && command.includes("当前终端（Terminal/iTerm 等）没有访问权限")
+      && command.includes("自动读取")
+      && command.includes("完全磁盘访问权限")
+      && command.includes("受保护文件夹")
+      && command.includes("exit 1")
+  );
+  check(
+    "手动复制命令在目录可读但无数据库时给出缺失提示并 exit 1",
+    command.includes("未找到完整的 Apple Books 数据库文件")
+      && command.includes("AEAnnotation*.sqlite*")
+      && command.includes("BKLibrary*.sqlite*")
+      && command.includes("退出应用")
+      && command.includes("exit 1")
+  );
+  check(
+    "手动复制命令任一复制失败输出错误并 exit 1，成功后提示目标目录",
+    command.includes('cp -v "$f" "$DST/" || { echo "复制失败：$f" >&2; exit 1; }')
+      && (command.match(/exit 1/g) ?? []).length >= 4
+      && command.includes("复制完成：Apple Books 数据库副本")
+  );
   const spacedCommand = buildAppleManualCopyCommand("/tmp/my copies/apple'books");
   check(
     "自定义目标目录含空格/单引号时安全转义",
-    spacedCommand.includes("'/tmp/my copies/apple'\\''books'")
+    spacedCommand.includes("DST='/tmp/my copies/apple'\\''books';")
   );
   check("隐私设置 URL 指向完全磁盘访问权限页", APPLE_PRIVACY_SETTINGS_URL.includes("Privacy_AllFiles"));
 

@@ -52,24 +52,38 @@ export function joinApplePath(dir: string, name: string): string {
 }
 
 function quoteShellArg(value: string): string {
-  if (/^[A-Za-z0-9_./:=+-]+$/.test(value)) return value;
   return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
 /**
  * 生成可在 Terminal 直接运行的 Apple Books 副本复制命令：
- * 把 AEAnnotation/AEAnnotation*.sqlite* 与 BKLibrary/BKLibrary*.sqlite*（含 -wal/-shm）
- * 复制到固定默认目录 /tmp/zhaizhai-apple-books/。
+ * - 兼容 zsh / bash：先用 ls 检测受保护目录是否可读，避免未匹配 glob 触发 zsh no matches found
+ * - 不可读时输出终端权限提示与「自动读取」替代方案并 exit 1
+ * - 目录可读但缺少数据库文件时输出另一条明确提示并 exit 1
+ * - 用 find 匹配 AEAnnotation*.sqlite* / BKLibrary*.sqlite*（含 -wal/-shm），再逐个 cp -v 到
+ *   固定默认目录 /tmp/zhaizhai-apple-books/；任一复制失败输出错误并 exit 1
  */
 export function buildAppleManualCopyCommand(destination: string = APPLE_TMP_COPY_DIR): string {
   const target = quoteShellArg(destination);
-  const annotationDirExpr = `"$HOME/${APPLE_DOCUMENTS_RELATIVE}/${APPLE_ANNOTATION_SUBDIR}/"`;
-  const libraryDirExpr = `"$HOME/${APPLE_DOCUMENTS_RELATIVE}/${APPLE_LIBRARY_SUBDIR}/"`;
   return [
     "set -e;",
-    `mkdir -p ${target} &&`,
-    `cp -v ${annotationDirExpr}AEAnnotation*.sqlite* ${target}/ &&`,
-    `cp -v ${libraryDirExpr}BKLibrary*.sqlite* ${target}/`
+    `DST=${target};`,
+    `ANN="$HOME/${APPLE_DOCUMENTS_RELATIVE}/${APPLE_ANNOTATION_SUBDIR}";`,
+    `LIB="$HOME/${APPLE_DOCUMENTS_RELATIVE}/${APPLE_LIBRARY_SUBDIR}";`,
+    'if ! ls "$ANN" >/dev/null 2>&1 || ! ls "$LIB" >/dev/null 2>&1; then',
+    "echo '无法读取 Apple Books 数据库：当前终端（Terminal/iTerm 等）没有访问权限。可改用拾墨上方「自动读取」（授权 Obsidian 访问 Apple Books 数据），或在 系统设置 → 隐私与安全性 → 完全磁盘访问权限 / 受保护文件夹 中授权你正在使用的终端后重试。' >&2;",
+    "exit 1;",
+    "fi;",
+    `ANN_FOUND="$(find "$ANN" -maxdepth 1 -type f -name 'AEAnnotation*.sqlite*' -print)";`,
+    `LIB_FOUND="$(find "$LIB" -maxdepth 1 -type f -name 'BKLibrary*.sqlite*' -print)";`,
+    'if [ -z "$ANN_FOUND" ] || [ -z "$LIB_FOUND" ]; then',
+    "echo '未找到完整的 Apple Books 数据库文件（AEAnnotation*.sqlite* 与 BKLibrary*.sqlite*）：请确认本机 Apple Books 已有本地数据并已按 ⌘Q 退出应用后重试。' >&2;",
+    "exit 1;",
+    "fi;",
+    `mkdir -p "$DST";`,
+    `find "$ANN" -maxdepth 1 -type f -name 'AEAnnotation*.sqlite*' -print | while IFS= read -r f; do cp -v "$f" "$DST/" || { echo "复制失败：$f" >&2; exit 1; }; done;`,
+    `find "$LIB" -maxdepth 1 -type f -name 'BKLibrary*.sqlite*' -print | while IFS= read -r f; do cp -v "$f" "$DST/" || { echo "复制失败：$f" >&2; exit 1; }; done;`,
+    `echo "复制完成：Apple Books 数据库副本（含 -wal/-shm）已复制到 $DST/；请回到拾墨点击「读取 /tmp 中的数据库副本」。"`
   ].join(" ");
 }
 
