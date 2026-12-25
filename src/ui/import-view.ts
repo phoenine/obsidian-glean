@@ -14,6 +14,10 @@ import {
   ignoredReasonLabel
 } from "../utils/import-ledger";
 import { summarizeQuote } from "../utils/import-normalize";
+import {
+  describeImportLedgerWork,
+  evaluateImportConfirmation
+} from "../utils/import-preview";
 import type {
   ClassifiedImportItem,
   ImportBookGroup,
@@ -1022,6 +1026,14 @@ export class ImportWorkspace {
     const footer = shell.createDiv({ cls: "zz-imp-footer-bar" });
     const status = footer.createDiv({ cls: "zz-imp-footer-status" });
     const pending = summary.pendingBooks;
+    const gate = evaluateImportConfirmation({
+      summary,
+      classified: this.state.classified,
+      groups: this.state.groups,
+      ledger: this.host.plugin.imports.getLedgerState(),
+      previewError: this.state.previewError,
+      busy: this.state.busy
+    });
     if (pending > 0) {
       const warn = status.createSpan({ cls: "zz-imp-warn-text" });
       this.icon(warn, "alert-triangle", "zz-icon zz-imp-inline-icon");
@@ -1035,10 +1047,25 @@ export class ImportWorkspace {
           }
         });
       }
+    } else if (this.state.previewError) {
+      const err = status.createSpan({ cls: "zz-imp-danger-text" });
+      this.icon(err, "alert-triangle", "zz-icon zz-imp-inline-icon");
+      err.createSpan({ text: "预览存在错误，请先处理后再确认导入" });
+    } else if (gate.action === "ledger-only") {
+      const ready = status.createSpan();
+      this.icon(ready, "check-circle", "zz-icon zz-imp-inline-icon");
+      ready.appendText(`无新增摘抄卡片，将写入账本：${describeImportLedgerWork(gate)}`);
+    } else if (gate.action === "noop") {
+      const neutral = status.createSpan({ cls: "zz-imp-muted-text" });
+      neutral.textContent = gate.reason ?? "当前没有需要新建的摘抄或需要写入账本的确认结果";
+    } else if (gate.action === "blocked") {
+      status.createSpan({ cls: "zz-imp-muted-text", text: gate.reason ?? "当前暂不可确认" });
     } else {
       const ready = status.createSpan();
       this.icon(ready, "check-circle", "zz-icon zz-imp-inline-icon");
       ready.appendText(`将新建 ${summary.newBooksCount} 本书籍、${summary.newCount} 条摘抄卡片（跳过 ${summary.importedCount + summary.ignoredCount + summary.skippedCount} 条）`);
+      const ledgerWork = describeImportLedgerWork(gate);
+      if (ledgerWork) ready.appendText(` · 同时写入账本：${ledgerWork}`);
     }
     const footerActions = footer.createDiv({ cls: "zz-imp-footer-actions" });
     this.button(footerActions, "上一步", {
@@ -1050,12 +1077,13 @@ export class ImportWorkspace {
         this.requestRender();
       }
     });
-    this.button(footerActions, `确认并开始导入（${summary.newCount} 条）`, {
+    const confirmButton = this.button(footerActions, gate.label, {
       icon: "download",
       cls: "zz-btn-sm zz-btn-primary",
-      disabled: pending > 0 || summary.newCount === 0 || Boolean(this.state.previewError) || this.state.busy,
+      disabled: !gate.allowed,
       onClick: () => this.startImport()
     });
+    if (!gate.allowed && gate.reason) confirmButton.title = gate.reason;
   }
 
   private renderBookMatching(shell: HTMLElement, summary: ImportPreviewSummary): void {
@@ -1484,8 +1512,16 @@ export class ImportWorkspace {
     const parseResult = this.state.parseResult;
     const summary = this.state.summary;
     if (!parseResult || !summary) return;
-    if (summary.pendingBooks > 0 || summary.newCount === 0 || this.state.previewError || this.state.busy) return;
     if (this.state.execState === "running") return;
+    const gate = evaluateImportConfirmation({
+      summary,
+      classified: this.state.classified,
+      groups: this.state.groups,
+      ledger: this.host.plugin.imports.getLedgerState(),
+      previewError: this.state.previewError,
+      busy: this.state.busy
+    });
+    if (!gate.allowed) return;
     this.cancelRequested = false;
     this.state.execState = "running";
     this.state.step = 4;
@@ -1493,8 +1529,8 @@ export class ImportWorkspace {
     this.state.lastResult = null;
     this.state.execProgress = {
       done: 0,
-      total: summary.newCount,
-      currentLabel: "准备写入 读书卡片/ …",
+      total: gate.newItemCount,
+      currentLabel: gate.action === "ledger-only" ? "正在写入账本确认结果…" : "准备写入 读书卡片/ …",
       recentLogs: []
     };
     this.lastProgressRenderAt = 0;
@@ -1587,7 +1623,7 @@ export class ImportWorkspace {
 
   private renderProgress(shell: HTMLElement): void {
     const progress = this.state.execProgress;
-    const pct = progress.total > 0 ? Math.round((progress.done / progress.total) * 100) : 0;
+    const pct = progress.total > 0 ? Math.round((progress.done / progress.total) * 100) : 100;
     const isRetry = Boolean(this.state.lastResult && this.state.lastResult.failedItems.length > 0);
     const card = shell.createDiv({ cls: "zz-imp-progress-card" });
     const head = card.createDiv({ cls: "zz-imp-progress-head" });
@@ -1688,7 +1724,9 @@ export class ImportWorkspace {
       ? `已取消剩余导入 · 已新建 ${result.createdCount} 条摘抄`
       : hasFail
         ? `导入完成（${result.failedItems.length} 条写入失败可重试）`
-        : `导入完成 · 新增 ${result.createdCount} 条摘抄${result.createdBooksCount > 0 ? `、${result.createdBooksCount} 本书籍` : ""}`;
+        : result.createdCount === 0
+          ? "已确认并写入账本 · 无新增摘抄"
+          : `导入完成 · 新增 ${result.createdCount} 条摘抄${result.createdBooksCount > 0 ? `、${result.createdBooksCount} 本书籍` : ""}`;
     const hero = shell.createDiv({ cls: "zz-imp-result-hero" });
     const left = hero.createDiv({ cls: "zz-imp-result-hero-left" });
     const iconBox = left.createDiv({ cls: `zz-imp-result-icon${hasFail || result.wasCancelled ? " is-warn" : ""}` });

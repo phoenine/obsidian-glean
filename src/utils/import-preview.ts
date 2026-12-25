@@ -17,7 +17,7 @@ import type {
   MatchBook
 } from "./import-types";
 import { countPendingBooks } from "./book-match";
-import { ignoredReasonLabel } from "./import-ledger";
+import { findBookMapping, ignoredReasonLabel } from "./import-ledger";
 import {
   formatFilenameTimestampLocal,
   normalizeQuoteForMatch,
@@ -300,4 +300,166 @@ export function buildInitialPerBookResults(
     else if (entry.bucket === "skipped") row.skippedInvalid += 1;
   }
   return rows;
+}
+
+/* =====================================================================
+   确认门闩（向导 UI 与 startImport 共用同一纯函数，避免门闩与执行逻辑分叉）
+   ===================================================================== */
+
+export type ImportConfirmAction = "blocked" | "import" | "ledger-only" | "noop";
+
+export interface ImportConfirmationGateInput {
+  summary: ImportPreviewSummary;
+  classified: readonly ClassifiedImportItem[];
+  groups: readonly ImportBookGroup[];
+  ledger: ImportState;
+  previewError?: string | null;
+  busy?: boolean;
+}
+
+export interface ImportConfirmationGate {
+  allowed: boolean;
+  action: ImportConfirmAction;
+  label: string;
+  reason?: string;
+  /** 预计新建的摘抄卡片数（queue 长度）。 */
+  newItemCount: number;
+  /** 需要写入账本 active 的基线匹配条目数。 */
+  baselineCount: number;
+  /** 需要写入/更新账本书目映射的组数。 */
+  mappingChangeCount: number;
+  /** 需要写入/移除记住跳过记录的组数。 */
+  skipChangeCount: number;
+  /** 无新卡时仍需落账的确认结果总数。 */
+  ledgerWorkCount: number;
+}
+
+/**
+ * 评估「确认」按钮是否可用及动作：
+ * - 有待确认书目 / 预览错误 / 处理中 → 禁用
+ * - 有预计新增卡片 → 允许导入（即使同时有基线/映射/跳过落账）
+ * - 无新增卡片，但存在基线匹配 active、书目映射、记住跳过等需要落账的确认结果
+ *   → 允许执行「确认并写入账本」（不被 newCount === 0 阻断）
+ * - 确实没有任何可写内容 → 禁用并提示没有可导入的变更
+ */
+export function evaluateImportConfirmation(input: ImportConfirmationGateInput): ImportConfirmationGate {
+  const newItemCount = input.classified.filter((entry) => entry.bucket === "new").length;
+  const baselineCount = input.classified.filter(
+    (entry) =>
+      entry.bucket === "imported"
+      && entry.baselineNew === true
+      && Boolean(entry.baselinePath)
+      && !input.ledger.items[entry.item.sourceId]
+  ).length;
+
+  let mappingChangeCount = 0;
+  let skipChangeCount = 0;
+  for (const group of input.groups) {
+    const mapping = findBookMapping(input.ledger, group.source, group.sourceBookId);
+    if (group.action === "existing" && group.targetBookKey.trim()) {
+      if (!mapping || mapping.bookKey !== group.targetBookKey.trim()) mappingChangeCount += 1;
+    } else if (
+      group.action === "new"
+      && group.createdBookKey
+      && group.newBookDraft.name.trim()
+      && (!mapping || mapping.bookKey !== group.createdBookKey)
+    ) {
+      mappingChangeCount += 1;
+    }
+    const desiredSkip = group.action === "skip" && group.rememberSkip && !group.isUnknownMeta;
+    const hasSkipMemo = input.ledger.skippedBooks.some(
+      (entry) => entry.source === group.source && entry.sourceBookId === group.sourceBookId
+    );
+    if (desiredSkip !== hasSkipMemo) skipChangeCount += 1;
+  }
+
+  const ledgerWorkCount = baselineCount + mappingChangeCount + skipChangeCount;
+  const pendingBooks = Math.max(input.summary.pendingBooks, countPendingBooks(input.groups));
+  const baseLabel = newItemCount > 0 ? `确认并开始导入（${newItemCount} 条）` : "确认并写入账本";
+
+  if (pendingBooks > 0) {
+    return {
+      allowed: false,
+      action: "blocked",
+      label: baseLabel,
+      reason: `还有 ${pendingBooks} 本书目待确认匹配`,
+      newItemCount,
+      baselineCount,
+      mappingChangeCount,
+      skipChangeCount,
+      ledgerWorkCount
+    };
+  }
+  if (input.previewError) {
+    return {
+      allowed: false,
+      action: "blocked",
+      label: baseLabel,
+      reason: input.previewError,
+      newItemCount,
+      baselineCount,
+      mappingChangeCount,
+      skipChangeCount,
+      ledgerWorkCount
+    };
+  }
+  if (input.busy) {
+    return {
+      allowed: false,
+      action: "blocked",
+      label: baseLabel,
+      reason: "正在处理中",
+      newItemCount,
+      baselineCount,
+      mappingChangeCount,
+      skipChangeCount,
+      ledgerWorkCount
+    };
+  }
+  if (newItemCount > 0) {
+    return {
+      allowed: true,
+      action: "import",
+      label: `确认并开始导入（${newItemCount} 条）`,
+      newItemCount,
+      baselineCount,
+      mappingChangeCount,
+      skipChangeCount,
+      ledgerWorkCount
+    };
+  }
+  if (ledgerWorkCount > 0) {
+    return {
+      allowed: true,
+      action: "ledger-only",
+      label: "确认并写入账本",
+      newItemCount: 0,
+      baselineCount,
+      mappingChangeCount,
+      skipChangeCount,
+      ledgerWorkCount
+    };
+  }
+  return {
+    allowed: false,
+    action: "noop",
+    label: "没有可导入的变更",
+    reason: "当前没有需要新建的摘抄或需要写入账本的确认结果",
+    newItemCount: 0,
+    baselineCount,
+    mappingChangeCount,
+    skipChangeCount,
+    ledgerWorkCount: 0
+  };
+}
+
+/** 无新增卡片时用于界面说明的账本待写入内容摘要。 */
+export function describeImportLedgerWork(
+  gate: Pick<ImportConfirmationGate, "baselineCount" | "mappingChangeCount" | "skipChangeCount">
+): string {
+  const parts: string[] = [];
+  if (gate.baselineCount > 0) parts.push(`基线匹配 ${gate.baselineCount} 条`);
+  if (gate.mappingChangeCount > 0) parts.push(`书目映射 ${gate.mappingChangeCount} 本`);
+  if (gate.skipChangeCount > 0) parts.push(`跳过设置 ${gate.skipChangeCount} 本`);
+  return parts.join("、");
 }

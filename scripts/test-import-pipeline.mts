@@ -22,6 +22,7 @@ import {
 } from "../src/services/apple-books-reader.ts";
 import { buildAppleAnnotationQuery, buildAppleLibraryQuery } from "../src/utils/apple-import.ts";
 import { formatFilenameTimestampLocal } from "../src/utils/import-normalize.ts";
+import { describeImportLedgerWork, evaluateImportConfirmation } from "../src/utils/import-preview.ts";
 import type { ImportBookGroup, ImportExecutionProgress, ImportParseResult } from "../src/utils/import-types.ts";
 import type { ZhaiZhaiSettings } from "../src/types.ts";
 
@@ -199,6 +200,13 @@ console.log("Kindle 端到端：导入 / 重试 / 本地编辑 / 删除不复活
   const preview2 = env.service.buildPreviewWithGroups(parseResult, groups);
   eq("解决书目匹配后待确认归零", preview2.summary.pendingBooks, 0);
   eq("解决书目匹配后预计新建 1 本书、3 条摘抄", [preview2.summary.newBooksCount, preview2.summary.newCount], [1, 3]);
+  const importGate = evaluateImportConfirmation({
+    summary: preview2.summary,
+    classified: preview2.classified,
+    groups,
+    ledger: env.service.getLedgerState()
+  });
+  check("确认门闩：有新卡时允许导入并使用「确认并开始导入（N 条）」文案", importGate.allowed && importGate.action === "import" && importGate.label === "确认并开始导入（3 条）");
   const plannedNewPaths = Object.values(preview2.plannedPaths);
   check("预览预计同秒冲突 -1 后缀", plannedNewPaths.some((p) => p.endsWith("文章摘要_2024-01-03-11-00-00.md")) && plannedNewPaths.some((p) => p.endsWith("文章摘要_2024-01-03-11-00-00-1.md")), plannedNewPaths.join(", "));
 
@@ -391,6 +399,181 @@ console.log("基线匹配已有卡片：唯一命中跳过 / 不唯一跳过");
   const activeBaseline = env.service.getLedgerState().items[uniqueItem.sourceId];
   check("基线匹配写入账本 active 并标记 baseline", activeBaseline?.baseline === true && activeBaseline?.cardPath === "读书卡片/手工卡片.md");
   check("已有手工卡片未被改写", (env.app.vault.contents.get("读书卡片/手工卡片.md") ?? "").includes("insight: 手工感悟保留"));
+}
+
+/* =====================================================================
+   3.5 确认门闩回归（P1）：newCount=0 时仍需允许落账，而不阻断基线/映射/记住跳过
+   ===================================================================== */
+console.log("确认门闩与账本写入（P1 回归）：baseline-only / 本地改写 / 记住跳过 / 待确认阻断");
+{
+  // ① baseline-only 首次导入：预计新增 0，但需要写 baseline active + 书目映射
+  const env = makeEnv({
+    "Books/《门闩之书》.md": bookNote({ name: "门闩之书", key: "GATEKEY", author: "门闩作者" }),
+    "读书卡片/已有卡.md": excerptNote({ bookKey: "GATEKEY", quote: "门闩已有摘抄", book: "门闩之书", insight: "手工感悟" })
+  });
+  await env.service.init();
+  const gateText = [
+    "门闩之书 (门闩作者)",
+    "- 您在位置 #1-2的标注 | 添加于 2024年6月1日 上午9:00:00",
+    "门闩已有摘抄",
+    "=========="
+  ].join("\n");
+  const gateParse = env.service.parseKindleFile("gate.txt", gateText);
+  const gatePreview = await env.service.prepareImport(gateParse);
+  const gateSourceItem = gateParse.items[0];
+  check("P1 前置：baseline-only 预览 newCount=0 且命中基线", gatePreview.summary.newCount === 0 && gatePreview.summary.importedCount === 1 && gatePreview.classified[0]?.baselineNew === true && gatePreview.classified[0]?.bucket === "imported");
+  eq("P1 前置：baseline-only 无待确认书目", gatePreview.summary.pendingBooks, 0);
+  const baselineGate = evaluateImportConfirmation({
+    summary: gatePreview.summary,
+    classified: gatePreview.classified,
+    groups: gatePreview.groups,
+    ledger: env.service.getLedgerState(),
+    previewError: null
+  });
+  check(
+    "① baseline-only 首次导入允许确认（确认并写入账本）",
+    baselineGate.allowed
+      && baselineGate.action === "ledger-only"
+      && baselineGate.label === "确认并写入账本"
+      && baselineGate.newItemCount === 0
+      && baselineGate.baselineCount === 1
+      && baselineGate.mappingChangeCount === 1
+      && baselineGate.ledgerWorkCount === 2,
+    JSON.stringify(baselineGate)
+  );
+  check("账本待写入摘要含基线匹配与书目映射", describeImportLedgerWork(baselineGate) === "基线匹配 1 条、书目映射 1 本", describeImportLedgerWork(baselineGate));
+
+  // 真实走门闩：仅当门闩允许才执行导入
+  let gateExecResult: Awaited<ReturnType<typeof env.service.executeImport>> | null = null;
+  if (baselineGate.allowed) {
+    gateExecResult = await env.service.executeImport({ parseResult: gateParse, groups: gatePreview.groups });
+  }
+  check("① 门闩允许后真实执行命令成功（无新增卡、无失败）", gateExecResult !== null && gateExecResult.createdCount === 0 && gateExecResult.failedItems.length === 0 && gateExecResult.skippedImported === 1);
+  const gateLedger = env.service.getLedgerState();
+  check(
+    "① 执行后账本写入 baseline active（含 cardPath/baseline 标记）",
+    gateLedger.items[gateSourceItem.sourceId]?.status === "active"
+      && gateLedger.items[gateSourceItem.sourceId]?.baseline === true
+      && gateLedger.items[gateSourceItem.sourceId]?.cardPath === "读书卡片/已有卡.md"
+  );
+  check(
+    "① 执行后账本写入 sourceBookId → book_key 映射",
+    gateLedger.bookMappings.some(
+      (mapping) => mapping.sourceBookId === gateSourceItem.sourceBookId && mapping.bookKey === "GATEKEY"
+    )
+  );
+  eq("① 执行后仍只有 1 张已有卡（不重复建卡）", countFiles(env, "读书卡片/"), 1);
+
+  // ② 随后本地修改该卡 quote 再导入：不得新建重复卡；且无更多可落账内容时门闩禁用
+  const editedGateCard = (env.app.vault.contents.get("读书卡片/已有卡.md") ?? "").replace(
+    "quote: 门闩已有摘抄",
+    "quote: 本地改写后的门闩摘抄"
+  );
+  env.app.vault.addFile("读书卡片/已有卡.md", editedGateCard);
+  const repeatGatePreview = await env.service.prepareImport(gateParse);
+  const repeatGate = evaluateImportConfirmation({
+    summary: repeatGatePreview.summary,
+    classified: repeatGatePreview.classified,
+    groups: repeatGatePreview.groups,
+    ledger: env.service.getLedgerState(),
+    previewError: null
+  });
+  check(
+    "② 本地改写 quote 再导入：账本 active 使其归入已导入跳过，newCount=0",
+    repeatGatePreview.summary.newCount === 0
+      && repeatGatePreview.summary.importedCount === 1
+      && repeatGatePreview.classified[0]?.bucket === "imported"
+      && repeatGatePreview.classified[0]?.baselineNew !== true
+  );
+  check("② 无新卡且无待落账确认时门闩禁用并提示无变更", !repeatGate.allowed && repeatGate.action === "noop" && repeatGate.label === "没有可导入的变更" && repeatGate.ledgerWorkCount === 0);
+  // 即使绕过 UI 直接调用服务，也只会跳过、不重复建卡
+  const forcedRepeat = await env.service.executeImport({ parseResult: gateParse, groups: repeatGatePreview.groups });
+  check("② 直接执行也不新建重复卡且保留本地改写", forcedRepeat.createdCount === 0 && countFiles(env, "读书卡片/") === 1 && env.app.vault.contents.get("读书卡片/已有卡.md") === editedGateCard);
+  check("② 账本 active 仍在且 sourceId 不变", env.service.getLedgerState().items[gateSourceItem.sourceId]?.cardPath === "读书卡片/已有卡.md");
+
+  // ③ 无新卡但勾选「记住跳过此书」：允许确认并落账 skippedBooks
+  const skipEnv = makeEnv({});
+  await skipEnv.service.init();
+  const skipText = [
+    "跳过之书 (跳过作者)",
+    "- 您在位置 #10-12的标注 | 添加于 2024年6月2日 上午10:00:00",
+    "跳过书的摘抄",
+    "=========="
+  ].join("\n");
+  const skipParse = skipEnv.service.parseKindleFile("skip.txt", skipText);
+  const skipPreview = await skipEnv.service.prepareImport(skipParse);
+  const skipGroups = skipPreview.groups.map((group) => ({
+    ...group,
+    action: "skip" as const,
+    targetBookKey: "",
+    rememberSkip: true
+  }));
+  const skipPreview2 = skipEnv.service.buildPreviewWithGroups(skipParse, skipGroups);
+  const skipGate = evaluateImportConfirmation({
+    summary: skipPreview2.summary,
+    classified: skipPreview2.classified,
+    groups: skipGroups,
+    ledger: skipEnv.service.getLedgerState(),
+    previewError: null
+  });
+  check(
+    "③ 无新卡但勾选记住跳过：允许确认并写入账本",
+    skipPreview2.summary.newCount === 0
+      && skipPreview2.summary.pendingBooks === 0
+      && skipGate.allowed
+      && skipGate.action === "ledger-only"
+      && skipGate.label === "确认并写入账本"
+      && skipGate.skipChangeCount === 1
+      && skipGate.baselineCount === 0
+      && skipGate.mappingChangeCount === 0,
+    JSON.stringify({ summary: skipPreview2.summary, gate: skipGate })
+  );
+  const skipExec = await skipEnv.service.executeImport({ parseResult: skipParse, groups: skipGroups });
+  eq("③ 执行后未新建卡片/书籍", [skipExec.createdCount, skipExec.createdBooksCount, countFiles(skipEnv, "读书卡片/"), bookList(skipEnv).length], [0, 0, 0, 0]);
+  const rememberedSkip = skipEnv.service.getLedgerState().skippedBooks.find(
+    (entry) => entry.sourceBookId === skipParse.items[0].sourceBookId
+  );
+  check("③ 账本写入记住跳过的 sourceBookId", Boolean(rememberedSkip) && rememberedSkip?.sourceTitle === "跳过之书" && rememberedSkip?.sourceAuthor === "跳过作者" && skipEnv.service.getLedgerState().skippedBooks.length === 1);
+  const skipPreviewAgain = await skipEnv.service.prepareImport(skipParse);
+  check(
+    "③ 再次导入自动按记住跳过处理（已持久化）",
+    skipPreviewAgain.groups[0]?.action === "skip"
+      && skipPreviewAgain.groups[0]?.matchOrigin === "remembered-skip"
+      && skipPreviewAgain.groups[0]?.rememberSkip === true
+  );
+
+  // ④ 有待确认书目时门闩仍禁用，服务层仍拒绝执行
+  const pendingEnv = makeEnv({});
+  await pendingEnv.service.init();
+  const pendingText = [
+    "待确认之书 (待确认作者)",
+    "- 您在位置 #1-2的标注 | 添加于 2024年6月3日 上午9:00:00",
+    "待确认书的摘抄",
+    "=========="
+  ].join("\n");
+  const pendingParse = pendingEnv.service.parseKindleFile("pending.txt", pendingText);
+  const pendingPreview = await pendingEnv.service.prepareImport(pendingParse);
+  const pendingGate = evaluateImportConfirmation({
+    summary: pendingPreview.summary,
+    classified: pendingPreview.classified,
+    groups: pendingPreview.groups,
+    ledger: pendingEnv.service.getLedgerState(),
+    previewError: null
+  });
+  check(
+    "④ 有待确认书目时门闩禁用并提示剩余数量",
+    pendingPreview.summary.pendingBooks === 1
+      && !pendingGate.allowed
+      && pendingGate.action === "blocked"
+      && pendingGate.reason?.includes("还有 1 本书目待确认匹配") === true
+  );
+  let pendingRejected = "";
+  try {
+    await pendingEnv.service.executeImport({ parseResult: pendingParse, groups: pendingPreview.groups });
+  } catch (error) {
+    pendingRejected = error instanceof Error ? error.message : String(error);
+  }
+  check("④ 服务层拒绝带待确认书目的执行且不写账本/不建卡", pendingRejected.includes("待确认") && countFiles(pendingEnv, "读书卡片/") === 0 && Object.keys(pendingEnv.service.getLedgerState().items).length === 0 && pendingEnv.service.getLedgerState().bookMappings.length === 0);
 }
 
 /* =====================================================================
