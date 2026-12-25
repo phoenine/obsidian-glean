@@ -167,7 +167,7 @@ function errorMessage(error: unknown): string {
 }
 
 const PERMISSION_GUIDE =
-  "1）点击「打开系统设置配置权限」：macOS 27.3+ 优先在系统设置中仅授权 Apple Books 受保护文件夹 / App；若系统未对 Obsidian 提供该选项，请在「隐私与安全性 → 完全磁盘访问权限」中开启/添加 Obsidian。2）授权后可能需要重启 Obsidian。3）回来后点击「重新检测/刷新权限」再读取。也可用下方「复制命令」在 Terminal 手动复制到 /tmp/zhaizhai-apple-books 后读取。";
+  "1）点击「打开系统设置配置权限」：macOS 27.3+ 优先在系统设置中仅授权 Apple Books 受保护文件夹 / App；若系统未对 Obsidian 提供该选项，请在「隐私与安全性 → 完全磁盘访问权限」中开启/添加 Obsidian。2）授权后可能需要重启 Obsidian。3）回来后点击「重新检测/刷新权限」再读取。也可切换到「手动读取（/tmp）」，点击「复制命令」在 Terminal 手动复制到 /tmp/zhaizhai-apple-books 后读取。";
 
 export function buildApplePermissionErrorResult(detail?: string, booksRunning = false): ImportParseResult {
   const checks: ImportCheck[] = [
@@ -204,19 +204,19 @@ export function buildAppleMissingErrorResult(
       status: "error",
       title: "未找到 Apple Books 数据",
       desc: detail
-        || `已检查 ${annotationDir ?? `~/${APPLE_DOCUMENTS_RELATIVE}/${APPLE_ANNOTATION_SUBDIR}`} 与 ${libraryDir ?? `~/${APPLE_DOCUMENTS_RELATIVE}/${APPLE_LIBRARY_SUBDIR}`}，未发现 AEAnnotation*.sqlite 与 BKLibrary*.sqlite。请确认本机 Apple Books 已打开过书籍并有本地划线/笔记，或改用下方手动复制命令 / 手动选择副本。`
+        || `已检查 ${annotationDir ?? `~/${APPLE_DOCUMENTS_RELATIVE}/${APPLE_ANNOTATION_SUBDIR}`} 与 ${libraryDir ?? `~/${APPLE_DOCUMENTS_RELATIVE}/${APPLE_LIBRARY_SUBDIR}`}，未发现 AEAnnotation*.sqlite 与 BKLibrary*.sqlite。请确认本机 Apple Books 已打开过书籍并有本地划线/笔记，或改用「手动读取（/tmp）」复制副本后读取。`
     },
     {
       status: "warn",
       title: "替代读取方式",
-      desc: "可点击下方「复制命令」在 Terminal 把数据库复制到 /tmp/zhaizhai-apple-books 后点击「读取 /tmp 中的数据库副本」，或展开「手动选择其他路径的副本文件 / 文件夹」选择已有副本。"
+      desc: "可切换到「手动读取（/tmp）」，点击「复制命令」在 Terminal 把数据库复制到 /tmp/zhaizhai-apple-books 后点击「读取 /tmp 中的数据库副本」。"
     }
   ];
   const result = buildAppleErrorResult({
     fileName: "Apple Books 原库（自动读取）",
     checks,
     validationError:
-      "未找到 Apple Books 数据：请确认本机 Apple Books 有本地划线/笔记，或改用下方手动复制命令 / 手动选择副本读取。"
+      "未找到 Apple Books 数据：请确认本机 Apple Books 有本地划线/笔记，或改用「手动读取（/tmp）」复制副本读取。"
   });
   result.appleAccessError = "missing";
   return result;
@@ -235,7 +235,7 @@ function buildAppleTmpMissingResult(tmpCopyDir: string, missingNames?: string[],
       {
         status: "warn",
         title: "手动复制命令提示",
-        desc: "先按 ⌘Q 完全退出 Apple Books，点击上方「复制命令」并在 Terminal 运行；若 Terminal 无权限，请在系统设置授权 Terminal，或改用自动读取 / 手动选择文件。"
+        desc: "先按 ⌘Q 完全退出 Apple Books，点击上方「复制命令」并在 Terminal 运行；若 Terminal 无权限，请在系统设置授权 Terminal，或改用自动读取。"
       }
     ],
     validationError: `未找到 ${tmpCopyDir}/ 中的有效数据库副本${missingNames && missingNames.length > 0 ? `（${missingText}）` : ""}，请先退出 Apple Books 并运行手动复制命令后重试。`
@@ -446,7 +446,7 @@ export async function readAppleBooksAutomatically(input: AutoReadAppleInput): Pr
   if (annotationRead.errorKind || libraryRead.errorKind) {
     const isMissing = annotationRead.errorKind === "missing" || libraryRead.errorKind === "missing";
     if (isMissing) {
-      const detail = `未找到 Apple Books 数据目录：已检查 ${annotationDir} 与 ${libraryDir}。请确认本机安装并打开过 Apple Books，或改用下方手动复制命令 / 手动选择副本。`;
+      const detail = `未找到 Apple Books 数据目录：已检查 ${annotationDir} 与 ${libraryDir}。请确认本机安装并打开过 Apple Books，或改用「手动读取（/tmp）」复制副本。`;
       return buildAppleMissingErrorResult(detail, annotationDir, libraryDir);
     }
     const detail = [annotationRead, libraryRead]
@@ -457,7 +457,7 @@ export async function readAppleBooksAutomatically(input: AutoReadAppleInput): Pr
       fileName: "Apple Books 原库（自动读取）",
       checks: [
         { status: "error", title: "读取 Apple Books 数据目录失败", desc: detail },
-        { status: "warn", title: "排查建议", desc: "请先退出 Apple Books 后重试；若仍失败，可改用下方手动复制命令或手动选择副本。" }
+        { status: "warn", title: "排查建议", desc: "请先退出 Apple Books 后重试；若仍失败，可改用「手动读取（/tmp）」复制副本。" }
       ],
       validationError: `读取 Apple Books 数据目录失败：${detail}`
     });
@@ -473,7 +473,7 @@ export async function readAppleBooksAutomatically(input: AutoReadAppleInput): Pr
   );
   if (!inspection.complete || !inspection.annotationPath || !inspection.libraryPath || !inspection.annotationName || !inspection.libraryName) {
     return buildAppleMissingErrorResult(
-      `未发现完整的 Apple Books 数据库：已检查 ${annotationDir} 与 ${libraryDir}，缺少 ${inspection.missing.join(" 与 ") || "AEAnnotation*.sqlite / BKLibrary*.sqlite"}。请确认 Apple Books 有本地书籍与划线后再试，或改用下方手动复制命令 / 手动选择副本。`,
+      `未发现完整的 Apple Books 数据库：已检查 ${annotationDir} 与 ${libraryDir}，缺少 ${inspection.missing.join(" 与 ") || "AEAnnotation*.sqlite / BKLibrary*.sqlite"}。请确认 Apple Books 有本地书籍与划线后再试，或改用「手动读取（/tmp）」复制副本。`,
       annotationDir,
       libraryDir
     );
@@ -524,8 +524,8 @@ export async function readAppleBooksAutomatically(input: AutoReadAppleInput): Pr
         status: "warn",
         title: booksRunning ? "检测到 Apple Books 正在运行" : "排查建议",
         desc: booksRunning
-          ? "请先按 ⌘Q 完全退出 Apple Books 后重试（不会自动结束进程）；也可使用下方手动复制命令或手动选择副本。"
-          : "可先退出 Apple Books 后重试，或使用下方手动复制命令 / 手动选择副本。"
+          ? "请先按 ⌘Q 完全退出 Apple Books 后重试（不会自动结束进程）；也可改用「手动读取（/tmp）」复制副本。"
+          : "可先退出 Apple Books 后重试，或改用「手动读取（/tmp）」复制副本。"
       }
     ];
     const result = buildAppleErrorResult({
@@ -564,7 +564,7 @@ export async function readAppleTmpCopy(input: ReadAppleTmpCopyInput): Promise<Im
       fileName: `${input.tmpCopyDir}/`,
       checks: [
         { status: "error", title: "读取 /tmp 副本目录失败", desc: dirRead.message || dirRead.errorKind },
-        { status: "warn", title: "排查建议", desc: "请确认 /tmp/zhaizhai-apple-books 可读，或改用自动读取 / 手动选择副本。" }
+        { status: "warn", title: "排查建议", desc: "请确认 /tmp/zhaizhai-apple-books 可读，或改用自动读取。" }
       ],
       validationError: `读取 /tmp 副本目录失败：${dirRead.message || dirRead.errorKind}`
     });
@@ -615,7 +615,7 @@ export async function readAppleTmpCopy(input: ReadAppleTmpCopyInput): Promise<Im
         title: booksRunning ? "检测到 Apple Books 正在运行" : "排查建议",
         desc: booksRunning
           ? "请先按 ⌘Q 完全退出 Apple Books，重新运行复制命令后再读取（不会自动结束进程）。"
-          : "请退出 Apple Books 后重新运行复制命令，或展开手动选择副本。"
+          : "请退出 Apple Books 后重新运行复制命令，或改用自动读取。"
       }
     ];
     const result = buildAppleErrorResult({

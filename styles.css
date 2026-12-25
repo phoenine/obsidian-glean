@@ -7378,8 +7378,12 @@
 }
 
 /* =====================================================================
-   P3 Apple Books Step 2 重设计：自动读取（需授权）+ 手动 /tmp 兜底
+   P3 Apple Books Step 2（简化版）：模式按钮 + 单一共享校验结果
    ===================================================================== */
+
+.zz-imp-apple-card {
+  gap: 11px;
+}
 
 .zz-imp-apple-lead {
   color: var(--zz-text-secondary);
@@ -7387,72 +7391,20 @@
   line-height: 1.65;
 }
 
-.zz-imp-apple-steps {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+.zz-imp-apple-mode-seg {
+  align-self: flex-start;
+  flex-wrap: wrap;
 }
 
-.zz-imp-apple-status-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 9px;
+.zz-imp-apple-mode-seg .zz-imp-seg-btn:disabled {
+  cursor: default;
+  opacity: 0.6;
 }
 
-.zz-imp-apple-status-card {
-  background: var(--zz-surface-card);
-  border: 1px solid var(--zz-border-soft);
-  border-radius: var(--zz-radius-sm);
+.zz-imp-apple-mode-body {
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-  padding: 10px 12px;
-}
-
-.zz-imp-apple-status-card.is-ok {
-  border-color: var(--zz-border);
-  background: var(--zz-accent-softer);
-}
-
-.zz-imp-apple-status-card.is-warn {
-  border-color: var(--zz-warn-border);
-  background: var(--zz-warn-softer);
-}
-
-.zz-imp-apple-status-card.is-danger {
-  border-color: var(--zz-danger-border);
-  background: var(--zz-danger-softer);
-}
-
-.zz-imp-apple-status-label {
-  color: var(--zz-muted);
-  font-size: 11px;
-  font-weight: 600;
-}
-
-.zz-imp-apple-status-value {
-  color: var(--zz-text);
-  font-size: 13px;
-  font-weight: 700;
-  line-height: 1.35;
-}
-
-.zz-imp-apple-status-card.is-ok .zz-imp-apple-status-value {
-  color: var(--zz-accent);
-}
-
-.zz-imp-apple-status-card.is-warn .zz-imp-apple-status-value {
-  color: var(--zz-warn);
-}
-
-.zz-imp-apple-status-card.is-danger .zz-imp-apple-status-value {
-  color: var(--zz-danger);
-}
-
-.zz-imp-apple-status-detail {
-  color: var(--zz-muted);
-  font-size: 11.5px;
-  line-height: 1.5;
-  word-break: break-word;
+  gap: 10px;
 }
 
 .zz-imp-apple-actions {
@@ -7480,27 +7432,191 @@
   word-break: break-all;
 }
 
-.zz-imp-apple-file-details {
-  padding: 9px 13px;
+/* 共享校验结果组件（自动 / 手动两条路径共用；一次只显示当前模式状态） */
+.zz-imp-validation-panel {
+  background: var(--zz-surface-card);
+  border: 1px solid var(--zz-border-soft);
+  border-radius: var(--zz-radius-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 13px;
 }
 
-.zz-imp-apple-file-details .zz-imp-apple-file-panel {
-  border: 0;
-  margin-top: 8px;
-  padding: 6px 0 0;
+.zz-imp-validation-head {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
-.zz-imp-apple-file-details .zz-imp-dropzone {
-  padding: 14px 12px;
+.zz-imp-validation-title {
+  align-items: center;
+  color: var(--zz-text);
+  display: inline-flex;
+  font-size: 12.5px;
+  font-weight: 700;
+  gap: 6px;
+}
+
+.zz-imp-validation-title svg {
+  color: var(--zz-accent);
+  height: 14px;
+  width: 14px;
+}
+
+.zz-imp-validation-head .zz-btn,
+.zz-imp-validation-loading {
+  margin-left: auto;
+}
+
+.zz-imp-validation-loading {
+  color: var(--zz-muted);
+  font-size: 11.5px;
+}
+
+.zz-imp-validation-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.zz-imp-validation-line {
+  align-items: flex-start;
+  color: var(--zz-text-secondary);
+  display: flex;
+  font-size: 12.5px;
+  gap: 8px;
+  line-height: 1.55;
+  padding: 1px 0;
+}
+
+.zz-imp-validation-line-icon {
+  display: inline-flex;
+  flex: 0 0 auto;
+  margin-top: 2px;
+}
+
+.zz-imp-validation-line-icon svg {
+  height: 14px;
+  width: 14px;
+}
+
+.zz-imp-validation-line-text {
+  min-width: 0;
+  word-break: break-word;
+}
+
+.zz-imp-validation-line.is-ok .zz-imp-validation-line-icon {
+  color: var(--zz-accent);
+}
+
+.zz-imp-validation-line.is-ok .zz-imp-validation-line-text {
+  color: var(--zz-text);
+  font-weight: 600;
+}
+
+.zz-imp-validation-line.is-warn .zz-imp-validation-line-icon {
+  color: var(--zz-warn);
+}
+
+.zz-imp-validation-line.is-warn .zz-imp-validation-line-text {
+  color: var(--zz-text-secondary);
+}
+
+.zz-imp-validation-line.is-danger .zz-imp-validation-line-icon {
+  color: var(--zz-danger);
+}
+
+.zz-imp-validation-line.is-danger .zz-imp-validation-line-text {
+  color: var(--zz-danger);
+  font-weight: 600;
+}
+
+.zz-imp-validation-line:not(.is-ok):not(.is-warn):not(.is-danger) .zz-imp-validation-line-icon {
+  color: var(--zz-muted);
+}
+
+.zz-imp-validation-details {
+  font-size: 11.5px;
+  padding: 7px 10px;
+}
+
+.zz-imp-validation-details-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.zz-imp-validation-detail-error {
+  color: var(--zz-danger);
+  font-family: var(--font-zz-mono);
+  font-size: 11px;
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+.zz-imp-validation-detail-row {
+  align-items: flex-start;
+  display: flex;
+  gap: 6px;
+}
+
+.zz-imp-validation-detail-icon {
+  color: var(--zz-muted);
+  display: inline-flex;
+  flex: 0 0 auto;
+  margin-top: 1px;
+}
+
+.zz-imp-validation-detail-row.is-ok .zz-imp-validation-detail-icon {
+  color: var(--zz-accent);
+}
+
+.zz-imp-validation-detail-row.is-warn .zz-imp-validation-detail-icon {
+  color: var(--zz-warn);
+}
+
+.zz-imp-validation-detail-row.is-error .zz-imp-validation-detail-icon {
+  color: var(--zz-danger);
+}
+
+.zz-imp-validation-detail-icon svg {
+  height: 12px;
+  width: 12px;
+}
+
+.zz-imp-validation-detail-content {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.zz-imp-validation-detail-title {
+  color: var(--zz-text-secondary);
+  font-weight: 650;
+}
+
+.zz-imp-validation-detail-desc {
+  color: var(--zz-muted);
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+.zz-imp-footer-actions-only {
+  justify-content: flex-end;
 }
 
 @container zz (max-width: 939px) {
-  .zz-imp-apple-steps {
-    grid-template-columns: 1fr;
+  .zz-imp-apple-mode-seg {
+    align-self: stretch;
+    width: 100%;
   }
 
-  .zz-imp-apple-status-grid {
-    grid-template-columns: 1fr;
+  .zz-imp-apple-mode-seg .zz-imp-seg-btn {
+    flex: 1 1 auto;
+    justify-content: center;
   }
 }
 

@@ -81,6 +81,7 @@ interface WorkspaceState {
   ledgerSearch: string;
   appleStatus: AppleAccessStatus | null;
   appleStatusLoading: boolean;
+  appleReadMode: "auto" | "manual";
 }
 
 function initialState(): WorkspaceState {
@@ -109,7 +110,8 @@ function initialState(): WorkspaceState {
     ledgerBookFilter: "all",
     ledgerSearch: "",
     appleStatus: null,
-    appleStatusLoading: false
+    appleStatusLoading: false,
+    appleReadMode: "auto"
   };
 }
 
@@ -480,6 +482,10 @@ export class ImportWorkspace {
       this.state.execState = "idle";
       this.state.lastResult = null;
       this.state.execError = null;
+      if (source === "apple") {
+        this.state.appleReadMode = "auto";
+        this.state.appleStatus = null;
+      }
     }
     if (source === "apple" && (changed || !this.state.appleStatus)) {
       void this.refreshAppleStatus();
@@ -645,7 +651,7 @@ export class ImportWorkspace {
     guides.forEach((guide, index) => this.renderGuideStep(steps, index + 1, guide.title, guide.desc));
   }
 
-  /* ============================ Apple Books Step 2 重设计 ============================ */
+  /* ============================ Apple Books Step 2（简化版） ============================ */
 
   private renderAppleStep2(
     shell: HTMLElement,
@@ -655,178 +661,40 @@ export class ImportWorkspace {
     canNext: boolean
   ): void {
     const busy = this.state.busy;
-    const status = this.state.appleStatus;
+    const mode = this.state.appleReadMode;
     const command = buildAppleManualCopyCommand();
-
-    // ---- 主方式：自动读取（需授权）
-    const autoPanel = shell.createDiv({ cls: "zz-imp-panel zz-imp-apple-auto-panel" });
-    const autoHead = autoPanel.createDiv({ cls: "zz-imp-panel-head" });
-    const autoTitle = autoHead.createDiv({ cls: "zz-imp-panel-title" });
-    this.icon(autoTitle, "book-copy");
-    autoTitle.createSpan({ text: "自动读取（需授权）" });
-    this.tagPill(autoHead, "推荐 · 只读临时副本 · 原库永不写入", "is-ok");
-    autoPanel.createDiv({
+    const card = shell.createDiv({ cls: "zz-imp-panel zz-imp-apple-card" });
+    const head = card.createDiv({ cls: "zz-imp-panel-head" });
+    const title = head.createDiv({ cls: "zz-imp-panel-title" });
+    this.icon(title, "book-copy");
+    title.createSpan({ text: "Apple Books 高亮导入（macOS · 仅 EPUB）" });
+    this.tagPill(head, "仅支持 EPUB 划线/笔记 · 原库不会被修改", "is-info");
+    card.createDiv({
       cls: "zz-imp-apple-lead",
-      text: "macOS 27.3+ 优先在「系统设置 → 隐私与安全性」中仅授权 Apple Books 受保护文件夹 / App；若系统未对 Obsidian 提供该选项，请在「完全磁盘访问权限」中允许 Obsidian。授权后可能需要重启 Obsidian。"
+      text: "仅处理 EPUB 划线与笔记，自动过滤 PDF 高亮 / 书签 / 阅读位置 / 已删除标注；原库只读不改、不触发下载或 DRM。"
     });
 
-    const steps = autoPanel.createDiv({ cls: "zz-imp-guide-steps zz-imp-apple-steps" });
-    this.renderGuideStep(
-      steps,
-      1,
-      "打开系统设置配置权限",
-      "点击下方「打开系统设置配置权限」：优先授予 Apple Books 受保护文件夹 / App 访问权限；若系统未提供该选项，在「完全磁盘访问权限」中开启/添加 Obsidian。"
-    );
-    this.renderGuideStep(
-      steps,
-      2,
-      "重启 Obsidian",
-      "修改系统权限后可能需要完全退出并重新打开 Obsidian 才能生效。"
-    );
-    this.renderGuideStep(
-      steps,
-      3,
-      "回来检测并读取",
-      "点击「重新检测/刷新权限」，再点「读取 Apple Books 数据」；插件只把原库与 -wal/-shm 复制到系统临时目录只读校验，用后清理。"
-    );
-
-    this.renderAppleAutoStatus(autoPanel, status, this.state.appleStatusLoading);
-
-    const autoActions = autoPanel.createDiv({ cls: "zz-imp-apple-actions" });
-    this.button(autoActions, busy ? "正在读取 Apple Books 数据…" : "读取 Apple Books 数据", {
-      icon: "download",
-      cls: "zz-btn-sm zz-btn-primary",
-      disabled: busy,
-      onClick: () => void this.loadAppleAuto()
+    const modeSeg = card.createDiv({
+      cls: "zz-imp-seg zz-imp-apple-mode-seg",
+      attr: { role: "tablist", "aria-label": "Apple Books 读取方式" }
     });
-    this.button(autoActions, "打开系统设置配置权限", {
-      icon: "settings",
-      cls: "zz-btn-sm",
-      onClick: () => void this.openAppleSettings()
-    });
-    this.button(
-      autoActions,
-      this.state.appleStatusLoading ? "检测中…" : "重新检测/刷新权限",
-      {
-        icon: "refresh-cw",
-        cls: "zz-btn-sm",
-        disabled: busy || this.state.appleStatusLoading,
-        onClick: () => void this.refreshAppleStatus()
-      }
-    );
+    this.renderAppleModeButton(modeSeg, "auto", "自动读取（需授权）", "book-copy");
+    this.renderAppleModeButton(modeSeg, "manual", "手动读取（/tmp）", "folder");
 
-    // ---- 手动兜底（无需授权，默认 /tmp）
-    const manualPanel = shell.createDiv({ cls: "zz-imp-panel zz-imp-apple-manual-panel" });
-    const manualHead = manualPanel.createDiv({ cls: "zz-imp-panel-head" });
-    const manualTitle = manualHead.createDiv({ cls: "zz-imp-panel-title" });
-    this.icon(manualTitle, "file-text");
-    manualTitle.createSpan({ text: "手动复制兜底（无需授权，默认 /tmp）" });
-    this.tagPill(manualHead, "退出 Apple Books 后执行", "is-info");
-    manualPanel.createDiv({
-      cls: "zz-imp-apple-lead",
-      text: `先按 ⌘Q 完全退出 Apple Books，再复制下面命令到 Terminal 运行：把 AEAnnotation*.sqlite 与 BKLibrary*.sqlite（含 -wal/-shm）复制到固定目录 ${APPLE_TMP_COPY_DIR}/。若 Terminal 没有权限，请在系统设置授权 Terminal，或改用上方自动读取 / 下方手动选择文件。`
+    if (mode === "auto") this.renderAppleAutoControls(card, busy);
+    else this.renderAppleManualControls(card, busy, command);
+
+    this.renderAppleValidationResult(card, {
+      mode,
+      busy,
+      parseResult,
+      checks,
+      errorMessage: validationError ?? this.state.previewError,
+      status: this.state.appleStatus,
+      statusLoading: this.state.appleStatusLoading
     });
 
-    const commandBox = manualPanel.createDiv({ cls: "zz-imp-command-box" });
-    commandBox.createEl("code", { text: command });
-
-    const manualActions = manualPanel.createDiv({ cls: "zz-imp-apple-actions" });
-    this.button(manualActions, "复制命令", {
-      icon: "copy",
-      cls: "zz-btn-sm",
-      onClick: () => this.copyText(command, "命令")
-    });
-    this.button(manualActions, busy ? "正在读取 /tmp 副本…" : "读取 /tmp 中的数据库副本", {
-      icon: "folder",
-      cls: "zz-btn-sm",
-      disabled: busy,
-      onClick: () => void this.loadAppleTmpCopy()
-    });
-
-    const tmpInfo = manualPanel.createDiv({
-      cls: `zz-imp-notice-bar${status?.tmpCopyReady ? "" : " is-warn"}`
-    });
-    this.icon(tmpInfo, status?.tmpCopyReady ? "check-circle" : "info");
-    tmpInfo.createDiv({
-      text: this.state.appleStatusLoading
-        ? `正在检测 ${APPLE_TMP_COPY_DIR}/ …`
-        : status?.tmpCopyDetail
-          || `尚未检测 ${APPLE_TMP_COPY_DIR}/；请先退出 Apple Books 并运行复制命令，或点击「重新检测/刷新权限」。`
-    });
-
-    // ---- 次级折叠入口：保留既有手动选择文件/文件夹能力
-    const details = shell.createEl("details", { cls: "zz-imp-details zz-imp-apple-file-details" });
-    details.createEl("summary", { text: "手动选择其他路径的副本文件 / 文件夹（保留既有能力）" });
-    this.renderAppleManualFilePanel(details);
-
-    // ---- 校验结果 / 错误态
-    const errorMessage = validationError ?? this.state.previewError;
-    if (busy || parseResult || checks.length > 0 || errorMessage) {
-      const resultPanel = shell.createDiv({ cls: "zz-imp-panel zz-imp-apple-result-panel" });
-      if (busy) {
-        const loading = resultPanel.createDiv({ cls: "zz-imp-notice-bar" });
-        this.icon(loading, "history");
-        loading.createDiv({ text: "正在读取 Apple Books 数据并校验副本（只读临时副本，原库不写入）…" });
-      }
-      if (parseResult || checks.length > 0) {
-        const checkHead = resultPanel.createDiv({ cls: "zz-imp-panel-head" });
-        checkHead.createSpan({ cls: "zz-imp-check-heading", text: "副本完整性与结构校验结果" });
-        if (parseResult) {
-          checkHead.createSpan({ cls: "zz-imp-check-meta", text: parseResult.fileMeta });
-        }
-        const list = resultPanel.createDiv({ cls: "zz-imp-check-list" });
-        for (const check of checks) {
-          const row = list.createDiv({ cls: `zz-imp-check-row is-${check.status}` });
-          const iconBox = row.createSpan({ cls: `zz-imp-check-icon is-${check.status}` });
-          setIcon(iconBox, check.status === "ok" ? "check" : check.status === "warn" ? "alert-triangle" : "x");
-          const body = row.createDiv({ cls: "zz-imp-check-body" });
-          body.createDiv({ cls: "zz-imp-check-title", text: check.title });
-          body.createDiv({ cls: "zz-imp-check-desc", text: check.desc });
-        }
-      }
-      if (errorMessage) {
-        const errorBar = resultPanel.createDiv({ cls: "zz-imp-notice-bar is-danger" });
-        this.icon(errorBar, "alert-triangle");
-        const body = errorBar.createDiv();
-        body.createEl("strong", { text: "无法继续：" });
-        body.createSpan({ text: errorMessage });
-        if (parseResult?.appleAccessError === "permission") {
-          const errorActions = resultPanel.createDiv({ cls: "zz-imp-apple-actions" });
-          this.button(errorActions, "打开系统设置配置权限", {
-            icon: "settings",
-            cls: "zz-btn-sm zz-btn-primary",
-            onClick: () => void this.openAppleSettings()
-          });
-          this.button(errorActions, "重新检测/刷新权限", {
-            icon: "refresh-cw",
-            cls: "zz-btn-sm",
-            disabled: this.state.appleStatusLoading,
-            onClick: () => void this.refreshAppleStatus()
-          });
-        }
-      }
-    }
-
-    // ---- 底部操作栏
-    const footer = shell.createDiv({ cls: "zz-imp-footer-bar" });
-    const statusRow = footer.createDiv({ cls: "zz-imp-footer-status" });
-    if (canNext) {
-      this.icon(statusRow, "check-circle");
-      const span = statusRow.createSpan();
-      span.appendText("校验通过，共识别 ");
-      span.createEl("strong", { text: String(parseResult?.books.length ?? 0) });
-      span.appendText(" 本书目、");
-      span.createEl("strong", { text: String((parseResult?.items.length ?? 0) + (parseResult?.skippedRecords.length ?? 0)) });
-      span.appendText(" 组记录，可进入预览与匹配。");
-    } else if (busy) {
-      statusRow.createSpan({ text: "正在读取与校验…" });
-    } else if (errorMessage) {
-      const danger = statusRow.createSpan({ cls: "zz-imp-danger-text" });
-      this.icon(danger, "alert-triangle", "zz-icon zz-imp-inline-icon");
-      danger.createSpan({ text: "校验未通过，请按上方提示处理后重新读取。" });
-    } else {
-      statusRow.createSpan({ text: "请先通过自动读取、/tmp 副本或手动选择读取 Apple Books 数据。" });
-    }
+    const footer = shell.createDiv({ cls: "zz-imp-footer-bar zz-imp-footer-actions-only" });
     const footerActions = footer.createDiv({ cls: "zz-imp-footer-actions" });
     this.button(footerActions, "上一步", {
       icon: "arrow-left",
@@ -845,140 +713,266 @@ export class ImportWorkspace {
     });
   }
 
-  private renderAppleAutoStatus(
+  private renderAppleModeButton(
     parent: HTMLElement,
-    status: AppleAccessStatus | null,
-    loading: boolean
-  ): void {
-    if (loading) {
-      const loadingBar = parent.createDiv({ cls: "zz-imp-notice-bar" });
-      this.icon(loadingBar, "history");
-      loadingBar.createDiv({ text: "正在检测系统授权、Apple Books 运行状态与 /tmp 副本…" });
-    }
-    const grid = parent.createDiv({ cls: "zz-imp-apple-status-grid" });
-    const sourceTone = !status
-      ? ""
-      : status.sourceStatus === "ok"
-        ? "is-ok"
-        : status.sourceStatus === "permission"
-          ? "is-danger"
-          : status.sourceStatus === "missing"
-            ? "is-warn"
-            : "is-danger";
-    const sourceValue = !status
-      ? "等待检测"
-      : status.sourceStatus === "ok"
-        ? "可读取"
-        : status.sourceStatus === "permission"
-          ? "权限未授予"
-          : status.sourceStatus === "missing"
-            ? "未找到 Apple Books 数据"
-            : "检测异常";
-    const sourceDetail = status
-      ? status.sourceDetail
-      : "点击「重新检测/刷新权限」查看当前授权与数据状态。";
-    this.renderAppleStatusCard(grid, "系统授权 / 数据状态", sourceValue, sourceDetail, sourceTone);
-    this.renderAppleStatusCard(
-      grid,
-      "Apple Books 进程",
-      !status ? "等待检测" : status.booksRunning ? "运行中" : "未运行",
-      !status
-        ? "读取时会自动检测是否正在运行；不会自动结束进程。"
-        : status.booksRunning
-          ? "建议先按 ⌘Q 完全退出后再读取；不会自动结束进程。"
-          : "未检测到 Apple Books 运行；如刚退出可点击「重新检测/刷新权限」。",
-      !status ? "" : status.booksRunning ? "is-warn" : "is-ok"
-    );
-    this.renderAppleStatusCard(
-      grid,
-      "/tmp 手动副本",
-      !status ? "等待检测" : status.tmpCopyReady ? "已发现副本" : "未发现",
-      status
-        ? status.tmpCopyDetail
-        : `默认目录 ${APPLE_TMP_COPY_DIR}/；运行复制命令后可一键读取。`,
-      !status ? "" : status.tmpCopyReady ? "is-ok" : "is-warn"
-    );
-    if (status?.booksRunning) {
-      const runningBar = parent.createDiv({ cls: "zz-imp-notice-bar is-warn" });
-      this.icon(runningBar, "alert-triangle");
-      const body = runningBar.createDiv();
-      body.createEl("strong", { text: "检测到 Apple Books 正在运行：" });
-      body.appendText("建议先按 ⌘Q 完全退出后再读取（不会自动结束进程）；退出后点击「读取 Apple Books 数据」重试即可。");
-    }
-  }
-
-  private renderAppleStatusCard(
-    parent: HTMLElement,
+    mode: "auto" | "manual",
     label: string,
-    value: string,
-    detail: string,
-    tone: string
+    icon: string
   ): void {
-    const card = parent.createDiv({ cls: `zz-imp-apple-status-card${tone ? ` ${tone}` : ""}` });
-    card.createSpan({ cls: "zz-imp-apple-status-label", text: label });
-    card.createSpan({ cls: "zz-imp-apple-status-value", text: value });
-    card.createDiv({ cls: "zz-imp-apple-status-detail", text: detail });
+    const btn = parent.createEl("button", {
+      cls: `zz-imp-seg-btn${this.state.appleReadMode === mode ? " is-active" : ""}`,
+      attr: { type: "button", role: "tab", "aria-selected": this.state.appleReadMode === mode ? "true" : "false" }
+    });
+    const iconSpan = btn.createSpan();
+    setIcon(iconSpan, icon);
+    btn.createSpan({ text: label });
+    btn.disabled = this.state.busy;
+    btn.addEventListener("click", () => this.switchAppleReadMode(mode));
   }
 
-  private renderAppleManualFilePanel(parent: HTMLElement): void {
-    const panel = parent.createDiv({ cls: "zz-imp-panel zz-imp-apple-file-panel" });
-    const head = panel.createDiv({ cls: "zz-imp-panel-head" });
-    const title = head.createDiv({ cls: "zz-imp-panel-title" });
-    this.icon(title, "folder");
-    title.createSpan({ text: "选择已复制的 Apple Books 副本文件 / 文件夹" });
-    this.tagPill(head, "只读解析所选副本", "is-ok");
+  private renderAppleAutoControls(parent: HTMLElement, busy: boolean): void {
+    const body = parent.createDiv({ cls: "zz-imp-apple-mode-body" });
+    body.createDiv({
+      cls: "zz-imp-apple-lead",
+      text: "优先在系统设置中仅授权 Apple Books 受保护文件夹 / App；若系统未对 Obsidian 提供该选项，请在「完全磁盘访问权限」中允许 Obsidian，授权后可能需重启 Obsidian。"
+    });
+    const actions = body.createDiv({ cls: "zz-imp-apple-actions" });
+    this.button(actions, busy ? "正在读取 Apple Books 数据…" : "读取 Apple Books 数据", {
+      icon: "download",
+      cls: "zz-btn-sm zz-btn-primary",
+      disabled: busy,
+      onClick: () => void this.loadAppleAuto()
+    });
+    this.button(actions, "打开系统设置配置权限", {
+      icon: "settings",
+      cls: "zz-btn-sm",
+      onClick: () => void this.openAppleSettings()
+    });
+  }
 
-    const dropzone = panel.createDiv({ cls: "zz-imp-dropzone" });
-    const dzIcon = dropzone.createDiv({ cls: "zz-imp-dropzone-icon" });
-    setIcon(dzIcon, "upload");
-    dropzone.createDiv({
-      cls: "zz-imp-dropzone-title",
-      text: "选择包含 AEAnnotation*.sqlite 与 BKLibrary*.sqlite 的副本文件夹"
+  private renderAppleManualControls(parent: HTMLElement, busy: boolean, command: string): void {
+    const body = parent.createDiv({ cls: "zz-imp-apple-mode-body" });
+    body.createDiv({
+      cls: "zz-imp-apple-lead",
+      text: `先按 ⌘Q 退出 Apple Books，在 Terminal 运行下面命令复制到 ${APPLE_TMP_COPY_DIR}（含 -wal/-shm）；若 Terminal 无权限，请在系统设置中授权 Terminal，或改用自动读取。`
     });
-    dropzone.createDiv({
-      cls: "zz-imp-dropzone-sub",
-      text: "支持选择副本文件夹或多选 .sqlite / -wal / -shm 文件（只读解析，绝不修改原副本；系统原库路径会被明确拒绝）"
-    });
-    const actions = dropzone.createDiv({ cls: "zz-imp-dropzone-actions" });
-    const fileInput = actions.createEl("input", {
-      attr: { type: "file", multiple: "true", accept: ".sqlite,.sqlite-wal,.sqlite-shm,.db" }
-    });
-    fileInput.style.display = "none";
-    this.button(actions, "选择副本文件", {
-      icon: "folder",
+    const commandBox = body.createDiv({ cls: "zz-imp-command-box" });
+    commandBox.createEl("code", { text: command });
+    const actions = body.createDiv({ cls: "zz-imp-apple-actions" });
+    this.button(actions, "复制命令", {
+      icon: "copy",
       cls: "zz-btn-sm",
-      disabled: this.state.busy,
-      onClick: () => fileInput.click()
+      onClick: () => this.copyText(command, "命令")
     });
-    fileInput.addEventListener("change", () => {
-      const files = Array.from(fileInput.files ?? []);
-      if (files.length > 0) void this.loadAppleFiles(files);
-    });
-    const folderInput = actions.createEl("input", {
-      attr: { type: "file", multiple: "true", webkitdirectory: "" }
-    });
-    folderInput.style.display = "none";
-    this.button(actions, "选择副本文件夹", {
+    this.button(actions, busy ? "正在读取 /tmp 副本…" : "读取 /tmp 中的数据库副本", {
       icon: "folder",
-      cls: "zz-btn-sm",
-      disabled: this.state.busy,
-      onClick: () => folderInput.click()
+      cls: "zz-btn-sm zz-btn-primary",
+      disabled: busy,
+      onClick: () => void this.loadAppleTmpCopy()
     });
-    folderInput.addEventListener("change", () => {
-      const files = Array.from(folderInput.files ?? []);
-      if (files.length > 0) void this.loadAppleFiles(files);
-    });
-    dropzone.addEventListener("dragover", (event) => {
-      event.preventDefault();
-      dropzone.addClass("is-dragover");
-    });
-    dropzone.addEventListener("dragleave", () => dropzone.removeClass("is-dragover"));
-    dropzone.addEventListener("drop", (event) => {
-      event.preventDefault();
-      dropzone.removeClass("is-dragover");
-      const files = Array.from(event.dataTransfer?.files ?? []);
-      if (files.length > 0) void this.loadAppleFiles(files);
-    });
+  }
+
+  private renderAppleValidationResult(
+    parent: HTMLElement,
+    input: {
+      mode: "auto" | "manual";
+      busy: boolean;
+      parseResult: ImportParseResult | null;
+      checks: ImportCheck[];
+      errorMessage: string | null;
+      status: AppleAccessStatus | null;
+      statusLoading: boolean;
+    }
+  ): void {
+    const box = parent.createDiv({ cls: "zz-imp-validation-panel" });
+    const head = box.createDiv({ cls: "zz-imp-validation-head" });
+    const title = head.createDiv({ cls: "zz-imp-validation-title" });
+    this.icon(title, "shield-check");
+    title.createSpan({ text: "校验结果" });
+    this.tagPill(head, input.mode === "auto" ? "自动读取" : "手动读取 · /tmp", input.mode === "auto" ? "is-info" : "");
+    const showRefresh = input.mode === "auto"
+      && !input.busy
+      && !input.statusLoading
+      && (!input.parseResult || Boolean(input.parseResult.validationError));
+    if (showRefresh) {
+      this.button(head, "重新检测/刷新权限", {
+        icon: "refresh-cw",
+        cls: "zz-btn-sm",
+        onClick: () => void this.refreshAppleStatus()
+      });
+    }
+    const body = box.createDiv({ cls: "zz-imp-validation-body" });
+
+    if (input.busy) {
+      this.renderAppleValidationLine(body, "history", "", "正在读取并校验 Apple Books 数据…");
+      return;
+    }
+
+    if (input.parseResult) {
+      const result = input.parseResult;
+      if (result.validationError) {
+        const view = this.appleValidationErrorView(result, input.mode, input.errorMessage);
+        this.renderAppleValidationLine(body, "alert-triangle", "is-danger", view.text);
+        this.renderAppleValidationDetails(body, result.checks, result.validationError);
+        return;
+      }
+      const summary = result.summary;
+      this.renderAppleValidationLine(
+        body,
+        "check-circle",
+        "is-ok",
+        `校验通过：有效 ${summary.validCount} 条，跳过 ${summary.skippedCount} 条，共 ${result.books.length} 本书目。`
+      );
+      for (const warning of collectAppleVisibleWarnings(result.checks)) {
+        this.renderAppleValidationLine(body, "alert-triangle", "is-warn", `${warning.title}：${warning.desc}`);
+      }
+      this.renderAppleValidationDetails(body, result.checks, result.validationError);
+      return;
+    }
+
+    if (input.errorMessage) {
+      this.renderAppleValidationLine(body, "alert-triangle", "is-danger", this.compactAppleErrorText(input.errorMessage));
+      this.renderAppleValidationDetails(body, input.checks, input.errorMessage);
+      return;
+    }
+
+    if (input.statusLoading) {
+      this.renderAppleValidationLine(
+        body,
+        "history",
+        "",
+        input.mode === "auto" ? "正在检测系统授权与 Apple Books 数据状态…" : `正在检测 ${APPLE_TMP_COPY_DIR}/ 中的副本…`
+      );
+      return;
+    }
+
+    const status = input.status;
+    if (input.mode === "auto") {
+      if (!status) {
+        this.renderAppleValidationLine(body, "info", "", "点击「读取 Apple Books 数据」开始校验。");
+        return;
+      }
+      if (status.booksRunning) {
+        this.renderAppleValidationLine(body, "alert-triangle", "is-warn", "检测到 Apple Books 正在运行：建议先按 ⌘Q 完全退出后再读取（不会自动结束进程）。");
+      }
+      if (status.sourceStatus === "permission") {
+        this.renderAppleValidationLine(body, "alert-triangle", "is-danger", "权限未授予：点击上方「打开系统设置配置权限」授权 Obsidian 后重启，再点「重新检测/刷新权限」。");
+      } else if (status.sourceStatus === "missing") {
+        this.renderAppleValidationLine(body, "alert-triangle", "is-warn", "未找到 Apple Books 数据：请确认本机 Apple Books 有本地划线/笔记，或切换到「手动读取（/tmp）」。");
+      } else if (status.sourceStatus === "ok") {
+        this.renderAppleValidationLine(body, "check-circle", "is-ok", "已检测到 Apple Books 数据，点击「读取 Apple Books 数据」开始只读校验（原库不会被修改）。");
+      } else {
+        this.renderAppleValidationLine(body, "alert-triangle", "is-danger", "检测状态异常：请稍后点击「重新检测/刷新权限」重试。");
+      }
+      return;
+    }
+
+    if (!status) {
+      this.renderAppleValidationLine(body, "info", "", "运行上方命令复制副本后，点击「读取 /tmp 中的数据库副本」开始校验。");
+      return;
+    }
+    if (status.booksRunning) {
+      this.renderAppleValidationLine(body, "alert-triangle", "is-warn", "检测到 Apple Books 正在运行：建议先按 ⌘Q 完全退出后再复制或读取（不会自动结束进程）。");
+    }
+    if (status.tmpCopyReady) {
+      this.renderAppleValidationLine(body, "check-circle", "is-ok", `已检测到 ${APPLE_TMP_COPY_DIR}/ 中的副本，点击「读取 /tmp 中的数据库副本」开始校验。`);
+    } else {
+      this.renderAppleValidationLine(body, "info", "is-warn", `尚未在 ${APPLE_TMP_COPY_DIR}/ 发现有效副本：请先退出 Apple Books 并在 Terminal 运行上方命令。`);
+    }
+  }
+
+  private appleValidationErrorView(
+    result: ImportParseResult,
+    mode: "auto" | "manual",
+    errorMessage: string | null
+  ): { text: string } {
+    const kind = result.appleAccessError;
+    if (kind === "permission") {
+      return {
+        text: "权限未授予：请在系统设置中允许 Obsidian 读取 Apple Books 数据（Apple Books 受保护文件夹 / App 或完全磁盘访问权限），必要时重启 Obsidian 后再点「读取 Apple Books 数据」。"
+      };
+    }
+    if (kind === "missing") {
+      return {
+        text: mode === "auto"
+          ? "未找到 Apple Books 数据：请确认本机 Apple Books 有本地划线/笔记，或切换到「手动读取（/tmp）」复制副本后读取。"
+          : `未找到 ${APPLE_TMP_COPY_DIR}/ 中的有效副本：请先按 ⌘Q 退出 Apple Books，在 Terminal 运行上方命令后重试。`
+      };
+    }
+    if (kind === "books-running") {
+      return { text: "检测到 Apple Books 正在运行：请先按 ⌘Q 完全退出 Apple Books 后重试（不会自动结束进程）。" };
+    }
+    if (kind === "corrupt") {
+      return { text: "数据库校验未通过：请先按 ⌘Q 完全退出 Apple Books 后重试；若仍失败，请切换到「手动读取（/tmp）」重新复制副本。" };
+    }
+    return { text: this.compactAppleErrorText(result.validationError ?? errorMessage ?? "读取或校验失败，请重试。") };
+  }
+
+  private compactAppleErrorText(raw: string): string {
+    const text = raw.replace(/\s+/g, " ").trim();
+    if (/结构不兼容|schema/i.test(text)) {
+      return "副本数据库结构不兼容：请确认副本来自 Apple Books 的 AEAnnotation 与 BKLibrary 数据库，或重新复制后再试。";
+    }
+    if (/完整性校验|quick_check|malformed|not a database/i.test(text)) {
+      return "数据库校验未通过：请先按 ⌘Q 完全退出 Apple Books 后重试；若仍失败，请重新复制副本或切换读取方式。";
+    }
+    if (/未读取到任何标注/.test(text)) {
+      return "副本中未读取到任何划线或笔记：请确认 Apple Books 中有本地标注后再试。";
+    }
+    if (/权限|permission|EACCES|EPERM|unable to open/i.test(text)) {
+      return "权限未授予：请在系统设置中允许 Obsidian 读取 Apple Books 数据后重启重试。";
+    }
+    if (/未找到|not found|ENOENT/i.test(text)) {
+      return "未找到 Apple Books 数据或副本，请确认来源后重试。";
+    }
+    return text.length > 120 ? `${text.slice(0, 120)}…` : text;
+  }
+
+  private renderAppleValidationLine(
+    parent: HTMLElement,
+    icon: string,
+    tone: "" | "is-ok" | "is-warn" | "is-danger",
+    text: string
+  ): void {
+    const row = parent.createDiv({ cls: `zz-imp-validation-line${tone ? ` ${tone}` : ""}` });
+    const iconBox = row.createSpan({ cls: "zz-imp-validation-line-icon" });
+    setIcon(iconBox, icon);
+    row.createSpan({ cls: "zz-imp-validation-line-text", text });
+  }
+
+  private renderAppleValidationDetails(
+    parent: HTMLElement,
+    checks: ImportCheck[],
+    rawError: string | null
+  ): void {
+    if (checks.length === 0 && !rawError) return;
+    const details = parent.createEl("details", { cls: "zz-imp-details zz-imp-validation-details" });
+    details.createEl("summary", { text: "查看技术校验明细" });
+    const body = details.createDiv({ cls: "zz-imp-validation-details-body" });
+    if (rawError) body.createDiv({ cls: "zz-imp-validation-detail-error", text: rawError });
+    for (const check of checks) {
+      const row = body.createDiv({ cls: `zz-imp-validation-detail-row is-${check.status}` });
+      const iconBox = row.createSpan({ cls: "zz-imp-validation-detail-icon" });
+      setIcon(iconBox, check.status === "ok" ? "check" : check.status === "warn" ? "alert-triangle" : "x");
+      const content = row.createDiv({ cls: "zz-imp-validation-detail-content" });
+      content.createDiv({ cls: "zz-imp-validation-detail-title", text: check.title });
+      content.createDiv({ cls: "zz-imp-validation-detail-desc", text: check.desc });
+    }
+  }
+
+  private switchAppleReadMode(mode: "auto" | "manual"): void {
+    if (this.state.busy || this.state.appleReadMode === mode) return;
+    this.state.appleReadMode = mode;
+    this.state.parseResult = null;
+    this.state.validationChecks = [];
+    this.state.validationError = null;
+    this.state.previewError = null;
+    this.state.groups = [];
+    this.state.classified = [];
+    this.state.summary = null;
+    this.state.plannedPaths = {};
+    this.requestRender();
+    void this.refreshAppleStatus();
   }
 
   private async refreshAppleStatus(): Promise<void> {
@@ -987,6 +981,12 @@ export class ImportWorkspace {
     this.requestRender();
     try {
       this.state.appleStatus = await this.host.plugin.imports.inspectAppleAccessStatus();
+      if (this.state.parseResult?.validationError) {
+        this.state.parseResult = null;
+        this.state.validationChecks = [];
+        this.state.validationError = null;
+        this.state.previewError = null;
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.state.appleStatus = {
@@ -1126,31 +1126,6 @@ export class ImportWorkspace {
         { status: "error", title: "读取本地文件失败", desc: message }
       ];
       this.state.validationError = `无法读取文件：${message}`;
-    } finally {
-      this.state.busy = false;
-      this.requestRender();
-    }
-  }
-
-  private async loadAppleFiles(files: File[]): Promise<void> {
-    if (this.state.busy) return;
-    this.state.busy = true;
-    this.state.parseResult = null;
-    this.state.validationChecks = [];
-    this.state.validationError = null;
-    this.state.previewError = null;
-    this.requestRender();
-    try {
-      const selected = files.map((file) => ({
-        name: file.name,
-        path: resolveLocalFilePath(file)
-      }));
-      const result = await this.host.plugin.imports.loadAppleSelection(selected);
-      this.applyLoadedResult(result);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      this.state.validationChecks = [{ status: "error", title: "读取 Apple Books 副本失败", desc: message }];
-      this.state.validationError = `无法读取副本：${message}`;
     } finally {
       this.state.busy = false;
       this.requestRender();
@@ -2456,19 +2431,15 @@ function formatIgnoredTime(value: string): string {
   return `${date.getFullYear()}/${pad(date.getMonth() + 1)}/${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-function resolveLocalFilePath(file: File): string | null {
-  const direct = (file as File & { path?: unknown }).path;
-  if (typeof direct === "string" && direct.trim()) return direct;
-  try {
-    if (typeof require === "function") {
-      const electron = require("electron") as {
-        webUtils?: { getPathForFile?: (target: File) => string };
-      } | undefined;
-      const path = electron?.webUtils?.getPathForFile?.(file);
-      if (typeof path === "string" && path.trim()) return path;
-    }
-  } catch {
-    // Electron webUtils 不可用时回退提示用户
+function collectAppleVisibleWarnings(checks: readonly ImportCheck[]): ImportCheck[] {
+  const seen = new Set<string>();
+  const result: ImportCheck[] = [];
+  for (const check of checks) {
+    if (check.status !== "warn") continue;
+    if (check.title === "范围与完整性说明") continue;
+    if (seen.has(check.title)) continue;
+    seen.add(check.title);
+    result.push(check);
   }
-  return null;
+  return result;
 }

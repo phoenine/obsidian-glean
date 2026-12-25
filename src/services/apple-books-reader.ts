@@ -147,7 +147,7 @@ export async function stageAppleBooksCopy(files: readonly SelectedLocalFile[]): 
   }
   for (const file of filtered) {
     if (!file.path) {
-      throw new Error(`无法获取所选文件「${file.name}」的本地路径：请在 macOS 桌面端通过「选择副本文件 / 文件夹」重新选择副本。`);
+      throw new Error(`无法获取所选文件「${file.name}」的本地路径：请在 macOS 桌面端使用自动读取或 /tmp 读取路径，或通过桌面选择器重新选择副本。`);
     }
     if (isAppleOriginalLibraryPath(file.path)) {
       throw new Error("检测到选中了 Apple Books 系统原库路径：请先按指引复制副本到临时文件夹，再只读选择副本；自动读取请使用上方「读取 Apple Books 数据」授权路径。");
