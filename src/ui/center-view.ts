@@ -3089,7 +3089,7 @@ export class ZhaiZhaiView extends ItemView {
   private updateStatsProgressText(): void {
     const state = this.statsProgressState;
     if (!state) return;
-    const text = `正在读取摘抄正文 ${state.done} / ${state.total} 条…`;
+    const text = `正在读取摘抄正文（已读取 ${state.done} 条）…`;
     const progress = this.containerEl.querySelector<HTMLElement>("[data-zz-stats-thinking-progress]");
     if (progress) progress.textContent = text;
     const kpiSub = this.containerEl.querySelector<HTMLElement>("[data-zz-stats-kpi-thinking-sub]");
@@ -3339,23 +3339,22 @@ export class ZhaiZhaiView extends ItemView {
 
     const thinkingCard = this.createKpiCard(grid, "思考卡完成率", "brain", "", "");
     if (notesInfo.pendingCount > 0) {
-      const loadingTotal = Math.max(0, stats.totalEx - notesInfo.errorCount);
       thinkingCard.valueEl.setText("…");
       thinkingCard.unitEl.setText("读取正文中");
       thinkingCard.sub.createSpan({
-        text: `正在读取摘抄正文 ${notesInfo.loadedCount} / ${loadingTotal} 条…`,
+        text: `正在读取摘抄正文（已读取 ${notesInfo.loadedCount} 条）…`,
         attr: { "data-zz-stats-kpi-thinking-sub": "" }
       });
     } else {
       thinkingCard.valueEl.setText(`${stats.thinkingRate}%`);
-      thinkingCard.unitEl.setText(`${stats.thinkingAnyCount} / ${stats.totalEx}`);
+      thinkingCard.unitEl.setText("");
       const subText = stats.reviewedCount > 0
         ? stats.avgCoachScore !== null
           ? `教练点评 ${stats.reviewedCount} 条 · 均分 ${stats.avgCoachScore}★`
           : `教练点评 ${stats.reviewedCount} 条 · 暂无星级`
         : "暂无 AI 教练点评记录";
       thinkingCard.sub.createSpan({ text: subText });
-      const fullTip = `思考卡：至少填 1 步 ${stats.thinkingAnyCount} 条（${stats.thinkingRate}%）· 六步全填 ${stats.thinkingFullCount} 条 · 部分填写 ${stats.thinkingPartialCount} 条`
+      const fullTip = `思考卡：至少填 1 步完成率 ${stats.thinkingRate}% · 六步全填 ${stats.thinkingFullCount} 条 · 部分填写 ${stats.thinkingPartialCount} 条`
         + (stats.reviewedCount > 0
           ? ` · 教练点评 ${stats.reviewedCount} 条${stats.avgCoachScore !== null ? ` · 均分 ${stats.avgCoachScore}★` : ""}`
           : " · 暂无 AI 教练点评记录");
@@ -4030,9 +4029,8 @@ export class ZhaiZhaiView extends ItemView {
       loadingVal2.createSpan({ cls: "zz-think-mini-sub", text: "读取正文中" });
       loadingBox2.createSpan({ cls: "zz-think-mini-sub", text: "暂未生成教练点评" });
       const placeholder = parent.createDiv({ cls: "zz-inline-empty zz-stats-placeholder" });
-      const loadingTotal = Math.max(0, stats.totalEx - notesInfo.errorCount);
       const progressText = placeholder.createSpan({
-        text: `正在读取摘抄正文 ${notesInfo.loadedCount} / ${loadingTotal} 条…`
+        text: `正在读取摘抄正文（已读取 ${notesInfo.loadedCount} 条）…`
       });
       progressText.setAttribute("data-zz-stats-thinking-progress", "");
       return;
@@ -4043,7 +4041,6 @@ export class ZhaiZhaiView extends ItemView {
     box1.createSpan({ cls: "zz-think-mini-label", text: "思考卡完成率（至少填 1 步）" });
     const val1 = box1.createDiv({ cls: "zz-think-mini-val" });
     val1.createEl("strong", { text: `${stats.thinkingRate}%` });
-    val1.createSpan({ cls: "zz-think-mini-sub", text: `${stats.thinkingAnyCount} / ${stats.totalEx} 条` });
     box1.createSpan({
       cls: "zz-think-mini-sub",
       text: `六步全填 ${stats.thinkingFullCount} 条 · 部分填写 ${stats.thinkingPartialCount} 条`
@@ -4073,7 +4070,7 @@ export class ZhaiZhaiView extends ItemView {
     for (const field of THINKING_FIELDS) {
       const count = stats.stepFilledCounts[field.key] ?? 0;
       const pct = stats.totalEx > 0 ? Math.round((count / stats.totalEx) * 100) : 0;
-      const stepTip = `${field.label}（${field.title}）：${count} / ${stats.totalEx} 条已填写（${pct}%）`;
+      const stepTip = `${field.label}（${field.title}）：已填写 ${pct}%（${count} 条）`;
       const row = stepsList.createDiv({
         cls: "zz-hbar-row is-static zz-think-step-row",
         attr: { tabindex: "0", "aria-label": stepTip }
