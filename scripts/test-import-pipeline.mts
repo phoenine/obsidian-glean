@@ -2801,6 +2801,88 @@ console.log("五轮复核回归：普通括号后缀强匹配与歧义卷号保�
   }
 }
 
+/* =====================================================================
+   12. 六轮窄范围复核：方向卷次与套装/范围表达拦截，普通后缀不退回
+   ===================================================================== */
+console.log("六轮复核回归：卷上/册上/1-2/上中下 待确认拦截与正例保持");
+{
+  const directionRangeCases: Array<[string, string]> = [
+    ["长篇连载（卷上）", "长篇连载"],
+    ["长篇连载（卷中）", "长篇连载"],
+    ["长篇连载（卷下）", "长篇连载"],
+    ["长篇连载（册上）", "长篇连载"],
+    ["长篇连载（1-2）", "长篇连载"],
+    ["长篇连载（上中下）", "长篇连载"],
+    ["长篇连载（上、中、下）", "长篇连载"],
+    ["长篇连载（1~2）", "长篇连载"],
+    ["长篇连载（一-二）", "长篇连载"],
+    ["长篇连载（一至二）", "长篇连载"],
+    ["长篇连载（1-2）", "长篇连载（1-2）"],
+    ["长篇连载（上中下）", "长篇连载（上中下）"]
+  ];
+  for (const [index, [sourceTitle, shelfName]] of directionRangeCases.entries()) {
+    const bookKey = `DIRKEY${index}`;
+    const env = makeEnv({
+      [`Books/《${shelfName}》.md`]: bookNote({ name: shelfName, key: bookKey, author: "余华" })
+    });
+    await env.service.init();
+    const text = [
+      `${sourceTitle} (张译)`,
+      "- 您在位置 #1-2的标注 | 添加于 2024年11月1日 上午9:00:00",
+      `方向范围卷次 ${index} 摘抄`,
+      "=========="
+    ].join("\n");
+    const parse = env.service.parseKindleFile(`direction-range-${index}.txt`, new TextEncoder().encode(text));
+    const preview = await env.service.prepareImport(parse);
+    const group = preview.groups[0];
+    const liveBooks = env.books.listBooks();
+    const matchingGate = evaluateMatchingNextGate({
+      groups: preview.groups,
+      summaryPendingBooks: preview.summary.pendingBooks,
+      books: liveBooks
+    });
+    const confirmGate = evaluateImportConfirmation({
+      summary: preview.summary,
+      classified: preview.classified,
+      groups: preview.groups,
+      ledger: env.service.getLedgerState(),
+      books: liveBooks
+    });
+    let rejected = "";
+    try {
+      await env.service.executeImport({ parseResult: parse, groups: preview.groups });
+    } catch (error) {
+      rejected = error instanceof Error ? error.message : String(error);
+    }
+    const persistedLedgerRaw = env.app.vault.adapter.files.get(ledgerFilePath()) ?? "";
+    check(
+      `卷次/范围 ${sourceTitle} ↔ ${shelfName}：预览待确认、两门禁拦截、强执被拒且零写入`,
+      matchTitleStrength(sourceTitle, shelfName) === 1
+        && group.action === "pending"
+        && group.matchOrigin === "conflict"
+        && group.targetBookKey === ""
+        && preview.summary.pendingBooks >= 1
+        && !matchingGate.allowed
+        && !confirmGate.allowed
+        && confirmGate.action === "blocked"
+        && rejected.length > 0
+        && countFiles(env, "读书卡片/") === 0
+        && env.service.getLedgerState().bookMappings.length === 0
+        && Object.keys(env.service.getLedgerState().items).length === 0
+        && !persistedLedgerRaw.includes(group.sourceBookId)
+        && bookList(env).length === 1
+    );
+  }
+  check(
+    "方向卷次/标准正例/纳瓦尔宝典正例保持：卷上=上卷、十一=第11卷、单侧副标题强匹配",
+    matchTitleStrength("长篇连载（卷上）", "长篇连载（上卷）") === 2
+      && matchTitleStrength("长篇连载（册上）", "长篇连载（上册）") === 2
+      && matchTitleStrength("长篇连载（第十一卷）", "长篇连载（第11卷）") === 2
+      && matchTitleStrength("长篇连载（第一〇一卷）", "长篇连载（第101卷）") === 2
+      && matchTitleStrength("纳瓦尔宝典：财富与幸福指南", "纳瓦尔宝典") === 2
+  );
+}
+
 console.log("");
 console.log(`共 ${assertions} 条断言`);
 if (failures > 0) {

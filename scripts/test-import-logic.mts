@@ -416,6 +416,58 @@ const shelfAmbiguousGroup = buildImportBookGroups({
   ledger: emptyLedger,
   defaultStatus: "在读"
 })[0];
+const directionRangeWeakPairs: Array<[string, string]> = [
+  ["长篇连载（卷上）", "长篇连载"],
+  ["长篇连载（卷中）", "长篇连载"],
+  ["长篇连载（卷下）", "长篇连载"],
+  ["长篇连载（册上）", "长篇连载"],
+  ["长篇连载（1-2）", "长篇连载"],
+  ["长篇连载（上中下）", "长篇连载"],
+  ["长篇连载（上、中、下）", "长篇连载"],
+  ["长篇连载（1~2）", "长篇连载"],
+  ["长篇连载（一-二）", "长篇连载"],
+  ["长篇连载（一至二）", "长篇连载"],
+  ["长篇连载（1-2）", "长篇连载（1-2）"],
+  ["长篇连载（上中下）", "长篇连载（上中下）"],
+  ["长篇连载（卷上）", "长篇连载（卷中）"],
+  ["长篇连载", "长篇连载（卷上）"],
+  ["长篇连载", "长篇连载（1-2）"],
+  ["长篇连载", "长篇连载（上中下）"]
+];
+check(
+  "卷上/卷中/卷下/册上与套装范围表达（上中下、1-2 等）对无卷号/同串均不自动强匹配",
+  directionRangeWeakPairs.every(([sourceTitle, shelfTitle]) => matchTitleStrength(sourceTitle, shelfTitle) === 1)
+);
+check(
+  "方向卷次与既有上卷/上册写法一致（卷上=上卷、册上=上册）",
+  matchTitleStrength("长篇连载（卷上）", "长篇连载（上卷）") === 2
+    && matchTitleStrength("长篇连载（册上）", "长篇连载（上册）") === 2
+    && matchTitleStrength("长篇连载（卷上）", "长篇连载（卷中）") === 1
+);
+const directionRangePreviewGroups = ["卷上", "卷中", "卷下", "册上", "1-2", "上中下"].map((form, index) =>
+  buildImportBookGroups({
+    source: "kindle",
+    rawBooks: [{
+      sourceBookId: `direction-range-${index}`,
+      source: "kindle",
+      sourceTitle: `长篇连载（${form}）`,
+      sourceAuthor: "张译",
+      isUnknownMeta: false
+    }],
+    books: [{ bookKey: "PLAINVOLKEY", name: "长篇连载", author: ["余华"] }],
+    ledger: emptyLedger,
+    defaultStatus: "在读"
+  })[0]
+);
+check(
+  "方向/范围卷次对无卷号同主标题书预览：全部待确认且不绑定无卷号书",
+  directionRangePreviewGroups.every((group) =>
+    group.action === "pending"
+      && group.targetBookKey === ""
+      && group.candidates.length === 1
+      && countPendingBooks([group]) === 1
+  )
+);
 const ordinaryBracketPositivePairs: Array<[string, string]> = [
   ["认知觉醒（2024年修订版）", "认知觉醒"],
   ["纳瓦尔宝典（第2版）", "纳瓦尔宝典"],

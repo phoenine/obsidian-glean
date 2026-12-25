@@ -324,6 +324,39 @@ function stripTrailingBracketGroups(text: string): string {
   }
 }
 
+type BracketVolumeSpecial =
+  | { kind: "key"; key: string; ambiguous: boolean }
+  | null;
+
+/** 识别结构化的方向卷次（上卷/卷上/上册/册上）与套装/范围表达（上中下、上、中、下、1-2、一至二）。 */
+function analyzeStructuredVolumeContent(content: string): BracketVolumeSpecial {
+  const text = content.normalize("NFKC").trim();
+  if (!text) return null;
+  // 多方向套装/卷次集合：上中下、上、中、下、上中下册、卷上中下
+  const directionSet = /^(?:([部卷册集])\s*)?([上中下](?:\s*[、,，/／]?\s*[上中下])+)(?:\s*([部卷册集]))?$/u.exec(text);
+  if (directionSet) {
+    const directions = directionSet[2].replace(/[\s、,，/／]/gu, "");
+    const unit = directionSet[3] ?? directionSet[1] ?? "";
+    return { kind: "key", key: `?d:${directions}${unit}`, ambiguous: true };
+  }
+  // 卷次/套装范围：1-2、1~2、一-二、一至二、第1-2卷、卷一至卷二、1-2册
+  const rangeVolume = /^(?:第?|卷|册)?\s*([0-9零〇一二两三四五六七八九十百千万亿兆廿卅卌]+)\s*([部卷册集])?\s*(?:[-–—~～至到])\s*(?:第?|卷|册)?\s*([0-9零〇一二两三四五六七八九十百千万亿兆廿卅卌]+)\s*([部卷册集])?$/u.exec(text);
+  if (rangeVolume) {
+    return { kind: "key", key: `?range:${normalizeTitleBase(text)}`, ambiguous: true };
+  }
+  // 单方向+单位：上卷 / 卷上 / 上册 / 册上
+  const directionWithUnit = /^(?:([上中下])\s*([部卷册集])|([部卷册集])\s*([上中下]))$/u.exec(text);
+  if (directionWithUnit) {
+    const direction = directionWithUnit[1] ?? directionWithUnit[4] ?? "";
+    const unit = directionWithUnit[2] ?? directionWithUnit[3] ?? "";
+    return { kind: "key", key: `d:${direction}${unit}`, ambiguous: false };
+  }
+  // 裸方向：上/中/下
+  const bareDirection = /^([上中下])$/u.exec(text);
+  if (bareDirection) return { kind: "key", key: `d:${bareDirection[1]}`, ambiguous: false };
+  return null;
+}
+
 /**
  * 统一分析疑似卷号片段：
  * - 保留显式分卷单位（部/卷/册/集）与数字归一（v:101卷、v:11部）
@@ -354,25 +387,41 @@ function analyzeTitleVolumes(title: unknown): { keys: string[]; ambiguous: boole
   for (const match of raw.matchAll(new RegExp(`([卷册])\\s*(${numeralPattern})`, "gu"))) {
     record(match[2], match[1]);
   }
-  // 括号内完整疑似卷号片段（含无「第」的 1百卷、第101卷、第一亿卷、101、一百一 等）
+  // 括号内完整疑似卷号/方向/范围片段（含无「第」的 1百卷、第101卷、第一亿卷、101、一百一、卷上、上中下、1-2 等）
   for (const match of raw.matchAll(/[（(\[【]\s*([^（）()\[\]【】]+?)\s*[）)\]】]/gu)) {
     const content = match[1].trim();
     if (!content) continue;
-    if (/^[上中下]\s*(?:[册卷部集])?$/u.test(content)) continue;
+    const structured = analyzeStructuredVolumeContent(content);
+    if (structured) {
+      if (structured.ambiguous) ambiguous = true;
+      keys.add(structured.key);
+      continue;
+    }
     const bracketVolume = new RegExp(`^第?\\s*(${numeralPattern})\\s*([部卷册集])?$`, "u").exec(content);
     if (bracketVolume) {
       record(bracketVolume[1], bracketVolume[2] ?? "");
     }
   }
-  // 上中下（无数字单位，单独保留）
-  for (const match of raw.matchAll(/[（(\[【]\s*([上中下])\s*(?:[册卷部集])?\s*[）)\]】]/gu)) {
-    keys.add(match[1]);
+  // 非括号方向表达：上卷/卷上/上册/册上（含单位与方向层级）
+  for (const match of raw.matchAll(/([上中下])\s*([部卷册集])/gu)) {
+    keys.add(`d:${match[1]}${match[2]}`);
   }
-  for (const match of raw.matchAll(/(?:^|[\s·])([上中下])\s*([册卷部集])?(?=$|[\s·])/gu)) {
-    keys.add(match[1]);
+  for (const match of raw.matchAll(/([部卷册集])\s*([上中下])/gu)) {
+    keys.add(`d:${match[2]}${match[1]}`);
   }
-  for (const match of raw.matchAll(/([上中下])\s*([册卷部集])/gu)) {
-    keys.add(match[1]);
+  // 非括号孤立方向：上/中/下
+  for (const match of raw.matchAll(/(?:^|[\s·])([上中下])(?=$|[\s·])/gu)) {
+    keys.add(`d:${match[1]}`);
+  }
+  // 非括号套装/范围表达：上中下、上、中、下、1-2、一至二
+  for (const match of raw.matchAll(/(?:^|[\s·])(?:([部卷册集])\s*)?([上中下](?:\s*[、,，/／]?\s*[上中下])+)(?:\s*([部卷册集]))?(?=$|[\s·])/gu)) {
+    ambiguous = true;
+    const directions = match[2].replace(/[\s、,，/／]/gu, "");
+    keys.add(`?d:${directions}${match[3] ?? match[1] ?? ""}`);
+  }
+  for (const match of raw.matchAll(/(?:^|[\s·])(?:第?|卷|册)?\s*([0-9零〇一二两三四五六七八九十百千万亿兆廿卅卌]+)\s*([部卷册集])?\s*(?:[-–—~～至到])\s*(?:第?|卷|册)?\s*([0-9零〇一二两三四五六七八九十百千万亿兆廿卅卌]+)\s*([部卷册集])?(?=$|[\s·])/gu)) {
+    ambiguous = true;
+    keys.add(`?range:${normalizeTitleBase(match[0].trim())}`);
   }
   // vol/part/book 英文写法
   for (const match of raw.matchAll(/\b(vol(?:ume)?|part|book)\s*\.?\s*([0-9ivx]+)\b/giu)) {
@@ -413,6 +462,8 @@ function titleSubtitleKey(title: unknown): string {
 
 function normalizeBracketContent(content: string): string {
   const trimmed = content.normalize("NFKC").trim();
+  const structured = analyzeStructuredVolumeContent(trimmed);
+  if (structured) return structured.key;
   const numbered = /^第?\s*([0-9零〇一二两三四五六七八九十百千万亿兆廿卅卌]+)\s*([部卷册集])?$/u.exec(trimmed);
   if (numbered) {
     const parsed = parseVolumeNumber(numbered[1]);
