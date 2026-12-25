@@ -15,6 +15,22 @@ export function normalizePath(path: string): string {
   return path.replace(/\\/g, "/").replace(/\/{2,}/g, "/").replace(/^\/+|\/+$/g, "");
 }
 
+/** Obsidian Platform 的最小 mock。 */
+export const Platform = {
+  isDesktop: true,
+  isMobile: false,
+  isDesktopApp: true,
+  isMobileApp: false,
+  isIosApp: false,
+  isAndroidApp: false,
+  isPhone: false,
+  isTablet: false,
+  isMacOS: process.platform === "darwin",
+  isWin: process.platform === "win32",
+  isLinux: process.platform === "linux",
+  isSafari: false
+};
+
 export class TFile {
   path: string;
   basename: string;
@@ -42,8 +58,11 @@ export class TFolder {
 class MemoryVault {
   files = new Map<string, TFile>();
   contents = new Map<string, string>();
+  adapter: MemoryAdapter;
+  configDir = ".obsidian";
 
   constructor(initial: Record<string, string>) {
+    this.adapter = new MemoryAdapter();
     for (const [path, content] of Object.entries(initial)) {
       this.addFile(path, content);
     }
@@ -85,6 +104,49 @@ class MemoryVault {
   removeFile(path: string): void {
     this.files.delete(path);
     this.contents.delete(path);
+  }
+}
+
+/** 仅覆盖插件账本持久化用到的 DataAdapter 子集（内存实现）。 */
+export class MemoryAdapter {
+  files = new Map<string, string>();
+  dirs = new Set<string>();
+  /** 测试可注入写失败（模拟磁盘错误）。 */
+  failWrites = false;
+
+  async exists(path: string): Promise<boolean> {
+    const normalized = normalizePath(path);
+    return this.files.has(normalized) || this.dirs.has(normalized);
+  }
+
+  async read(path: string): Promise<string> {
+    const normalized = normalizePath(path);
+    if (!this.files.has(normalized)) throw new Error(`File not found: ${path}`);
+    return this.files.get(normalized) ?? "";
+  }
+
+  async write(path: string, data: string): Promise<void> {
+    if (this.failWrites) throw new Error("EACCES: permission denied");
+    this.files.set(normalizePath(path), data);
+  }
+
+  async mkdir(path: string): Promise<void> {
+    this.dirs.add(normalizePath(path));
+  }
+
+  async rename(oldPath: string, newPath: string): Promise<void> {
+    const from = normalizePath(oldPath);
+    const to = normalizePath(newPath);
+    if (!this.files.has(from)) throw new Error(`File not found: ${oldPath}`);
+    const data = this.files.get(from) ?? "";
+    this.files.delete(from);
+    this.files.set(to, data);
+  }
+
+  async remove(path: string): Promise<void> {
+    const normalized = normalizePath(path);
+    this.files.delete(normalized);
+    this.dirs.delete(normalized);
   }
 }
 

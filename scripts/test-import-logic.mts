@@ -1,0 +1,855 @@
+/**
+ * P3 高亮导入纯逻辑测试：
+ * - Kindle 解析（中英/BOM/CRLF/UTF-16/多笔记/重叠合并/日期/截断/稳定 ID）
+ * - Apple 数据过滤与映射（type/删除/UUID/回退/时间/孤儿/缓存/合并/schema）
+ * - 书目匹配（《纳瓦尔宝典》副标题场景、账本映射、多候选/作者冲突、禁止静默新建/Unknown）
+ * - 账本/墓碑/恢复/清除/基线匹配/文件名同秒后缀/对账保护
+ */
+import {
+  activeTopTab
+} from "../src/utils/view-logic.ts";
+import {
+  authorKeys,
+  compareAuthors,
+  formatFilenameTimestampLocal,
+  formatSlashDateLocal,
+  matchTitleStrength,
+  normalizeAuthorName,
+  normalizeQuoteForMatch,
+  normalizeTitleBase,
+  parseCocoaDate,
+  quoteContains,
+  quoteSimilarity,
+  splitAuthorRaw,
+  stableHash,
+  titleVariants
+} from "../src/utils/import-normalize.ts";
+import {
+  buildImportBookGroups,
+  countPendingBooks,
+  findBookCandidates
+} from "../src/utils/book-match.ts";
+import {
+  decodeTextBytes,
+  kindleBookId,
+  parseKindleClippings,
+  parseKindleDate,
+  parseKindleLocation,
+  parseKindlePage
+} from "../src/utils/kindle-import.ts";
+import {
+  buildAppleAnnotationQuery,
+  buildAppleLibraryQuery,
+  buildAppleValidationChecks,
+  isAppleOriginalLibraryPath,
+  mapAppleBooksSqlite,
+  selectAppleDbFiles,
+  validateAppleBooksSchema,
+  type AppleAnnotationRow,
+  type AppleLibraryRow
+} from "../src/utils/apple-import.ts";
+import {
+  applyCardDeleted,
+  applyGroupPersistence,
+  applyVaultRename,
+  clearIgnored,
+  cloneImportState,
+  collectIgnoredBookNames,
+  emptyImportState,
+  filterIgnoredRecords,
+  linkBookMapping,
+  normalizeImportState,
+  reconcileMissingCards,
+  recordActiveItem,
+  rememberSkippedBook,
+  restoreIgnored,
+  serializeImportState,
+  unlinkBookMapping
+} from "../src/utils/import-ledger.ts";
+import {
+  buildImportPreview,
+  findBaselineMatches,
+  planImportFileNames
+} from "../src/utils/import-preview.ts";
+import type {
+  ImportBookGroup,
+  ImportParsedItem,
+  ImportParseResult,
+  ImportRawBook,
+  ImportSkippedRecord,
+  ImportState,
+  MatchBook
+} from "../src/utils/import-types.ts";
+
+let failures = 0;
+let assertions = 0;
+
+function check(name: string, condition: boolean, detail?: string): void {
+  assertions += 1;
+  if (condition) {
+    console.log(`  ok  ${name}`);
+  } else {
+    failures += 1;
+    console.error(`FAIL  ${name}${detail ? `\n  ${detail}` : ""}`);
+  }
+}
+
+function eq(name: string, actual: unknown, expected: unknown): void {
+  const ok = JSON.stringify(actual) === JSON.stringify(expected);
+  check(name, ok, `expected: ${JSON.stringify(expected)}\n  actual: ${JSON.stringify(actual)}`);
+}
+
+/* =====================================================================
+   1. 归一化 / 书名匹配 / 作者归一
+   ===================================================================== */
+console.log("归一化：书名 / 作者 / 正文");
+check("书名去《》与全半角/标点归一", normalizeTitleBase("《纳瓦尔宝典》：财富与幸福指南！") === "纳瓦尔宝典财富与幸福指南");
+check("titleVariants 支持冒号副标题", titleVariants("纳瓦尔宝典：财富与幸福指南").includes("纳瓦尔宝典"));
+check("titleVariants 支持破折号副标题", titleVariants("人类简史—从动物到上帝").includes("人类简史"));
+check("titleVariants 支持括号丛书/后缀", titleVariants("认知觉醒（套装共2册）").includes("认知觉醒"));
+check("副标题全名 ↔ 主书名 匹配强度为变体命中", matchTitleStrength("纳瓦尔宝典：财富与幸福指南", "《纳瓦尔宝典》") === 2);
+check("完整标题相等为 3", matchTitleStrength("分心的孩子这样教", "分心的孩子这样教") === 3);
+check("前缀匹配", matchTitleStrength("分心", "分心的孩子这样教") === 1);
+check("全角括号与空白归一", matchTitleStrength("Feeling Great（套装）", "feeling   great") === 2);
+
+eq("作者拆分（逗号/顿号/斜杠/&）", splitAuthorRaw("周岭、埃里克·乔根森 / 某人 & 另一人"), ["周岭", "埃里克·乔根森", "某人", "另一人"]);
+check("去国籍括号作者归一", normalizeAuthorName("[美] 埃里克·乔根森") === normalizeAuthorName("埃里克·乔根森"));
+check("作者集合兼容：国籍括号", compareAuthors("[美] 埃里克·乔根森", ["埃里克·乔根森"]) === "compatible");
+check("作者集合兼容：分隔符/多作者", compareAuthors("吉姆·洛尔 / 托尼·施瓦茨", ["托尼·施瓦茨", "吉姆·洛尔"]) === "compatible");
+check("作者集合兼容：英文中间名缩写", authorKeys("David D. Burns").includes("davidburns"));
+check("Unknown 作者视为缺失", compareAuthors("Unknown", ["David Burns"]) === "missing");
+check("书作者缺失视为缺失", compareAuthors("周岭", []) === "missing");
+check("作者冲突", compareAuthors("周岭", ["埃里克·乔根森"]) === "conflict");
+check("正文归一化 NFKC/空白/引号/大小写", normalizeQuoteForMatch("  “Hello”\u00A0 WORLD\n测试 ") === '"hello" world 测试');
+check("相似度：包含关系视为高相似", quoteSimilarity("这是一个很长的句子用于测试重叠合并高亮内容", "这是一个很长的句子用于测试重叠合并高亮内容并补充") === 1);
+check("包含判定", quoteContains("abc def 中文", "ABC DEF 中文补充"));
+check("不相干正文不相似", quoteSimilarity("今天天气很好", "量子力学导论") < 0.3);
+check("稳定哈希确定性", stableHash("abc") === stableHash("abc") && stableHash("abc") !== stableHash("abd"));
+
+/* =====================================================================
+   2. 书目匹配（含《纳瓦尔宝典》回归）
+   ===================================================================== */
+console.log("书目匹配：账本映射 → 候选匹配 → 三选一（绝不静默新建）");
+const navalBooks: MatchBook[] = [
+  { bookKey: "naval-key", name: "纳瓦尔宝典", author: ["埃里克·乔根森"], excerptCount: 3 },
+  { bookKey: "other-key", name: "精力管理", author: ["吉姆·洛尔"] }
+];
+const emptyLedger = emptyImportState();
+const navalGroup = buildImportBookGroups({
+  source: "apple",
+  rawBooks: [
+    {
+      sourceBookId: "apple:asset:ASSET-NAVAL",
+      source: "apple",
+      sourceTitle: "纳瓦尔宝典：财富与幸福指南",
+      sourceAuthor: "埃里克·乔根森",
+      isUnknownMeta: false
+    }
+  ],
+  books: navalBooks,
+  ledger: emptyLedger,
+  defaultStatus: "在读"
+})[0];
+check(
+  "回归：《纳瓦尔宝典》+ Apple 带副标题全名唯一命中并预选现有书",
+  navalGroup.action === "existing"
+    && navalGroup.matchOrigin === "unique"
+    && navalGroup.targetBookKey === "naval-key"
+    && navalGroup.candidates.length === 1
+);
+check("预选不新建重复书、不改写现有 book_key", navalGroup.newBookDraft.name === "纳瓦尔宝典：财富与幸福指南" && navalGroup.targetBookKey !== "ASSET-NAVAL");
+check("无待确认书目", countPendingBooks([navalGroup]) === 0);
+
+const reverseGroup = buildImportBookGroups({
+  source: "kindle",
+  rawBooks: [
+    {
+      sourceBookId: "kindle:book:x",
+      source: "kindle",
+      sourceTitle: "纳瓦尔宝典",
+      sourceAuthor: "埃里克·乔根森",
+      isUnknownMeta: false
+    }
+  ],
+  books: [{ bookKey: "full-key", name: "纳瓦尔宝典：财富与幸福指南", author: ["埃里克·乔根森"] }],
+  ledger: emptyLedger,
+  defaultStatus: "在读"
+})[0];
+check("回归：来源主书名 ↔ 书架带副标题全名同样唯一命中", reverseGroup.action === "existing" && reverseGroup.targetBookKey === "full-key");
+
+const multiBooks: MatchBook[] = [
+  { bookKey: "k1", name: "分心不是我的错", author: ["爱德华·哈洛韦尔"] },
+  { bookKey: "k2", name: "分心的孩子这样教", author: ["爱德华·哈洛韦尔"] }
+];
+const multiGroup = buildImportBookGroups({
+  source: "kindle",
+  rawBooks: [{ sourceBookId: "kb", source: "kindle", sourceTitle: "分心", sourceAuthor: "爱德华·哈洛韦尔", isUnknownMeta: false }],
+  books: multiBooks,
+  ledger: emptyLedger,
+  defaultStatus: "在读"
+})[0];
+check("多候选冲突进入待确认（不静默合并）", multiGroup.action === "pending" && multiGroup.matchOrigin === "conflict" && multiGroup.candidates.length === 2 && multiGroup.targetBookKey === "");
+check("多候选计为待确认书目", countPendingBooks([multiGroup]) === 1);
+
+const authorConflictGroup = buildImportBookGroups({
+  source: "kindle",
+  rawBooks: [{ sourceBookId: "kb2", source: "kindle", sourceTitle: "Feeling Great", sourceAuthor: "Someone Else", isUnknownMeta: false }],
+  books: [{ bookKey: "fg", name: "Feeling Great", author: ["David Burns"] }],
+  ledger: emptyLedger,
+  defaultStatus: "在读"
+})[0];
+check("作者冲突必须人工确认（待确认，不预选）", authorConflictGroup.action === "pending" && authorConflictGroup.matchOrigin === "conflict" && authorConflictGroup.targetBookKey === "" && /作者/.test(authorConflictGroup.conflictReason ?? ""));
+
+const missingAuthorGroup = buildImportBookGroups({
+  source: "kindle",
+  rawBooks: [{ sourceBookId: "kb3", source: "kindle", sourceTitle: "Feeling Great", sourceAuthor: "", isUnknownMeta: false }],
+  books: [{ bookKey: "fg", name: "Feeling Great", author: ["David Burns"] }],
+  ledger: emptyLedger,
+  defaultStatus: "在读"
+})[0];
+check("作者元数据缺失必须人工确认", missingAuthorGroup.action === "pending" && /缺失/.test(missingAuthorGroup.conflictReason ?? ""));
+
+const unmatchedGroup = buildImportBookGroups({
+  source: "kindle",
+  rawBooks: [{ sourceBookId: "kb4", source: "kindle", sourceTitle: "不存在的书", sourceAuthor: "某作者", isUnknownMeta: false }],
+  books: navalBooks,
+  ledger: emptyLedger,
+  defaultStatus: "在读"
+})[0];
+check("未命中默认待确认，绝不静默新建", unmatchedGroup.action === "pending" && unmatchedGroup.matchOrigin === "unmatched" && unmatchedGroup.targetBookKey === "");
+check("未命中不会自动产生 action=new", buildImportBookGroups({
+  source: "kindle",
+  rawBooks: [
+    { sourceBookId: "kb5", source: "kindle", sourceTitle: "未命中甲", sourceAuthor: "甲", isUnknownMeta: false },
+    { sourceBookId: "kb6", source: "kindle", sourceTitle: "未命中乙", sourceAuthor: "乙", isUnknownMeta: false }
+  ],
+  books: navalBooks,
+  ledger: emptyLedger,
+  defaultStatus: "在读"
+}).every((group) => group.action !== "new"));
+
+const mappedLedger: ImportState = {
+  ...emptyImportState(),
+  bookMappings: [
+    {
+      source: "kindle",
+      sourceBookId: "kb-mapped",
+      sourceTitle: "分心",
+      sourceAuthor: "爱德华·哈洛韦尔",
+      bookKey: "k2",
+      updatedAt: "2026-12-20T00:00:00.000Z"
+    }
+  ]
+};
+const mappedGroup = buildImportBookGroups({
+  source: "kindle",
+  rawBooks: [{ sourceBookId: "kb-mapped", source: "kindle", sourceTitle: "分心", sourceAuthor: "爱德华·哈洛韦尔", isUnknownMeta: false }],
+  books: multiBooks,
+  ledger: mappedLedger,
+  defaultStatus: "在读"
+})[0];
+check("账本映射优先于多候选", mappedGroup.action === "existing" && mappedGroup.matchOrigin === "ledger" && mappedGroup.targetBookKey === "k2");
+
+const remembered = rememberSkippedBook(emptyLedger, {
+  source: "kindle",
+  sourceBookId: "kb-skip",
+  sourceTitle: "跳过书",
+  sourceAuthor: "作者",
+  createdAt: "2026-12-20T00:00:00.000Z"
+});
+const skipGroup = buildImportBookGroups({
+  source: "kindle",
+  rawBooks: [{ sourceBookId: "kb-skip", source: "kindle", sourceTitle: "跳过书", sourceAuthor: "作者", isUnknownMeta: false }],
+  books: navalBooks,
+  ledger: remembered,
+  defaultStatus: "在读"
+})[0];
+check("记住跳过的书目下次默认跳过且勾选保持", skipGroup.action === "skip" && skipGroup.matchOrigin === "remembered-skip" && skipGroup.rememberSkip === true);
+
+const unknownGroup = buildImportBookGroups({
+  source: "kindle",
+  rawBooks: [{ sourceBookId: "kindle:unknown", source: "kindle", sourceTitle: "（未识别书名 / 元数据缺失）", sourceAuthor: "", isUnknownMeta: true }],
+  books: navalBooks,
+  ledger: emptyLedger,
+  defaultStatus: "在读"
+})[0];
+check("元数据缺失默认跳过且禁止建 Unknown", unknownGroup.action === "skip" && unknownGroup.matchOrigin === "unknown" && unknownGroup.isUnknownMeta === true && unknownGroup.newBookDraft.name === "");
+
+const orphanGroup = buildImportBookGroups({
+  source: "apple",
+  rawBooks: [{ sourceBookId: "apple:asset:ORPHAN", source: "apple", sourceTitle: "（未匹配书目 · ORPHAN）", sourceAuthor: "", isUnknownMeta: true, isOrphan: true, assetId: "ORPHAN" }],
+  books: navalBooks,
+  ledger: emptyLedger,
+  defaultStatus: "在读"
+})[0];
+check("孤儿标注列入未匹配并默认跳过，不建 Unknown 书", orphanGroup.action === "skip" && orphanGroup.matchOrigin === "orphan" && orphanGroup.isOrphan === true);
+
+const candidates = findBookCandidates("纳瓦尔宝典：财富与幸福指南", navalBooks);
+check("findBookCandidates 返回唯一候选", candidates.candidates.length === 1 && candidates.candidates[0].bookKey === "naval-key");
+
+check("导入视图不占用四个主 Tab（activeTopTab 返回 null）", activeTopTab("import", "excerpts") === null);
+
+/* =====================================================================
+   3. Kindle 解析
+   ===================================================================== */
+console.log("Kindle 解析：编码 / 多笔记 / 重叠合并 / 跳过 / 日期 / ID");
+const NOW = new Date(2026, 11, 24, 10, 30, 0);
+const kindleText = [
+  "测试之书 (测试作者)",
+  "- 您在位置 #100-110的标注 | 添加于 2021年12月19日星期日 下午9:14:05",
+  "这是一段用于测试多笔记合并的原始高亮句子，内容足够长。",
+  "",
+  "==========",
+  "测试之书 (测试作者)",
+  "- 您在位置 #100-110的笔记 | 添加于 2021年12月19日星期日 下午9:20:05",
+  "第一条笔记：先做记录。",
+  "",
+  "==========",
+  "测试之书 (测试作者)",
+  "- 您在位置 #100-110的笔记 | 添加于 2021年12月19日星期日 下午9:25:05",
+  "第二条笔记：补充说明也要全部保留。",
+  "",
+  "==========",
+  "测试之书 (测试作者)",
+  "- 您在位置 #105-120的标注 | 添加于 2021年12月20日 上午8:00:00",
+  "这是一段用于测试多笔记合并的原始高亮句子，内容足够长，并且包含后续补充的完整文本。",
+  "",
+  "==========",
+  "测试之书 (测试作者)",
+  "- 您在第 30 页（位置 #200-210）的标注 | 添加于 2021年12月20日 上午9:00:00",
+  "第二段独立的高亮内容，用来验证阿拉伯数字页码写入 page。",
+  "",
+  "==========",
+  "测试之书 (测试作者)",
+  "- 您在位置 #150 的书签 | 添加于 2021年12月20日 上午9:10:00",
+  "",
+  "==========",
+  "测试之书 (测试作者)",
+  "- 您在位置 #180-190的标注 | 添加于 2021年12月20日 上午9:20:00",
+  "<您已达到本内容的剪贴上限>",
+  "",
+  "==========",
+  "测试之书 (测试作者)",
+  "- 您在位置 #9999-9999的笔记 | 添加于 2021年12月20日 上午9:30:00",
+  "没有对应高亮的孤儿笔记",
+  "",
+  "==========",
+  "Feeling Great (David Burns)",
+  "- Your Highlight on page 5 | Location 300-310 | Added on Sunday, December 19, 2021 9:14:05 PM",
+  "You feel the way you think right now, and those thoughts can be tested like hypotheses.",
+  "",
+  "==========",
+  "Feeling Great (David Burns)",
+  "- Your Highlight on Location 400-400 | Added on Monday, December 20, 2021 10:00:00 AM",
+  "Yes.",
+  "",
+  "==========",
+  "Feeling Great (David Burns)",
+  "- Your Highlight on Location 410-410 | Added on Monday, December 20, 2021 10:00:05 AM",
+  "Yes.",
+  "",
+  "==========",
+  "- 您在位置 #44-50的标注 | 添加于 2021年12月18日 上午8:00:00",
+  "缺少标题行的残缺剪贴片段，绝不创建 Unknown 书。",
+  "",
+  "==========",
+  "缺少元数据的残缺片段",
+  "",
+  "==========",
+  "坏日期之书 (某作者)",
+  "- 您在位置 #1-2的标注 | 添加于 无效日期",
+  "无效日期回退导入日的条目。"
+].join("\r\n");
+
+const kindleResult = parseKindleClippings(kindleText, { fileName: "My Clippings.txt", now: NOW });
+check("Kindle 解析成功无阻断错误", kindleResult.validationError === null);
+eq("Kindle 识别 2 本正常书 + 1 本坏日期书 + 1 个未知元数据书", kindleResult.books.length, 4);
+check("Kindle 条目数：测试之书 2 + 英文 3 + 未知 1 + 坏日期 1 = 7", kindleResult.items.length === 7, `got ${kindleResult.items.length}: ${kindleResult.items.map((i) => i.quote.slice(0, 12)).join(" | ")}`);
+
+const mergedTestItem = kindleResult.items.find((item) => item.quote.includes("包含后续补充的完整文本"));
+check("重叠位置高亮合并并保留更完整/更新的正文", Boolean(mergedTestItem));
+check("合并后保留两条关联笔记并全部写入 insight", mergedTestItem?.insight === "第一条笔记：先做记录。\n第二条笔记：补充说明也要全部保留。", mergedTestItem?.insight);
+check("合并后的条目带合并计数", mergedTestItem?.extra.mergedNoteCount === 2 && mergedTestItem?.extra.mergedOverlapCount === 1);
+check("位置重叠合并只保留一条（不重复建卡）", kindleResult.items.filter((item) => item.sourceBookId === mergedTestItem?.sourceBookId && item.quote.includes("用于测试多笔记合并")).length === 1);
+eq("合并后来源时间取较新的来源记录", mergedTestItem?.createdText, "2021/12/20");
+eq("合并后文件时间戳本地时区", mergedTestItem?.filenameStamp, "2021-12-20-08-00-00");
+
+const pageItem = kindleResult.items.find((item) => item.quote.includes("阿拉伯数字页码"));
+check("中文页码写入 page", pageItem?.page === 30);
+check("chapter 不写入（导入条目无 chapter 字段）", pageItem !== undefined && !("chapter" in pageItem));
+check("Location 仅存账本 extra", pageItem?.extra.locationStart === 200 && pageItem?.extra.locationEnd === 210 && pageItem?.extra.location === "200-210");
+check("Location 不上屏为 chapter", String(pageItem?.extra.locationLabel ?? "").includes("位置 #200-210"));
+
+const englishItem = kindleResult.items.find((item) => item.quote.startsWith("You feel the way"));
+eq("英文日期解析（本地时区）", englishItem?.createdText, "2021/12/19");
+eq("英文日期时间戳", englishItem?.filenameStamp, "2021-12-19-21-14-05");
+check("英文页码解析", englishItem?.page === 5);
+check("英文别名书名/作者解析正确", kindleResult.books.some((book) => book.sourceTitle === "Feeling Great" && book.sourceAuthor === "David Burns"));
+
+const yesItems = kindleResult.items.filter((item) => item.quote === "Yes.");
+eq("极短重复句保留为两条并加位置消歧", yesItems.length, 2);
+check("短句 ID 含位置后缀且不同", yesItems.length === 2 && yesItems[0].sourceId !== yesItems[1].sourceId && /@loc400/.test(yesItems[0].sourceId) && /@loc410/.test(yesItems[1].sourceId), yesItems.map((i) => i.sourceId).join(" | "));
+
+const unknownItem = kindleResult.items.find((item) => item.quote.includes("缺少标题行"));
+check("缺失标题的片段进入未知元数据（不建 Unknown）", Boolean(unknownItem) && unknownItem?.sourceBookId === "kindle:unknown");
+const unknownRaw = kindleResult.books.find((book) => book.sourceBookId === "kindle:unknown");
+check("未知元数据 rawBook 标记 isUnknownMeta", unknownRaw?.isUnknownMeta === true);
+
+const fallbackItem = kindleResult.items.find((item) => item.quote.includes("无效日期回退"));
+eq("非法日期回退导入日", fallbackItem?.createdText, formatSlashDateLocal(NOW));
+check("非法日期标记 dateFallback", fallbackItem?.dateFallback === true);
+
+eq("书签跳过计数", kindleResult.summary.skippedByCategory.bookmark, 1);
+eq("剪贴上限截断跳过计数", kindleResult.summary.skippedByCategory["clipped-limit"], 1);
+eq("孤儿笔记跳过计数", kindleResult.summary.skippedByCategory["orphan-note"], 1);
+eq("异常条目（缺元数据行）跳过计数", kindleResult.summary.skippedByCategory.malformed, 1);
+check("跳过记录含书签/截断/孤儿笔记/异常", ["bookmark", "clipped-limit", "orphan-note", "malformed"].every((category) => kindleResult.skippedRecords.some((record) => record.category === category)));
+eq("summary.skippedCount 汇总正确", kindleResult.summary.skippedCount, 4);
+eq("合并笔记总数统计", kindleResult.summary.mergedNotes, 2);
+eq("重叠合并数统计", kindleResult.summary.mergedOverlaps, 1);
+
+const kindleResultAgain = parseKindleClippings(kindleText, { fileName: "My Clippings.txt", now: NOW });
+eq("重复解析稳定 ID 完全一致", kindleResult.items.map((item) => item.sourceId), kindleResultAgain.items.map((item) => item.sourceId));
+check("书来源 ID 来自书名+作者归一化指纹", mergedTestItem?.sourceBookId.startsWith("kindle:book:"));
+eq("kindleBookId 忽略书名号与全半角差异", kindleBookId("《测试之书》", "测试作者"), kindleBookId("测试之书", "[中] 测试作者"));
+
+const bomBytes = new TextEncoder().encode(`\uFEFF${kindleText}`);
+const bomDecoded = decodeTextBytes(bomBytes);
+check("UTF-8 BOM 解码容错", bomDecoded.encoding.includes("BOM") && !bomDecoded.text.startsWith("\uFEFF"));
+const utf16le = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(kindleText, "utf16le")]);
+const utf16Decoded = decodeTextBytes(new Uint8Array(utf16le));
+check("UTF-16LE BOM 解码容错", utf16Decoded.encoding.includes("UTF-16LE") && utf16Decoded.text.includes("测试之书"));
+const utf16leNoBom = Buffer.from(kindleText, "utf16le");
+const utf16NoBomDecoded = decodeTextBytes(new Uint8Array(utf16leNoBom));
+check("UTF-16LE 无 BOM 启发式容错", utf16NoBomDecoded.encoding.includes("UTF-16LE") && utf16NoBomDecoded.text.includes("Feeling Great"));
+const utf16beBytes = Buffer.alloc(utf16leNoBom.length);
+for (let i = 0; i < utf16leNoBom.length; i += 2) {
+  utf16beBytes[i] = utf16leNoBom[i + 1];
+  utf16beBytes[i + 1] = utf16leNoBom[i];
+}
+const utf16beBom = Buffer.concat([Buffer.from([0xfe, 0xff]), utf16beBytes]);
+const utf16beDecoded = decodeTextBytes(new Uint8Array(utf16beBom));
+check("UTF-16BE BOM 解码容错", utf16beDecoded.encoding.includes("UTF-16BE") && utf16beDecoded.text.includes("测试之书"));
+const bomParsed = parseKindleClippings(bomBytes, { now: NOW });
+eq("BOM+CRLF 字节解析条目数一致", bomParsed.items.length, kindleResult.items.length);
+
+const brokenResult = parseKindleClippings("这不是 Kindle 剪贴文件，也没有分隔符。", { fileName: "broken.txt", now: NOW });
+check("无分隔符文件阻断并给可读错误", brokenResult.validationError !== null && brokenResult.checks.some((check) => check.status === "error"));
+const htmlResult = parseKindleClippings("<html><body><span>export</span></body></html>", { now: NOW });
+check("HTML 误选给出明确提示", htmlResult.validationError !== null && htmlResult.checks.some((check) => check.desc.includes("HTML")));
+
+check("parseKindleLocation 解析中文位置区间", JSON.stringify(parseKindleLocation("- 您在位置 #2140-2148的标注")) === JSON.stringify({ start: 2140, end: 2148 }));
+check("parseKindlePage 仅解析阿拉伯页码", parseKindlePage("- 您在第 142 页（位置 #1）") === 142 && parseKindlePage("- Your Highlight on page 88 | Location 1") === 88 && parseKindlePage("第 一百 页") === undefined);
+const cnDate = parseKindleDate("添加于 2021年12月19日星期日 下午9:14:05", NOW);
+check("parseKindleDate 中文日期", cnDate.fallbackUsed === false && cnDate.date.getHours() === 21 && cnDate.date.getMinutes() === 14);
+const badDate = parseKindleDate("添加于 2021年13月40日", NOW);
+check("parseKindleDate 非法日期回退", badDate.fallbackUsed === true && badDate.date.getTime() === NOW.getTime());
+
+/* =====================================================================
+   4. Apple Books 纯映射 / schema 校验
+   ===================================================================== */
+console.log("Apple Books：过滤 / 映射 / 稳定 ID / 时间 / 孤儿 / schema");
+const validSchema = validateAppleBooksSchema({
+  annotationColumns: ["Z_PK", "ZANNOTATIONTYPE", "ZANNOTATIONASSETID", "ZANNOTATIONSELECTEDTEXT", "ZREPRESENTATIVETEXT", "ZANNOTATIONNOTE", "ZANNOTATIONCREATIONDATE", "ZANNOTATIONDELETED", "ZANNOTATIONUUID", "ZANNOTATIONLOCATION"],
+  libraryColumns: ["ZASSETID", "ZTITLE", "ZAUTHOR", "ZCONTENTTYPE", "ZSTATE", "ZPATH"],
+  hasAnnotationTable: true,
+  hasLibraryTable: true
+});
+check("完整 schema 校验通过且无警告", validSchema.ok && validSchema.warnings.length === 0);
+const missingCols = validateAppleBooksSchema({
+  annotationColumns: ["Z_PK", "ZANNOTATIONTYPE"],
+  libraryColumns: ["ZASSETID"],
+  hasAnnotationTable: true,
+  hasLibraryTable: true
+});
+check("缺失必需列阻断并列出缺失项", !missingCols.ok && missingCols.errors.some((message) => message.includes("ZANNOTATIONASSETID")) && missingCols.errors.some((message) => message.includes("ZTITLE")));
+const missingTable = validateAppleBooksSchema({ annotationColumns: [], libraryColumns: [], hasAnnotationTable: false, hasLibraryTable: false });
+check("缺失必需表阻断", !missingTable.ok && missingTable.errors.some((message) => message.includes("ZAEANNOTATION")) && missingTable.errors.some((message) => message.includes("ZBKLIBRARYASSET")));
+const optionalSchema = validateAppleBooksSchema({
+  annotationColumns: ["Z_PK", "ZANNOTATIONTYPE", "ZANNOTATIONASSETID", "ZANNOTATIONSELECTEDTEXT", "ZREPRESENTATIVETEXT", "ZANNOTATIONNOTE", "ZANNOTATIONCREATIONDATE"],
+  libraryColumns: ["ZASSETID", "ZTITLE", "ZAUTHOR"],
+  hasAnnotationTable: true,
+  hasLibraryTable: true
+});
+check("缺少 UUID/删除列等仅警告不阻断（兼容旧 schema）", optionalSchema.ok && optionalSchema.warnings.some((message) => message.includes("ZANNOTATIONUUID")));
+
+const annotationSql = buildAppleAnnotationQuery(["Z_PK", "ZANNOTATIONTYPE", "ZANNOTATIONASSETID", "ZANNOTATIONSELECTEDTEXT", "ZREPRESENTATIVETEXT", "ZANNOTATIONNOTE", "ZANNOTATIONCREATIONDATE"]);
+check("Annotation SQL 固定表与别名、缺失可选列用 NULL", annotationSql.includes('FROM "ZAEANNOTATION"') && annotationSql.includes('"ZANNOTATIONSELECTEDTEXT" AS selected_text') && annotationSql.includes("NULL AS uuid"));
+const librarySql = buildAppleLibraryQuery(["ZASSETID", "ZTITLE", "ZAUTHOR", "ZCONTENTTYPE"]);
+check("Library SQL 固定表与别名", librarySql.includes('FROM "ZBKLIBRARYASSET"') && librarySql.includes('"ZCONTENTTYPE" AS content_type') && librarySql.includes("NULL AS state"));
+check("识别原库路径并拒绝", isAppleOriginalLibraryPath("/Users/me/Library/Containers/com.apple.iBooksX/Data/Documents/AEAnnotation/a.sqlite") && !isAppleOriginalLibraryPath("/tmp/copy/AEAnnotation.sqlite"));
+const selectedFiles = selectAppleDbFiles(["AEAnnotation_v1.sqlite", "BKLibrary-1-x.sqlite", "notes.txt", "AEAnnotation_local.sqlite"]);
+check("副本文件识别优先 _local", selectedFiles.annotation === "AEAnnotation_local.sqlite" && selectedFiles.library === "BKLibrary-1-x.sqlite");
+
+const cocoaUtc = Date.UTC(2024, 0, 2, 3, 4, 5);
+const cocoaSeconds = cocoaUtc / 1000 - 978307200;
+const expectedLocal = new Date(cocoaUtc);
+const parsedCocoa = parseCocoaDate(cocoaSeconds, NOW);
+eq("Cocoa 2001 epoch 转本地时区", formatSlashDateLocal(parsedCocoa.date), formatSlashDateLocal(expectedLocal));
+check("Cocoa 非法值回退导入日", parseCocoaDate("bad", NOW).fallbackUsed && formatSlashDateLocal(parseCocoaDate(undefined, NOW).date) === formatSlashDateLocal(NOW));
+
+const appleLibraryRows: AppleLibraryRow[] = [
+  { asset_id: "ASSET-1", title: "纳瓦尔宝典：财富与幸福指南", author: "埃里克·乔根森", content_type: 1, state: 3, path: "/x.epub" },
+  { asset_id: "ASSET-PDF", title: "某 PDF", author: "作者", content_type: 3, state: 3, path: "/x.pdf" },
+  { asset_id: "ASSET-CLOUD", title: "云端之书", author: "作者", content_type: 1, state: 5, path: "" },
+  { asset_id: "ASSET-NOTITLE", title: "", author: "作者", content_type: 1, state: 3, path: "/y.epub" }
+];
+const appleAnnotationRows: AppleAnnotationRow[] = [
+  { pk: 1, uuid: "U-1", type: 2, asset_id: "ASSET-1", selected_text: "第一条划线正文", representative_text: "rep", note: "Apple 笔记内容", creation_date: cocoaSeconds, deleted: 0, location: "epubcfi(/6/2!/4/2)" },
+  { pk: 2, uuid: null, type: 2, asset_id: "ASSET-1", selected_text: null, representative_text: "回退代表性文本", note: "", creation_date: cocoaSeconds, deleted: null },
+  { pk: 3, uuid: "U-3", type: 2, asset_id: "ASSET-1", selected_text: "", representative_text: "", note: "只有笔记的标注", creation_date: cocoaSeconds, deleted: 0 },
+  { pk: 4, uuid: "U-4", type: 1, asset_id: "ASSET-1", selected_text: "书签", representative_text: "", note: "", creation_date: cocoaSeconds, deleted: 0 },
+  { pk: 5, uuid: "U-5", type: 3, asset_id: "ASSET-1", selected_text: "", representative_text: "", note: "", creation_date: cocoaSeconds, deleted: 0 },
+  { pk: 6, uuid: "U-6", type: 2, asset_id: "ASSET-1", selected_text: "已删除", representative_text: "", note: "", creation_date: cocoaSeconds, deleted: 1 },
+  { pk: 7, uuid: "U-7", type: 2, asset_id: "ASSET-1", selected_text: "", representative_text: "", note: "", creation_date: cocoaSeconds, deleted: 0 },
+  { pk: 8, uuid: "U-8", type: 2, asset_id: "ASSET-PDF", selected_text: "PDF 高亮", representative_text: "", note: "", creation_date: cocoaSeconds, deleted: 0 },
+  { pk: 9, uuid: "U-9", type: 2, asset_id: "ASSET-MISSING", selected_text: "孤儿标注正文", representative_text: "", note: "", creation_date: cocoaSeconds, deleted: 0 },
+  { pk: 10, uuid: "U-10", type: 2, asset_id: "ASSET-CLOUD", selected_text: "云端书籍划线", representative_text: "", note: "", creation_date: cocoaSeconds, deleted: 0 },
+  { pk: 11, uuid: "U-1", type: 2, asset_id: "ASSET-1", selected_text: "重复 ID", representative_text: "", note: "", creation_date: cocoaSeconds, deleted: 0 },
+  { pk: null, uuid: null, type: 2, asset_id: "ASSET-1", selected_text: "缺少稳定标识", representative_text: "", note: "", creation_date: cocoaSeconds, deleted: 0 },
+  { pk: 13, uuid: "U-13", type: 2, asset_id: "ASSET-NOTITLE", selected_text: "元数据缺失书目的划线", representative_text: "", note: "", creation_date: "bad-date", deleted: 0 }
+];
+const appleResult = mapAppleBooksSqlite({
+  annotationRows: appleAnnotationRows,
+  libraryRows: appleLibraryRows,
+  now: NOW,
+  annotationFileName: "AEAnnotation_v1.sqlite",
+  libraryFileName: "BKLibrary-1-x.sqlite"
+});
+eq("Apple 有效标注 6 条（含回退/笔记/孤儿/云端/缺元数据/无日期）", appleResult.items.length, 6);
+const appleU1 = appleResult.items.find((item) => item.sourceId === "apple:annotation:U-1");
+check("Apple 稳定 ID = apple:annotation:<UUID>", Boolean(appleU1));
+check("Apple quote/insight 映射", appleU1?.quote === "第一条划线正文" && appleU1?.insight === "Apple 笔记内容");
+check("Apple created/chapter/page 留空且 CFI 仅存账本", appleU1?.page === undefined && !("chapter" in (appleU1 ?? {})) && appleU1?.extra.cfi === "epubcfi(/6/2!/4/2)");
+eq("Apple 来源时间本地时区", appleU1?.createdText, formatSlashDateLocal(expectedLocal));
+
+const applePk2 = appleResult.items.find((item) => item.sourceId === "apple:annotation:pk:2");
+check("UUID 缺失回退本机 PK 并标记不稳定", applePk2?.unstableId === true && applePk2?.quote === "回退代表性文本" && applePk2?.extra.representativeFallback === true);
+const appleNoteOnly = appleResult.items.find((item) => item.sourceId === "apple:annotation:U-3");
+check("只有 note 的标注保留（quote 空 + insight 笔记）", appleNoteOnly?.quote === "" && appleNoteOnly?.insight === "只有笔记的标注" && appleNoteOnly?.matchText === "只有笔记的标注");
+const appleOrphanItem = appleResult.items.find((item) => item.sourceId === "apple:annotation:U-9");
+const appleOrphanRaw = appleResult.books.find((book) => book.sourceBookId === "apple:asset:ASSET-MISSING");
+check("孤儿标注列入未匹配（不建 Unknown 书）", appleOrphanRaw?.isUnknownMeta === true && appleOrphanRaw?.isOrphan === true && Boolean(appleOrphanItem));
+const appleMissingTitleItem = appleResult.items.find((item) => item.sourceId === "apple:annotation:U-13");
+const appleMissingTitleRaw = appleResult.books.find((book) => book.sourceBookId === "apple:asset:ASSET-NOTITLE");
+check("书目元数据缺失归入未知元数据（不建 Unknown）", appleMissingTitleRaw?.isUnknownMeta === true && Boolean(appleMissingTitleItem));
+check("Apple 非法/缺失时间回退导入日", appleMissingTitleItem?.dateFallback === true && appleMissingTitleItem?.createdText === formatSlashDateLocal(NOW));
+eq("Apple 跳过计数：书签", appleResult.summary.skippedByCategory.bookmark, 1);
+eq("Apple 跳过计数：阅读位置", appleResult.summary.skippedByCategory["reading-position"], 1);
+eq("Apple 跳过计数：已删除", appleResult.summary.skippedByCategory.deleted, 1);
+eq("Apple 跳过计数：空内容", appleResult.summary.skippedByCategory.empty, 1);
+eq("Apple 跳过计数：PDF", appleResult.summary.skippedByCategory.pdf, 1);
+eq("Apple 跳过计数：重复 ID", appleResult.summary.skippedByCategory.duplicate, 1);
+eq("Apple 跳过计数：缺少标识", appleResult.summary.skippedByCategory["malformed-id"], 1);
+eq("Apple unstable ID 计数", appleResult.summary.unstableIdCount, 1);
+eq("Apple 孤儿计数", appleResult.summary.orphanCount, 1);
+eq("Apple 未知元数据计数（孤儿 + 缺书名）", appleResult.summary.unknownMetaCount, 2);
+eq("Apple iCloud 未下载书籍计数", appleResult.summary.cloudOnlyCount, 1);
+eq("Apple 日期回退计数", appleResult.summary.dateFallbackCount, 1);
+check("Apple 范围说明检查项存在", appleResult.checks.some((check) => check.title.includes("范围与完整性说明")));
+check("Apple 孤儿警告检查项存在", appleResult.checks.some((check) => check.title.includes("孤儿标注")));
+check("Apple iCloud 提示存在", appleResult.checks.some((check) => check.title.includes("iCloud")));
+
+const emptyApple = mapAppleBooksSqlite({ annotationRows: [], libraryRows: appleLibraryRows, now: NOW });
+check("空标注库给出可读校验错误", emptyApple.validationError !== null && emptyApple.items.length === 0);
+
+const appleGroups = buildImportBookGroups({
+  source: "apple",
+  rawBooks: appleResult.books,
+  books: navalBooks,
+  ledger: emptyLedger,
+  defaultStatus: "在读"
+});
+const appleNavalGroup = appleGroups.find((group) => group.sourceBookId === "apple:asset:ASSET-1");
+const appleOrphanGroup = appleGroups.find((group) => group.sourceBookId === "apple:asset:ASSET-MISSING");
+const appleNoTitleGroup = appleGroups.find((group) => group.sourceBookId === "apple:asset:ASSET-NOTITLE");
+check("Apple 带副标题书名匹配本地《纳瓦尔宝典》", appleNavalGroup?.action === "existing" && appleNavalGroup?.matchOrigin === "unique" && appleNavalGroup?.targetBookKey === "naval-key");
+check("Apple 孤儿书目分组默认跳过", appleOrphanGroup?.action === "skip" && appleOrphanGroup?.matchOrigin === "orphan");
+check("Apple 缺书名书目分组默认跳过", appleNoTitleGroup?.action === "skip" && appleNoTitleGroup?.matchOrigin === "unknown");
+
+const validationChecks = buildAppleValidationChecks({
+  annotationFileName: "AEAnnotation.sqlite",
+  libraryFileName: "BKLibrary.sqlite",
+  annotationQuickCheck: "ok",
+  libraryQuickCheck: "ok",
+  schema: validSchema,
+  hasAnnotationWal: false,
+  libraryWal: false
+});
+check("quick_check 通过但缺 wal 给出 warn", validationChecks.some((check) => check.status === "ok" && check.title.includes("AEAnnotation")) && validationChecks.some((check) => check.status === "warn" && check.title.includes("-wal")));
+const badQuickChecks = buildAppleValidationChecks({
+  annotationFileName: "AEAnnotation.sqlite",
+  libraryFileName: "BKLibrary.sqlite",
+  annotationQuickCheck: "database disk image is malformed",
+  libraryQuickCheck: "ok",
+  schema: validSchema,
+  hasAnnotationWal: true,
+  libraryWal: true
+});
+check("quick_check 损坏时标记 error", badQuickChecks.some((check) => check.status === "error" && check.desc.includes("malformed")));
+
+/* =====================================================================
+   5. 账本 / 墓碑 / 恢复 / 清除 / 基线匹配 / 文件名
+   ===================================================================== */
+console.log("账本：版本校验 / 墓碑 / 恢复 / 清除 / 重命名 / 对账保护");
+let invalidThrown = 0;
+for (const bad of [null, { version: 2 }, { version: 1 }, { version: 1, bookMappings: [], items: {}, ignored: "bad", skippedBooks: [], runs: [] }]) {
+  try {
+    normalizeImportState(bad);
+  } catch (error) {
+    invalidThrown += 1;
+    if (!(error instanceof Error) || !error.message.includes("导入账本")) {
+      failures += 1;
+      console.error(`FAIL  非法账本错误信息不可读：${String(error)}`);
+    }
+  }
+}
+eq("非法账本 JSON/版本/字段结构全部抛出可读错误", invalidThrown, 4);
+const roundtrip = normalizeImportState(JSON.parse(serializeImportState(emptyImportState())));
+check("空账本序列化/反序列化往返一致", roundtrip.version === 1 && roundtrip.items !== undefined && Array.isArray(roundtrip.ignored));
+
+const baseRecord = {
+  sourceId: "kindle:book:abc:quotehash",
+  sourceHash: "quotehash",
+  bookKey: "naval-key",
+  bookName: "纳瓦尔宝典",
+  cardPath: "读书卡片/文章摘要_2021-12-19-21-14-05.md",
+  importedAt: "2026-12-24T02:00:00.000Z",
+  status: "active" as const,
+  source: "kindle" as const,
+  sourceBookId: "kindle:book:abc",
+  quotePreview: "测试摘抄",
+  sourceDate: "2021/12/19"
+};
+let ledger = recordActiveItem(emptyImportState(), baseRecord);
+check("recordActiveItem 写入 active", ledger.items[baseRecord.sourceId]?.cardPath === baseRecord.cardPath);
+const deleted = applyCardDeleted(ledger, baseRecord.cardPath, "glean-delete", "2026-12-24T03:00:00.000Z");
+check("拾墨内删除写入墓碑并从 active 移除", deleted.changed && Object.keys(deleted.state.items).length === 0 && deleted.state.ignored.length === 1 && deleted.state.ignored[0].reason === "glean-delete");
+const deletedAgain = applyCardDeleted(deleted.state, baseRecord.cardPath, "vault-delete", "2026-12-24T04:00:00.000Z");
+check("重复删除幂等且不覆盖原墓碑原因", deletedAgain.changed === false && deletedAgain.state.ignored[0].reason === "glean-delete");
+const unrelatedDelete = applyCardDeleted(deleted.state, "读书卡片/其它.md", "vault-delete", "2026-12-24T04:00:00.000Z");
+check("删除非导入卡片不影响账本", unrelatedDelete.changed === false);
+
+let restored = restoreIgnored(deleted.state, [baseRecord.sourceId]);
+check("恢复导入仅移除忽略记录（不保留原文）", restored.removed === 1 && restored.state.ignored.length === 0 && JSON.stringify(restored.state).includes("第一条笔记") === false);
+ledger = recordActiveItem(emptyImportState(), baseRecord);
+const renamed = applyVaultRename(ledger, baseRecord.cardPath, "读书卡片/重命名.md");
+check("Vault 外部重命名更新账本路径", renamed.changed && renamed.state.items[baseRecord.sourceId]?.cardPath === "读书卡片/重命名.md");
+const deletedAfterRename = applyCardDeleted(renamed.state, "读书卡片/重命名.md", "vault-delete", "2026-12-24T05:00:00.000Z");
+check("重命名后删除仍能命中墓碑", deletedAfterRename.changed && deletedAfterRename.state.ignored[0].reason === "vault-delete");
+ledger = recordActiveItem(emptyImportState(), baseRecord);
+const renameIgnored = applyVaultRename(deleted.state, baseRecord.cardPath, "读书卡片/重命名墓碑.md");
+check("重命名同时更新 ignored 路径", renameIgnored.changed && renameIgnored.state.ignored[0].cardPath === "读书卡片/重命名墓碑.md");
+
+const cleared = clearIgnored(deleted.state, [baseRecord.sourceId]);
+check("清除忽略记录后不再忽略", cleared.removed === 1 && cleared.state.ignored.length === 0);
+
+// 对账：active 路径缺失 → ignored；excerpts 为空时中止
+ledger = recordActiveItem(emptyImportState(), baseRecord);
+const reconcileMoved = reconcileMissingCards(ledger, new Set(["读书卡片/其它.md"]), { excerptsFolderHasFiles: true }, "2026-12-24T06:00:00.000Z");
+check("对账：active 路径缺失移入墓碑（Vault 外部删除）", reconcileMoved.changed && reconcileMoved.moved === 1 && reconcileMoved.state.ignored[0].reason === "vault-delete" && Object.keys(reconcileMoved.state.items).length === 0);
+const reconcileAborted = reconcileMissingCards(ledger, new Set(), { excerptsFolderHasFiles: false }, "2026-12-24T06:00:00.000Z");
+check("对账保护：excerpts 目录为空/缺失时中止且不误标", reconcileAborted.aborted && !reconcileAborted.changed && reconcileAborted.state.ignored.length === 0 && Boolean(reconcileAborted.state.items[baseRecord.sourceId]));
+const reconcileExisting = reconcileMissingCards(ledger, new Set([baseRecord.cardPath]), { excerptsFolderHasFiles: true }, "2026-12-24T06:00:00.000Z");
+check("对账：路径仍存在不改动", !reconcileExisting.changed && Boolean(reconcileExisting.state.items[baseRecord.sourceId]));
+
+// 映射 / 跳过记忆互斥
+const linked = linkBookMapping(emptyLedger, { source: "kindle", sourceBookId: "kb", sourceTitle: "书名", sourceAuthor: "作者", bookKey: "naval-key", updatedAt: "2026-12-24T00:00:00.000Z" });
+check("linkBookMapping 写入映射", linked.bookMappings.length === 1 && linked.bookMappings[0].bookKey === "naval-key");
+const skippedToo = rememberSkippedBook(linked, { source: "kindle", sourceBookId: "kb", sourceTitle: "书名", sourceAuthor: "作者", createdAt: "2026-12-24T01:00:00.000Z" });
+check("记住跳过与书目映射互斥（移除旧关联）", skippedToo.skippedBooks.length === 1 && skippedToo.bookMappings.length === 0);
+const unlinked = unlinkBookMapping(linked, "kindle", "kb");
+check("解除书目关联", unlinked.bookMappings.length === 0);
+const groupPersist: ImportBookGroup[] = [
+  {
+    source: "kindle",
+    sourceBookId: "kb-existing",
+    sourceTitle: "旧书名",
+    sourceAuthor: "作者",
+    isUnknownMeta: false,
+    matchOrigin: "unique",
+    candidates: [],
+    action: "existing",
+    targetBookKey: "naval-key",
+    rememberSkip: false,
+    newBookDraft: { name: "", author: "", source: "Kindle", status: "在读" }
+  },
+  {
+    source: "kindle",
+    sourceBookId: "kb-skip",
+    sourceTitle: "跳过书",
+    sourceAuthor: "作者",
+    isUnknownMeta: false,
+    matchOrigin: "unmatched",
+    candidates: [],
+    action: "skip",
+    targetBookKey: "",
+    rememberSkip: true,
+    newBookDraft: { name: "跳过书", author: "作者", source: "Kindle", status: "在读" }
+  }
+];
+const persisted = applyGroupPersistence(emptyImportState(), groupPersist, "2026-12-24T07:00:00.000Z");
+check("执行时持久化映射与记住跳过", persisted.bookMappings.some((mapping) => mapping.sourceBookId === "kb-existing" && mapping.bookKey === "naval-key") && persisted.skippedBooks.some((entry) => entry.sourceBookId === "kb-skip"));
+
+// 忽略记录筛选
+const ignoredSample = [
+  { sourceId: "i1", source: "kindle" as const, bookName: "纳瓦尔宝典", quotePreview: "热爱阅读", sourceDate: "2021/12/19", deletedAt: "2026-12-24T00:00:00.000Z", reason: "glean-delete" as const },
+  { sourceId: "i2", source: "apple" as const, bookName: "认知觉醒", quotePreview: "元认知", sourceDate: "2021/12/10", deletedAt: "2026-12-24T00:00:00.000Z", reason: "vault-delete" as const }
+];
+check("忽略记录按来源/书名/关键词筛选", filterIgnoredRecords(ignoredSample, { source: "apple", bookName: "all", query: "元认知" }).length === 1 && filterIgnoredRecords(ignoredSample, { source: "all", bookName: "纳瓦尔宝典", query: "" })[0].sourceId === "i1");
+eq("忽略记录书目选项", collectIgnoredBookNames(ignoredSample), ["纳瓦尔宝典", "认知觉醒"]);
+
+/* =====================================================================
+   6. 预览分类 / 基线匹配 / 文件名规划
+   ===================================================================== */
+console.log("预览：5 桶分类 / 基线匹配 / 文件名同秒后缀");
+const stamp = "2021-12-19-21-14-05";
+const previewItems: ImportParsedItem[] = [
+  makeParsedItem("s-base", "q-base", "纳瓦尔宝典", "kindle:book:naval", stamp),
+  makeParsedItem("s-active", "q-active", "纳瓦尔宝典", "kindle:book:naval", stamp),
+  makeParsedItem("s-ignored", "q-ignored", "纳瓦尔宝典", "kindle:book:naval", stamp),
+  makeParsedItem("s-new", "q-new", "纳瓦尔宝典", "kindle:book:naval", stamp),
+  makeParsedItem("s-skipbook", "q-skip", "跳过书", "kindle:book:skip", stamp),
+  makeParsedItem("s-ambig", "q-ambig", "纳瓦尔宝典", "kindle:book:naval", stamp)
+];
+const rawBooks: ImportRawBook[] = [
+  { sourceBookId: "kindle:book:naval", source: "kindle", sourceTitle: "纳瓦尔宝典", sourceAuthor: "埃里克·乔根森", isUnknownMeta: false },
+  { sourceBookId: "kindle:book:skip", source: "kindle", sourceTitle: "跳过书", sourceAuthor: "", isUnknownMeta: false }
+];
+const previewGroups = buildImportBookGroups({
+  source: "kindle",
+  rawBooks,
+  books: navalBooks,
+  ledger: emptyLedger,
+  defaultStatus: "在读"
+});
+previewGroups[1].action = "skip";
+const skippedRecord: ImportSkippedRecord = { key: "k:skip", source: "kindle", category: "bookmark", label: "书签条目自动跳过", count: 2 };
+const previewParse: ImportParseResult = {
+  source: "kindle",
+  fileName: "My Clippings.txt",
+  fileMeta: "",
+  checks: [],
+  books: rawBooks,
+  items: previewItems,
+  skippedRecords: [skippedRecord],
+  summary: {
+    rawCount: 8, validCount: 6, skippedCount: 2, skippedByCategory: { bookmark: 2 },
+    mergedNotes: 0, mergedOverlaps: 0, mergedHighlights: 0, unstableIdCount: 0,
+    orphanCount: 0, unknownMetaCount: 0, cloudOnlyCount: 0, dateFallbackCount: 0
+  },
+  validationError: null
+};
+let previewLedger = emptyImportState();
+previewLedger = recordActiveItem(previewLedger, { ...baseRecord, sourceId: "s-active", cardPath: "读书卡片/active.md" });
+previewLedger = { ...previewLedger, ignored: [{ sourceId: "s-ignored", source: "kindle", bookKey: "naval-key", bookName: "纳瓦尔宝典", quotePreview: "q-ignored", sourceDate: "2021/12/19", deletedAt: "2026-12-24T00:00:00.000Z", reason: "glean-delete" }] };
+const existingExcerpts = [
+  { path: "读书卡片/baseline.md", bookKey: "naval-key", quote: "  Q-BASE  " },
+  { path: "读书卡片/ambig1.md", bookKey: "naval-key", quote: "q-ambig" },
+  { path: "读书卡片/ambig2.md", bookKey: "naval-key", quote: "Q-AMBIG" },
+  { path: "读书卡片/link-only.md", bookKey: undefined, quote: "q-link", book: "[[《纳瓦尔宝典》]]" }
+];
+const preview = buildImportPreview({
+  parseResult: previewParse,
+  groups: previewGroups,
+  ledger: previewLedger,
+  books: navalBooks,
+  existingExcerpts,
+  existingPaths: [`读书卡片/文章摘要_${stamp}.md`],
+  excerptsFolder: "读书卡片"
+});
+const byId = new Map(preview.classified.map((entry) => [entry.item.sourceId, entry]));
+check("active 条目归入已导入跳过", byId.get("s-active")?.bucket === "imported" && byId.get("s-active")?.label.includes("已导入"));
+check("忽略墓碑条目归入已删除忽略", byId.get("s-ignored")?.bucket === "ignored" && byId.get("s-ignored")?.label.includes("拾墨内删除"));
+check("基线匹配唯一命中归入已导入跳过", byId.get("s-base")?.bucket === "imported" && byId.get("s-base")?.baselineNew === true && byId.get("s-base")?.baselinePath === "读书卡片/baseline.md");
+check("基线匹配不唯一进入跳过（不静默合并/删除）", byId.get("s-ambig")?.bucket === "skipped" && byId.get("s-ambig")?.label.includes("基线匹配不唯一"));
+check("跳过书目下的条目归入异常/跳过", byId.get("s-skipbook")?.bucket === "skipped");
+check("新条目归入预计新增", byId.get("s-new")?.bucket === "new");
+check("基线匹配：空 book_key 时书名 wikilink 辅助", findBaselineMatches({ quote: "q-link", insight: "" }, "naval-key", "纳瓦尔宝典", existingExcerpts).length === 1);
+check("基线匹配：不同书不误匹配", findBaselineMatches({ quote: "q-new", insight: "" }, "other-key", "精力管理", existingExcerpts).length === 0);
+const newBaselineParse: ImportParseResult = {
+  ...previewParse,
+  items: [makeParsedItem("s-link", "q-link", "纳瓦尔宝典", "kindle:book:newbook", stamp)],
+  books: [{ sourceBookId: "kindle:book:newbook", source: "kindle", sourceTitle: "纳瓦尔宝典", sourceAuthor: "埃里克·乔根森", isUnknownMeta: false }],
+  skippedRecords: []
+};
+const newBaselineGroups = buildImportBookGroups({
+  source: "kindle",
+  rawBooks: newBaselineParse.books,
+  books: [],
+  ledger: emptyLedger,
+  defaultStatus: "在读"
+}).map((group) => ({
+  ...group,
+  action: "new" as const,
+  newBookDraft: { ...group.newBookDraft, name: "纳瓦尔宝典" }
+}));
+const newBaselinePreview = buildImportPreview({
+  parseResult: newBaselineParse,
+  groups: newBaselineGroups,
+  ledger: emptyLedger,
+  books: navalBooks,
+  existingExcerpts,
+  existingPaths: [],
+  excerptsFolder: "读书卡片"
+});
+check(
+  "新建书籍分组也先做基线匹配（书名/链接辅助命中则跳过且不新建书）",
+  newBaselinePreview.classified[0]?.bucket === "imported"
+    && newBaselinePreview.classified[0]?.baselineNew === true
+    && newBaselinePreview.classified[0]?.baselinePath === "读书卡片/link-only.md"
+    && newBaselinePreview.summary.newBooksCount === 0
+);
+eq("5 桶 summary：预计新增", preview.summary.newCount, 1);
+eq("5 桶 summary：已导入跳过", preview.summary.importedCount, 2);
+eq("5 桶 summary：已删除忽略", preview.summary.ignoredCount, 1);
+eq("5 桶 summary：异常/非范围跳过（2 原始跳过 + 2 条目跳过）", preview.summary.skippedCount, 4);
+eq("5 桶 summary：待确认书目", preview.summary.pendingBooks, 0);
+eq("预计新增文件路径同秒冲突加 -1 后缀", preview.plannedPaths["s-new"], `读书卡片/文章摘要_${stamp}-1.md`);
+
+const planned = planImportFileNames(previewItems, [`读书卡片/文章摘要_${stamp}.md`], "读书卡片");
+eq("文件名同秒冲突依次 -1/-2/-3", [planned["s-base"], planned["s-active"], planned["s-ignored"], planned["s-new"]], [
+  `读书卡片/文章摘要_${stamp}-1.md`,
+  `读书卡片/文章摘要_${stamp}-2.md`,
+  `读书卡片/文章摘要_${stamp}-3.md`,
+  `读书卡片/文章摘要_${stamp}-4.md`
+]);
+const plannedFresh = planImportFileNames(previewItems.slice(0, 2), [], "读书卡片");
+eq("无冲突时首条无后缀、同秒第二条 -1", [plannedFresh["s-base"], plannedFresh["s-active"]], [`读书卡片/文章摘要_${stamp}.md`, `读书卡片/文章摘要_${stamp}-1.md`]);
+const differentTimeItems = [makeParsedItem("t1", "q1", "书", "kindle:book:t", "2021-12-19-21-14-05"), makeParsedItem("t2", "q2", "书", "kindle:book:t", "2021-12-20-21-14-05")];
+eq("不同来源时间使用各自时间戳", Object.values(planImportFileNames(differentTimeItems, [], "读书卡片")), ["读书卡片/文章摘要_2021-12-19-21-14-05.md", "读书卡片/文章摘要_2021-12-20-21-14-05.md"]);
+check("文件时间戳本地格式", formatFilenameTimestampLocal(new Date(2026, 0, 2, 3, 4, 5)) === "2026-01-02-03-04-05");
+
+/* =====================================================================
+   辅助
+   ===================================================================== */
+function makeParsedItem(
+  sourceId: string,
+  quote: string,
+  bookTitle: string,
+  sourceBookId: string,
+  stampValue: string
+): ImportParsedItem {
+  return {
+    sourceId,
+    source: "kindle",
+    sourceBookId,
+    sourceBookTitle: bookTitle,
+    quote,
+    insight: "",
+    sourceDate: new Date(2021, 11, 19, 21, 14, 5),
+    createdText: "2021/12/19",
+    filenameStamp: stampValue,
+    extra: { locationLabel: "位置 #1-2" },
+    sourceHash: stableHash(normalizeQuoteForMatch(quote)),
+    matchText: quote
+  };
+}
+
+console.log("");
+console.log(`共 ${assertions} 条断言`);
+if (failures > 0) {
+  console.error(`${failures} import logic test(s) failed`);
+  process.exit(1);
+}
+console.log("all import-logic tests passed");

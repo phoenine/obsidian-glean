@@ -1,0 +1,732 @@
+/**
+ * P3 高亮导入管线集成测试（内存 Vault mock + 真实 /usr/bin/sqlite3 临时小库）：
+ * - Kindle 解析 → 预览 → 批量执行（静默建卡）→ 失败重试不重复建书 → 重复导入不覆盖本地编辑
+ * - 删除不复活（拾墨内删除 / Vault 外部删除）/ 重命名 / 恢复导入 / 对账保护
+ * - 基线匹配已有卡片（唯一命中跳过 + 不唯一跳过）
+ * - Apple Books 副本只读校验与导入、损坏/缺库/缺列/原库路径/非 macOS 阻断
+ * - 账本写入失败与损坏账本可读错误（不建半套状态）
+ */
+import { App, TFile } from "./mocks/obsidian-mock.ts";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { createRequire } from "node:module";
+import * as os from "node:os";
+import * as path from "node:path";
+import { BookService } from "../src/services/book-service.ts";
+import { ExcerptService } from "../src/services/excerpt-service.ts";
+import { ImportService } from "../src/services/import-service.ts";
+import {
+  SystemSqliteReader,
+  readAppleBooksCopy,
+  stageAppleBooksCopy
+} from "../src/services/apple-books-reader.ts";
+import { buildAppleAnnotationQuery, buildAppleLibraryQuery } from "../src/utils/apple-import.ts";
+import { formatFilenameTimestampLocal } from "../src/utils/import-normalize.ts";
+import type { ImportBookGroup, ImportExecutionProgress, ImportParseResult } from "../src/utils/import-types.ts";
+import type { ZhaiZhaiSettings } from "../src/types.ts";
+
+// 测试 bundle 输出 ESM；为延迟加载的 Node 内置模块提供 require（Obsidian 桌面端为 CJS 原生 require）
+if (typeof globalThis.require !== "function") {
+  (globalThis as unknown as { require: NodeRequire }).require = createRequire(import.meta.url);
+}
+
+let failures = 0;
+let assertions = 0;
+
+function check(name: string, condition: boolean, detail?: string): void {
+  assertions += 1;
+  if (condition) {
+    console.log(`  ok  ${name}`);
+  } else {
+    failures += 1;
+    console.error(`FAIL  ${name}${detail ? `\n  ${detail}` : ""}`);
+  }
+}
+
+function eq(name: string, actual: unknown, expected: unknown): void {
+  check(name, JSON.stringify(actual) === JSON.stringify(expected), `expected: ${JSON.stringify(expected)}\n  actual: ${JSON.stringify(actual)}`);
+}
+
+const FIXED_NOW = new Date(2026, 11, 24, 10, 30, 0);
+
+function makeSettings(overrides: Partial<ZhaiZhaiSettings> = {}): ZhaiZhaiSettings {
+  return {
+    booksFolder: "Books",
+    excerptsFolder: "读书卡片",
+    moods: ["冷静", "警醒", "成长", "认知", "治愈"],
+    defaultStatus: "在读",
+    includeThinkingCallouts: true,
+    includeDataviewSection: true,
+    wrapNameInBookBrackets: true,
+    homeFile: "Database/藏书阁.base",
+    aiModel: { runtime: "disabled", apiBaseUrl: "", apiKey: "", model: "" },
+    ...overrides
+  };
+}
+
+function bookNote(input: { name: string; key: string; author: string; source?: string; status?: string }): string {
+  return [
+    "---",
+    "start: 2024/01/01",
+    `book_key: ${input.key}`,
+    "cover:",
+    `name: ${input.name}`,
+    "author:",
+    `  - ${input.author}`,
+    "description:",
+    "score:",
+    "category:",
+    "source:",
+    `  - ${input.source ?? "Kindle"}`,
+    `status: ${input.status ?? "在读"}`,
+    "---",
+    "",
+    "## 读书卡片",
+    ""
+  ].join("\n");
+}
+
+function excerptNote(input: { created?: string; bookKey: string; quote: string; book: string; insight?: string }): string {
+  return [
+    "---",
+    `created: ${input.created ?? "2024/01/01"}`,
+    `book_key: ${input.bookKey}`,
+    `quote: ${input.quote}`,
+    `book: "[[《${input.book}》]]"`,
+    `insight: ${input.insight ?? ""}`,
+    "chapter:",
+    "page:",
+    "tags:",
+    "mood:",
+    "---",
+    ""
+  ].join("\n");
+}
+
+interface Env {
+  app: App;
+  settings: ZhaiZhaiSettings;
+  books: BookService;
+  excerpts: ExcerptService;
+  service: ImportService;
+}
+
+function makeEnv(initialFiles: Record<string, string>, settingsOverrides: Partial<ZhaiZhaiSettings> = {}): Env {
+  const app = new App(initialFiles);
+  const settings = makeSettings(settingsOverrides);
+  const books = new BookService(app as unknown as ConstructorParameters<typeof BookService>[0], () => settings);
+  const excerpts = new ExcerptService(app as unknown as ConstructorParameters<typeof ExcerptService>[0], () => settings);
+  const service = new ImportService(
+    app as unknown as ConstructorParameters<typeof ImportService>[0],
+    () => settings,
+    books,
+    excerpts,
+    { pluginId: "zhaizhai", now: () => FIXED_NOW }
+  );
+  return { app, settings, books, excerpts, service };
+}
+
+function bookList(env: Env) {
+  return env.books.listBooks();
+}
+
+function excerptList(env: Env) {
+  return env.excerpts.listExcerpts();
+}
+
+function countFiles(env: Env, prefix: string): number {
+  return env.app.vault.getFiles().filter((file) => file.path.startsWith(prefix)).length;
+}
+
+function ledgerFilePath(): string {
+  return ".obsidian/plugins/zhaizhai/import-state.json";
+}
+
+/* =====================================================================
+   1. Kindle 端到端：导入 / 失败重试 / 不重复建书 / 不覆盖本地编辑 / 删除不复活 / 恢复
+   ===================================================================== */
+console.log("Kindle 端到端：导入 / 重试 / 本地编辑 / 删除不复活 / 恢复");
+{
+  const env = makeEnv({
+    "Books/《纳瓦尔宝典》.md": bookNote({ name: "纳瓦尔宝典", key: "NAVALKEY", author: "埃里克·乔根森" }),
+    "读书卡片/文章摘要_2024-01-01-08-00-00.md": excerptNote({ bookKey: "NAVALKEY", quote: "原有卡片", book: "纳瓦尔宝典" })
+  });
+  await env.service.init();
+  check("账本初始为空且无读取错误", env.service.getLoadError() === null && env.service.summary().totalActive === 0);
+
+  const kindleText = [
+    "纳瓦尔宝典 (埃里克·乔根森)",
+    "- 您在位置 #100-110的标注 | 添加于 2024年1月2日 上午10:00:00",
+    "纳瓦尔摘抄正文",
+    "",
+    "==========",
+    "全新书籍 (新作者)",
+    "- 您在位置 #200-210的标注 | 添加于 2024年1月3日 上午11:00:00",
+    "新书摘抄一",
+    "",
+    "==========",
+    "全新书籍 (新作者)",
+    "- 您在位置 #220-230的标注 | 添加于 2024年1月3日 上午11:00:00",
+    "新书摘抄二",
+    "",
+    "==========",
+    "全新书籍 (新作者)",
+    "- 您在位置 #240 的书签 | 添加于 2024年1月3日 上午11:00:00",
+    "",
+    "=========="
+  ].join("\n");
+  const parseResult = env.service.parseKindleFile("My Clippings.txt", new TextEncoder().encode(kindleText));
+  check("Kindle 解析：3 条有效 + 1 条书签跳过", parseResult.items.length === 3 && parseResult.skippedRecords.length === 1);
+
+  const preview1 = await env.service.prepareImport(parseResult);
+  const navalGroup = preview1.groups.find((group) => group.sourceTitle === "纳瓦尔宝典")!;
+  const newGroup = preview1.groups.find((group) => group.sourceTitle === "全新书籍")!;
+  check("Kindle 现有书唯一命中预选", navalGroup.action === "existing" && navalGroup.targetBookKey === "NAVALKEY" && navalGroup.matchOrigin === "unique");
+  check("Kindle 未命中书默认待确认（不静默新建）", newGroup.action === "pending" && newGroup.matchOrigin === "unmatched");
+  eq("未解决待确认书目时待确认计数", preview1.summary.pendingBooks, 1);
+  eq("预览新增计数（未确认书目下的条目计入预计新增）", preview1.summary.newCount, 3);
+
+  // 模拟用户在 UI 选择「新建书籍」并填写书名/作者/状态
+  const groups: ImportBookGroup[] = preview1.groups.map((group) =>
+    group.sourceBookId === newGroup.sourceBookId
+      ? {
+          ...group,
+          action: "new" as const,
+          newBookDraft: { ...group.newBookDraft, name: "全新书籍", author: "新作者", source: "Kindle", status: "在读" }
+        }
+      : group
+  );
+  const preview2 = env.service.buildPreviewWithGroups(parseResult, groups);
+  eq("解决书目匹配后待确认归零", preview2.summary.pendingBooks, 0);
+  eq("解决书目匹配后预计新建 1 本书、3 条摘抄", [preview2.summary.newBooksCount, preview2.summary.newCount], [1, 3]);
+  const plannedNewPaths = Object.values(preview2.plannedPaths);
+  check("预览预计同秒冲突 -1 后缀", plannedNewPaths.some((p) => p.endsWith("文章摘要_2024-01-03-11-00-00.md")) && plannedNewPaths.some((p) => p.endsWith("文章摘要_2024-01-03-11-00-00-1.md")), plannedNewPaths.join(", "));
+
+  // 模拟第二条新卡写入失败一次（文件被占用）
+  const vaultAny = env.app.vault as unknown as {
+    create(path: string, content: string): Promise<TFile>;
+  };
+  const originalCreate = vaultAny.create.bind(env.app.vault);
+  let failPath: string | null = "读书卡片/文章摘要_2024-01-03-11-00-00-1.md";
+  vaultAny.create = async (filePath: string, content: string) => {
+    if (failPath && filePath === failPath) {
+      failPath = null;
+      throw new Error("EBUSY：目标文件被外部同步进程短暂占用");
+    }
+    return originalCreate(filePath, content);
+  };
+
+  const progressEvents: ImportExecutionProgress[] = [];
+  const result1 = await env.service.executeImport({
+    parseResult,
+    groups,
+    onProgress: (progress) => progressEvents.push(progress)
+  });
+  check("批量执行进度回调含 total=3 与完成计数", progressEvents.some((event) => event.total === 3) && progressEvents.some((event) => event.done >= 1));
+  eq("首次导入：新建 2 条、失败 1 条", [result1.createdCount, result1.failedItems.length], [2, 1]);
+  eq("首次导入：新建书籍 1 本、跳过书签 1 条", [result1.createdBooksCount, result1.skippedInvalid], [1, 1]);
+  check("失败条目记录文件名与可读错误", result1.failedItems[0].fileHint.endsWith("文章摘要_2024-01-03-11-00-00-1.md") && result1.failedItems[0].error.includes("EBUSY"));
+  eq("失败项所属分书目行标记 failed", result1.perBook.find((row) => row.title === "全新书籍")?.failed, 1);
+  check("首次导入后书籍与卡片写入", bookList(env).some((book) => book.name === "全新书籍") && countFiles(env, "读书卡片/") === 3);
+  check("批处理只落 1 本新书（未重复建书）", bookList(env).filter((book) => book.name === "全新书籍").length === 1);
+
+  const newBook = bookList(env).find((book) => book.name === "全新书籍")!;
+  check("新书 book_key 为 32 位十六进制且不采用 asset_id", /^[A-F0-9]{32}$/.test(newBook.bookKey));
+  const bookContent = env.app.vault.contents.get(newBook.path) ?? "";
+  check("新书 source 沿用 Kindle、status 沿用默认设置", bookContent.includes("  - Kindle") && bookContent.includes("status: 在读"));
+  check("新书正文写入 dataviewjs（复用 BookService）", bookContent.includes("## 读书卡片") && bookContent.includes("```dataviewjs"));
+
+  const importedCard = excerptList(env).find((excerpt) => excerpt.quote === "纳瓦尔摘抄正文")!;
+  const cardContent = env.app.vault.contents.get(importedCard.path) ?? "";
+  const fieldOrder = ["created:", "book_key:", "quote:", "book:", "insight:", "chapter:", "page:", "tags:", "mood:"].map((field) => cardContent.indexOf(`${field}`));
+  check("摘抄 frontmatter 字段顺序符合 KnowledgeOS", fieldOrder.every((index, i) => index >= 0 && (i === 0 || index > fieldOrder[i - 1])), fieldOrder.join(","));
+  check("导入卡片零 schema 变更（无来源/CFI 字段）", !/source_id|sourceId|cfi|location|importedAt/i.test(cardContent));
+  check("导入卡片 created 使用来源本地时间", cardContent.includes("created: 2024/01/02"));
+  check("导入卡片 chapter/page/tags/mood 留空", cardContent.includes("chapter:\n") && cardContent.includes("page:\n") && cardContent.includes("tags:\n") && cardContent.includes("mood:\n"));
+  check("导入卡片思考卡骨架按 includeThinkingCallouts 写入", cardContent.includes("## 思考卡片") && cardContent.includes("> [!note] Topic"));
+  check("导入卡片文件名使用来源时间本地时区", importedCard.path === "读书卡片/文章摘要_2024-01-02-10-00-00.md", importedCard.path);
+
+  // 重试失败项：复用已建新书，不重复建书
+  const booksBeforeRetry = bookList(env).length;
+  const result2 = await env.service.retryFailedImport({ result: result1 });
+  eq("重试后失败项清零、新增 3 条", [result2.failedItems.length, result2.createdCount], [0, 3]);
+  eq("重试后书籍数量不变（不重复建书）", bookList(env).length, booksBeforeRetry);
+  eq("重试后分书目行 failed 归零", result2.perBook.find((row) => row.title === "全新书籍")?.failed, 0);
+  check("重试补建同秒 -1 后缀卡片", Boolean(env.app.vault.getAbstractFileByPath("读书卡片/文章摘要_2024-01-03-11-00-00-1.md")));
+  check("重试后账本 mapping 记忆 sourceBookId → book_key", env.service.getLedgerState().bookMappings.some((mapping) => mapping.sourceBookId === newGroup.sourceBookId && mapping.bookKey === newBook.bookKey));
+  check("账本 active 记录 3 条并含来源元数据", Object.keys(env.service.getLedgerState().items).length === 3 && env.service.getLedgerState().items[importedCard.sourceId ?? ""] === undefined);
+  const storedLedger = env.app.vault.adapter.files.get(ledgerFilePath());
+  check("账本落盘插件目录 import-state.json（非 data.json）", Boolean(storedLedger) && !env.app.vault.adapter.files.has(".obsidian/plugins/zhaizhai/data.json"));
+  check("导入历史记录最近一次结果", env.service.getLedgerState().runs[0].createdCount === 3 && env.service.getLedgerState().runs[0].failedCount === 0);
+
+  // 本地编辑后重复导入：不覆盖本地修改
+  const editedContent = cardContent
+    .replace("quote: 纳瓦尔摘抄正文", "quote: 本地改写的摘抄正文")
+    .replace("insight:", "insight: 我的本地感悟")
+    .replace("mood:", "mood: 治愈")
+    .replace("tags:", "tags:\n  - 本地标签");
+  env.app.vault.addFile(importedCard.path, editedContent);
+  const previewRepeat = await env.service.prepareImport(parseResult);
+  eq("重复导入：3 条已导入跳过、无新增", [previewRepeat.summary.newCount, previewRepeat.summary.importedCount], [0, 3]);
+  const repeatResult = await env.service.executeImport({
+    parseResult,
+    groups: previewRepeat.groups
+  });
+  eq("重复导入执行不新建任何卡片", repeatResult.createdCount, 0);
+  eq("重复导入不覆盖本地 quote/insight/mood/tags/文件名", env.app.vault.contents.get(importedCard.path), editedContent);
+  check("重复导入后卡片数量不增加", countFiles(env, "读书卡片/") === 4);
+
+  // 拾墨内删除（带 pending 标记）→ 墓碑原因「拾墨内删除」
+  const newCardOne = excerptList(env).find((excerpt) => excerpt.quote === "新书摘抄一")!;
+  env.service.beginInPluginDelete(newCardOne.path);
+  env.app.vault.removeFile(newCardOne.path);
+  await env.service.handleVaultFileDeleted(newCardOne.path);
+  env.service.endInPluginDelete(newCardOne.path);
+  const tombGlean = env.service.getLedgerState().ignored.find((entry) => entry.reason === "glean-delete");
+  check("拾墨内删除写入墓碑且 active 移除", Boolean(tombGlean) && tombGlean?.bookName === "全新书籍" && tombGlean?.quotePreview === "新书摘抄一" && !env.service.getLedgerState().items[tombGlean!.sourceId]);
+  const previewAfterDelete = await env.service.prepareImport(parseResult);
+  eq("删除后重复导入：已删除忽略 1、无新增", [previewAfterDelete.summary.ignoredCount, previewAfterDelete.summary.newCount], [1, 0]);
+  const newCardOneSourceId = tombGlean!.sourceId;
+  await env.service.restoreIgnored([newCardOneSourceId]);
+  check("恢复导入仅取消忽略（不立即重建卡片）", !env.service.getLedgerState().ignored.some((entry) => entry.sourceId === newCardOneSourceId) && !env.app.vault.getAbstractFileByPath(newCardOne.path));
+  const previewRestored = await env.service.prepareImport(parseResult);
+  check("恢复导入后下次导入归入预计新增", previewRestored.classified.find((entry) => entry.item.sourceId === newCardOneSourceId)?.bucket === "new");
+  const restoreExec = await env.service.executeImport({ parseResult, groups: previewRestored.groups });
+  eq("恢复导入后下次导入重建卡片", restoreExec.createdCount, 1);
+  check("恢复导入重建卡片落盘", countFiles(env, "读书卡片/") === 4 && Boolean(env.app.vault.getAbstractFileByPath(newCardOne.path)));
+
+  // Vault 外部重命名维护路径，再删除写入 vault-delete
+  const renamedPath = "读书卡片/外部重命名卡片.md";
+  const contentBeforeRename = env.app.vault.contents.get(importedCard.path) ?? "";
+  env.app.vault.removeFile(importedCard.path);
+  env.app.vault.addFile(renamedPath, contentBeforeRename);
+  await env.service.handleVaultFileRenamed(importedCard.path, renamedPath);
+  const renamedRecord = Object.values(env.service.getLedgerState().items).find((record) => record.cardPath === renamedPath);
+  check("Vault 外部重命名迁移账本 active 路径", Boolean(renamedRecord));
+  env.app.vault.removeFile(renamedPath);
+  await env.service.handleVaultFileDeleted(renamedPath);
+  const tombVault = env.service.getLedgerState().ignored.find((entry) => entry.sourceId === renamedRecord!.sourceId);
+  check("Vault 外部删除写入墓碑 cause=vault-delete", tombVault?.reason === "vault-delete");
+
+  // 对账：active 但文件缺失（未收到 delete 事件）→ 显式导入时移入 ignored
+  const newCardTwo = excerptList(env).find((excerpt) => excerpt.quote === "新书摘抄二")!;
+  env.app.vault.removeFile(newCardTwo.path);
+  const previewReconcile = await env.service.prepareImport(parseResult);
+  check("显式导入对账：路径缺失的 active 移入 ignored（vault-delete）", previewReconcile.summary.ignoredCount >= 2 && env.service.getLedgerState().ignored.some((entry) => entry.bookName === "全新书籍" && entry.reason === "vault-delete"));
+}
+
+/* =====================================================================
+   2. 取消剩余导入
+   ===================================================================== */
+console.log("批量执行：取消剩余导入");
+{
+  const env = makeEnv({
+    "Books/《取消之书》.md": bookNote({ name: "取消之书", key: "CANCELKEY", author: "取消作者" })
+  });
+  await env.service.init();
+  const text = [
+    "取消之书 (取消作者)",
+    "- 您在位置 #1-2的标注 | 添加于 2024年2月1日 上午8:00:00",
+    "取消测试第一条",
+    "==========",
+    "取消之书 (取消作者)",
+    "- 您在位置 #3-4的标注 | 添加于 2024年2月1日 上午8:00:01",
+    "取消测试第二条",
+    "==========",
+    "取消之书 (取消作者)",
+    "- 您在位置 #5-6的标注 | 添加于 2024年2月1日 上午8:00:02",
+    "取消测试第三条",
+    "=========="
+  ].join("\n");
+  const parseResult = env.service.parseKindleFile("cancel.txt", text);
+  const preview = await env.service.prepareImport(parseResult);
+  eq("取消测试准备：3 条预计新增", preview.summary.newCount, 3);
+  let done = 0;
+  const result = await env.service.executeImport({
+    parseResult,
+    groups: preview.groups,
+    onProgress: (progress) => {
+      done = progress.done;
+    },
+    shouldCancel: () => done >= 1
+  });
+  check("取消剩余：仅写入 1 条并标记取消/剩余 2 条", result.wasCancelled && result.createdCount === 1 && result.remainingOnCancel === 2, JSON.stringify({ cancelled: result.wasCancelled, created: result.createdCount, remaining: result.remainingOnCancel }));
+  eq("取消后仅落盘 1 张卡片", countFiles(env, "读书卡片/"), 1);
+  check("取消后已写入卡片保留", excerptList(env).some((excerpt) => excerpt.quote === "取消测试第一条"));
+}
+
+/* =====================================================================
+   3. 基线匹配已有卡片（唯一命中跳过 + 不唯一跳过）
+   ===================================================================== */
+console.log("基线匹配已有卡片：唯一命中跳过 / 不唯一跳过");
+{
+  const env = makeEnv({
+    "Books/《基线之书》.md": bookNote({ name: "基线之书", key: "BASEKEY", author: "基线作者" }),
+    "读书卡片/手工卡片.md": excerptNote({ bookKey: "BASEKEY", quote: "已有手工摘抄内容", book: "基线之书", insight: "手工感悟保留" }),
+    "读书卡片/重复卡片1.md": excerptNote({ bookKey: "BASEKEY", quote: "重复基线引用", book: "基线之书" }),
+    "读书卡片/重复卡片2.md": excerptNote({ bookKey: "BASEKEY", quote: " 重复基线引用 ", book: "基线之书" })
+  });
+  await env.service.init();
+  const text = [
+    "基线之书 (基线作者)",
+    "- 您在位置 #1-2的标注 | 添加于 2024年3月1日 上午9:00:00",
+    "已有手工摘抄内容",
+    "==========",
+    "基线之书 (基线作者)",
+    "- 您在位置 #3-4的标注 | 添加于 2024年3月1日 上午9:00:01",
+    "重复基线引用",
+    "=========="
+  ].join("\n");
+  const parseResult = env.service.parseKindleFile("baseline.txt", text);
+  const preview = await env.service.prepareImport(parseResult);
+  const uniqueItem = parseResult.items.find((item) => item.quote === "已有手工摘抄内容")!;
+  const ambigItem = parseResult.items.find((item) => item.quote === "重复基线引用")!;
+  const uniqueClass = preview.classified.find((entry) => entry.item.sourceId === uniqueItem.sourceId)!;
+  const ambigClass = preview.classified.find((entry) => entry.item.sourceId === ambigItem.sourceId)!;
+  check("基线唯一命中归入已导入跳过并记录路径", uniqueClass.bucket === "imported" && uniqueClass.baselineNew === true && uniqueClass.baselinePath === "读书卡片/手工卡片.md");
+  check("基线匹配不唯一进入跳过且不静默合并/删除", ambigClass.bucket === "skipped" && ambigClass.label.includes("基线匹配不唯一"));
+  eq("基线场景 5 桶统计", [preview.summary.newCount, preview.summary.importedCount, preview.summary.skippedCount], [0, 1, 1]);
+  const result = await env.service.executeImport({ parseResult, groups: preview.groups });
+  eq("基线匹配不重复建卡", [result.createdCount, countFiles(env, "读书卡片/")], [0, 3]);
+  const activeBaseline = env.service.getLedgerState().items[uniqueItem.sourceId];
+  check("基线匹配写入账本 active 并标记 baseline", activeBaseline?.baseline === true && activeBaseline?.cardPath === "读书卡片/手工卡片.md");
+  check("已有手工卡片未被改写", (env.app.vault.contents.get("读书卡片/手工卡片.md") ?? "").includes("insight: 手工感悟保留"));
+}
+
+/* =====================================================================
+   4. 新书创建失败 → 重试只建 1 本不重复
+   ===================================================================== */
+console.log("失败重试：建书失败后重试不重复建书");
+{
+  const env = makeEnv({});
+  await env.service.init();
+  const text = [
+    "重试新书 (重试作者)",
+    "- 您在位置 #1-2的标注 | 添加于 2024年4月1日 上午9:00:00",
+    "重试新书摘抄",
+    "=========="
+  ].join("\n");
+  const parseResult = env.service.parseKindleFile("retry.txt", text);
+  const preview = await env.service.prepareImport(parseResult);
+  const groups = preview.groups.map((group) => ({
+    ...group,
+    action: "new" as const,
+    newBookDraft: { ...group.newBookDraft, name: "重试新书", author: "重试作者", source: "Kindle", status: "在读" }
+  }));
+  const vaultAny = env.app.vault as unknown as { create(path: string, content: string): Promise<TFile> };
+  const originalCreate = vaultAny.create.bind(env.app.vault);
+  let bookCreateFailed = false;
+  vaultAny.create = async (filePath: string, content: string) => {
+    if (!bookCreateFailed && filePath.startsWith("Books/")) {
+      bookCreateFailed = true;
+      throw new Error("EACCES：无法创建书籍笔记");
+    }
+    return originalCreate(filePath, content);
+  };
+  const first = await env.service.executeImport({ parseResult, groups });
+  check("建书失败时记录失败项且不建书", first.failedItems.length === 1 && first.createdBooksCount === 0 && bookList(env).length === 0);
+  const retry = await env.service.retryFailedImport({ result: first });
+  eq("重试成功建书 1 本并建卡 1 张", [retry.failedItems.length, retry.createdCount, retry.createdBooksCount, bookList(env).length, countFiles(env, "读书卡片/")], [0, 1, 1, 1, 1]);
+  check("重试后不重复建书（同名书仅 1 本）", bookList(env).filter((book) => book.name === "重试新书").length === 1);
+  check("重试后账本映射已写入", env.service.getLedgerState().bookMappings.some((mapping) => mapping.sourceTitle === "重试新书"));
+}
+
+/* =====================================================================
+   5. 账本写入失败与损坏账本保护
+   ===================================================================== */
+console.log("账本持久化：写入失败可读错误 / 损坏文件不被覆盖");
+{
+  const env = makeEnv({
+    "Books/《账本之书》.md": bookNote({ name: "账本之书", key: "LEDGERKEY", author: "账本作者" })
+  });
+  await env.service.init();
+  const text = [
+    "账本之书 (账本作者)",
+    "- 您在位置 #1-2的标注 | 添加于 2024年5月1日 上午9:00:00",
+    "账本测试摘抄",
+    "=========="
+  ].join("\n");
+  const parseResult = env.service.parseKindleFile("ledger.txt", text);
+  const preview = await env.service.prepareImport(parseResult);
+  const result = await env.service.executeImport({ parseResult, groups: preview.groups });
+  eq("账本写入失败测试前：成功导入 1 条", result.createdCount, 1);
+  const cardPath = excerptList(env)[0].path;
+  const ledgerBefore = env.app.vault.adapter.files.get(ledgerFilePath()) ?? "";
+  env.app.vault.adapter.failWrites = true;
+  env.app.vault.removeFile(cardPath);
+  let writeError = "";
+  try {
+    await env.service.handleVaultFileDeleted(cardPath);
+  } catch (error) {
+    writeError = error instanceof Error ? error.message : String(error);
+  }
+  check("账本写入失败抛出可读错误", writeError.includes("写入导入账本失败") && writeError.includes("permission denied"));
+  check("写入失败不提交半套内存状态（active 仍保留）", Object.keys(env.service.getLedgerState().items).length === 1);
+  eq("写入失败不破坏账本文件内容", env.app.vault.adapter.files.get(ledgerFilePath()), ledgerBefore);
+  check("写入失败清理临时文件", !env.app.vault.adapter.files.has(`${ledgerFilePath()}.tmp`));
+  env.app.vault.adapter.failWrites = false;
+
+  // 损坏账本：启动给可读错误，不覆盖文件，导入被阻断
+  env.app.vault.adapter.files.set(ledgerFilePath(), "{broken json");
+  const envBroken = makeEnv({
+    "Books/《账本之书》.md": bookNote({ name: "账本之书", key: "LEDGERKEY", author: "账本作者" })
+  });
+  envBroken.app.vault.adapter.files.set(ledgerFilePath(), "{broken json");
+  await envBroken.service.init();
+  const loadError = envBroken.service.getLoadError();
+  check("损坏账本启动产生可读错误", Boolean(loadError) && loadError!.includes("读取导入账本失败") && loadError!.includes("JSON"));
+  eq("损坏账本不被覆盖", envBroken.app.vault.adapter.files.get(ledgerFilePath()), "{broken json");
+  let importBlocked = "";
+  try {
+    await envBroken.service.prepareImport(envBroken.service.parseKindleFile("x.txt", text));
+  } catch (error) {
+    importBlocked = error instanceof Error ? error.message : String(error);
+  }
+  check("账本不可用时导入被阻断并给出同一可读错误", importBlocked.includes("读取导入账本失败"));
+  eq("损坏账本在阻断后仍保持原样", envBroken.app.vault.adapter.files.get(ledgerFilePath()), "{broken json");
+}
+
+/* =====================================================================
+   6. Apple Books 端到端（真实 sqlite3 临时小库）
+   ===================================================================== */
+console.log("Apple Books：真实 sqlite3 临时库校验 / 过滤 / 导入");
+const SQLITE = "/usr/bin/sqlite3";
+const sqliteAvailable = existsSync(SQLITE);
+if (!sqliteAvailable) {
+  console.log("  skip  /usr/bin/sqlite3 不可用，跳过 Apple Books SQLite 实际读取测试");
+} else {
+  const tmpDir = mkdtempSync(path.join(os.tmpdir(), "zhaizhai-test-apple-"));
+  try {
+    const cocoa = (iso: string) => Date.parse(iso) / 1000 - 978307200;
+    const date1Iso = "2024-01-02T03:04:05.000Z";
+    const date2Iso = "2024-01-03T04:05:06.000Z";
+    const date3Iso = "2024-01-04T05:06:07.000Z";
+    const date4Iso = "2024-01-05T06:07:08.000Z";
+
+    const annotationDb = path.join(tmpDir, "AEAnnotation_v10312011_1727_local.sqlite");
+    const libraryDb = path.join(tmpDir, "BKLibrary-1-091020131601.sqlite");
+    const schemaAnn = `CREATE TABLE ZAEANNOTATION (
+      Z_PK INTEGER PRIMARY KEY,
+      ZANNOTATIONUUID TEXT,
+      ZANNOTATIONTYPE INTEGER,
+      ZANNOTATIONASSETID TEXT,
+      ZANNOTATIONSELECTEDTEXT TEXT,
+      ZREPRESENTATIVETEXT TEXT,
+      ZANNOTATIONNOTE TEXT,
+      ZANNOTATIONCREATIONDATE REAL,
+      ZANNOTATIONDELETED INTEGER,
+      ZANNOTATIONLOCATION TEXT
+    );`;
+    const schemaLib = `CREATE TABLE ZBKLIBRARYASSET (
+      ZASSETID TEXT PRIMARY KEY,
+      ZTITLE TEXT,
+      ZAUTHOR TEXT,
+      ZCONTENTTYPE INTEGER,
+      ZSTATE INTEGER,
+      ZPATH TEXT
+    );`;
+    const rows = [
+      `INSERT INTO ZBKLIBRARYASSET VALUES ('A-NAVAL','纳瓦尔宝典：财富与幸福指南','埃里克·乔根森',1,3,'/x.epub');`,
+      `INSERT INTO ZBKLIBRARYASSET VALUES ('A-CLOUD','云端之书','作者',1,5,'');`,
+      `INSERT INTO ZBKLIBRARYASSET VALUES ('A-PDF','某 PDF','作者',3,3,'/x.pdf');`,
+      `INSERT INTO ZAEANNOTATION VALUES (1,'U-1',2,'A-NAVAL','Apple 第一条划线','','Apple 笔记',${cocoa(date1Iso)},0,'epubcfi(/6/2)');`,
+      `INSERT INTO ZAEANNOTATION VALUES (2,'U-2',2,'A-NAVAL','','回退文本','',${cocoa(date1Iso)},0,'epubcfi(/6/3)');`,
+      `INSERT INTO ZAEANNOTATION VALUES (9,NULL,2,'A-NAVAL','PK 回退条目','','',${cocoa(date2Iso)},0,'epubcfi(/6/4)');`,
+      `INSERT INTO ZAEANNOTATION VALUES (10,'U-10',2,'A-CLOUD','云端划线','','',${cocoa(date3Iso)},0,'epubcfi(/6/5)');`,
+      `INSERT INTO ZAEANNOTATION VALUES (11,'U-11',2,'A-MISSING','孤儿划线','','',${cocoa(date4Iso)},0,'epubcfi(/6/6)');`,
+      `INSERT INTO ZAEANNOTATION VALUES (3,'U-3',1,'A-NAVAL','书签','','',${cocoa(date1Iso)},0,'');`,
+      `INSERT INTO ZAEANNOTATION VALUES (4,'U-4',3,'A-NAVAL','','','',${cocoa(date1Iso)},0,'epubcfi(/6/7)');`,
+      `INSERT INTO ZAEANNOTATION VALUES (5,'U-5',2,'A-PDF','PDF高亮','','',${cocoa(date1Iso)},0,'');`,
+      `INSERT INTO ZAEANNOTATION VALUES (6,'U-6',2,'A-NAVAL','已删除划线','','',${cocoa(date1Iso)},1,'');`
+    ];
+    execFileSync(SQLITE, [annotationDb], { input: `${schemaAnn}\n${rows.filter((row) => row.startsWith("INSERT INTO ZAEANNOTATION")).join("\n")}` });
+    execFileSync(SQLITE, [libraryDb], { input: `${schemaLib}\n${rows.filter((row) => row.startsWith("INSERT INTO ZBKLIBRARYASSET")).join("\n")}` });
+
+    // 真实 SystemSqliteReader 直接校验固定 SQL / quick_check / table_info
+    const reader = new SystemSqliteReader();
+    eq("系统 sqlite3 PRAGMA quick_check = ok", await reader.quickCheck(annotationDb), "ok");
+    const annCols = await reader.tableColumns(annotationDb, "ZAEANNOTATION");
+    check("系统 sqlite3 table_info 读取必需列", annCols.includes("Z_PK") && annCols.includes("ZANNOTATIONUUID") && annCols.includes("ZANNOTATIONSELECTEDTEXT"));
+    const libCols = await reader.tableColumns(libraryDb, "ZBKLIBRARYASSET");
+    check("系统 sqlite3 读取书目库列", libCols.includes("ZASSETID") && libCols.includes("ZTITLE"));
+    const annRows = await reader.queryRows(annotationDb, buildAppleAnnotationQuery(annCols));
+    const libRows = await reader.queryRows(libraryDb, buildAppleLibraryQuery(libCols));
+    eq("固定 SQL 读取标注行数", annRows.length, 9);
+    eq("固定 SQL 读取书目行数", libRows.length, 3);
+    check("固定 SQL 别名返回（pk/uuid/selected_text）", annRows[0].pk === 1 && annRows[0].uuid === "U-1" && annRows[0].selected_text === "Apple 第一条划线");
+
+    // stageAppleBooksCopy 复制到临时目录（不触碰原副本）
+    const staged = await stageAppleBooksCopy([
+      { name: path.basename(annotationDb), path: annotationDb },
+      { name: path.basename(libraryDb), path: libraryDb }
+    ]);
+    check("副本复制到系统临时目录（非原路径）", staged.annotationPath !== annotationDb && existsSync(staged.annotationPath));
+    await staged.cleanup();
+    check("临时副本读取后清理", !existsSync(staged.dir));
+
+    // 通过 ImportService 读取校验
+    const env = makeEnv({
+      "Books/《纳瓦尔宝典》.md": bookNote({ name: "纳瓦尔宝典", key: "NAVALKEY", author: "埃里克·乔根森" }),
+      "Books/《云端之书》.md": bookNote({ name: "云端之书", key: "CLOUDKEY", author: "作者" })
+    });
+    await env.service.init();
+    const selected = [
+      { name: path.basename(annotationDb), path: annotationDb },
+      { name: path.basename(libraryDb), path: libraryDb }
+    ];
+    const appleParse = await env.service.loadAppleSelection(selected);
+    check("Apple 副本校验通过（无阻断错误）", appleParse.validationError === null, appleParse.validationError ?? "");
+    check("Apple 校验清单含 quick_check / 结构兼容 / 范围说明", appleParse.checks.some((c) => c.title.includes("标注库副本校验") && c.desc.includes("ok")) && appleParse.checks.some((c) => c.title.includes("必需数据表与列结构兼容")) && appleParse.checks.some((c) => c.title.includes("范围与完整性说明")));
+    check("Apple 校验含缺少 -wal 提示", appleParse.checks.some((c) => c.status === "warn" && c.title.includes("-wal")));
+    eq("Apple 有效标注 5 条（含回退/PK/云端/孤儿）", appleParse.items.length, 5);
+    check("Apple 跳过 PDF/书签/阅读位置/已删除计数", appleParse.summary.skippedByCategory.pdf === 1 && appleParse.summary.skippedByCategory.bookmark === 1 && appleParse.summary.skippedByCategory["reading-position"] === 1 && appleParse.summary.skippedByCategory.deleted === 1);
+    check("Apple 稳定 ID 与 PK 回退不稳定标记", appleParse.items.find((item) => item.sourceId === "apple:annotation:U-1") !== undefined && appleParse.items.find((item) => item.sourceId === "apple:annotation:pk:9")?.unstableId === true);
+    check("Apple CFI 仅存账本 extra.cfi", appleParse.items.find((item) => item.sourceId === "apple:annotation:U-1")?.extra.cfi === "epubcfi(/6/2)");
+
+    const applePreview = await env.service.prepareImport(appleParse);
+    const appleGroupsByTitle = new Map(applePreview.groups.map((group) => [group.sourceTitle, group]));
+    check("Apple 带副标题《纳瓦尔宝典》回归：唯一命中现有书", appleGroupsByTitle.get("纳瓦尔宝典：财富与幸福指南")?.action === "existing" && appleGroupsByTitle.get("纳瓦尔宝典：财富与幸福指南")?.targetBookKey === "NAVALKEY");
+    check("Apple 云端之书匹配现有书", appleGroupsByTitle.get("云端之书")?.action === "existing");
+    check("Apple 孤儿书目默认跳过且不建 Unknown", applePreview.groups.find((group) => group.isOrphan)?.action === "skip");
+    eq("Apple 5 桶：预计新增 4、异常/非范围跳过 5（4 过滤 + 1 孤儿）", [applePreview.summary.newCount, applePreview.summary.skippedCount], [4, 5]);
+    eq("Apple 待确认书目为 0", applePreview.summary.pendingBooks, 0);
+    const appleExec = await env.service.executeImport({ parseResult: appleParse, groups: applePreview.groups });
+    eq("Apple 执行：新增 4 张卡片、无新书、无失败", [appleExec.createdCount, appleExec.createdBooksCount, appleExec.failedItems.length], [4, 0, 0]);
+    eq("Apple 卡片落盘数量", countFiles(env, "读书卡片/"), 4);
+    const u1Card = excerptList(env).find((excerpt) => excerpt.quote === "Apple 第一条划线")!;
+    const u1Content = env.app.vault.contents.get(u1Card.path) ?? "";
+    check("Apple 卡片 quote/insight 写入（note 进 insight）", u1Content.includes("quote: Apple 第一条划线") && u1Content.includes("insight: Apple 笔记"));
+    check("Apple 卡片 chapter/page 留空且无 CFI 字段", u1Content.includes("chapter:\n") && u1Content.includes("page:\n") && !u1Content.includes("epubcfi"));
+    check("Apple 卡片 created 使用 Cocoa 时间本地时区", u1Content.includes(`created: ${formatAppleCreated(date1Iso)}`));
+    const u1Name = `文章摘要_${formatFilenameTimestampLocal(new Date(date1Iso))}.md`;
+    const u2Name = `文章摘要_${formatFilenameTimestampLocal(new Date(date1Iso))}-1.md`;
+    check("Apple 同秒时间冲突生成 -1 后缀且不跳过", Boolean(env.app.vault.getAbstractFileByPath(`读书卡片/${u1Name}`)) && Boolean(env.app.vault.getAbstractFileByPath(`读书卡片/${u2Name}`)), `${u1Name} / ${u2Name}`);
+    const fallbackCard = excerptList(env).find((excerpt) => excerpt.quote === "回退文本");
+    check("Apple representativeText 回退写入 quote", Boolean(fallbackCard));
+    const ledgerApple = env.service.getLedgerState();
+    check("Apple 账本 active 记录 CFI/日期与不稳定标记", ledgerApple.items["apple:annotation:U-1"]?.extra?.cfi === "epubcfi(/6/2)" && ledgerApple.items["apple:annotation:pk:9"]?.unstableId === true && ledgerApple.items["apple:annotation:pk:9"]?.sourceDate === formatAppleCreated(date2Iso));
+    check("Apple 孤儿条目未进入账本 active", !Object.keys(ledgerApple.items).some((key) => key === "apple:annotation:U-11"));
+    const appleRepeat = await env.service.prepareImport(appleParse);
+    eq("Apple 重复导入：全部已导入跳过、无新增", [appleRepeat.summary.newCount, appleRepeat.summary.importedCount, appleRepeat.summary.ignoredCount], [0, 4, 0]);
+
+    // 损坏数据库 / 缺少 BKLibrary / 缺少必需列 / 原库路径 / 非 macOS 阻断
+    const corruptAnn = path.join(tmpDir, "AEAnnotation_corrupt.sqlite");
+    writeFileSync(corruptAnn, "not a sqlite database");
+    let corruptCheckFailed = false;
+    try {
+      await reader.quickCheck(corruptAnn);
+    } catch {
+      corruptCheckFailed = true;
+    }
+    check("损坏 SQLite 文件 quick_check 失败抛出错误", corruptCheckFailed);
+    const corruptResult = await env.service.loadAppleSelection([
+      { name: "AEAnnotation_corrupt.sqlite", path: corruptAnn },
+      { name: path.basename(libraryDb), path: libraryDb }
+    ]);
+    check("损坏副本阻断并给出排查提示", corruptResult.validationError !== null && corruptResult.checks.some((check) => check.status === "error"));
+
+    const missingLibResult = await env.service.loadAppleSelection([
+      { name: path.basename(annotationDb), path: annotationDb }
+    ]);
+    check("缺少 BKLibrary 阻断并提示复制完整副本", missingLibResult.validationError !== null && missingLibResult.validationError!.includes("BKLibrary"));
+
+    const badSchemaDb = path.join(tmpDir, "AEAnnotation_bad_schema.sqlite");
+    execFileSync(SQLITE, [badSchemaDb], { input: "CREATE TABLE ZAEANNOTATION (Z_PK INTEGER PRIMARY KEY, ZANNOTATIONTYPE INTEGER);" });
+    const badSchemaResult = await env.service.loadAppleSelection([
+      { name: "AEAnnotation_bad_schema.sqlite", path: badSchemaDb },
+      { name: path.basename(libraryDb), path: libraryDb }
+    ]);
+    check("缺少必需列阻断并给出结构不兼容错误", badSchemaResult.validationError !== null && badSchemaResult.validationError!.includes("结构不兼容") && badSchemaResult.checks.some((check) => check.status === "error" && check.desc.includes("ZAEANNOTATION")));
+
+    const originalPathResult = await env.service.loadAppleSelection([
+      { name: "AEAnnotation_x.sqlite", path: "/Users/test/Library/Containers/com.apple.iBooksX/Data/Documents/AEAnnotation/AEAnnotation_x.sqlite" },
+      { name: "BKLibrary_x.sqlite", path: "/Users/test/Library/Containers/com.apple.iBooksX/Data/Documents/BKLibrary/BKLibrary_x.sqlite" }
+    ]);
+    check("禁止直接选择 Apple Books 系统原库路径", originalPathResult.validationError !== null && originalPathResult.validationError!.includes("系统原库"));
+    const nonMacService = new ImportService(
+      env.app as unknown as ConstructorParameters<typeof ImportService>[0],
+      () => env.settings,
+      env.books,
+      env.excerpts,
+      { pluginId: "zhaizhai", now: () => FIXED_NOW, platform: { isMacOS: false, isDesktop: true } }
+    );
+    await nonMacService.init();
+    check("非 macOS 平台禁用 Apple 导入", !nonMacService.isAppleImportSupported());
+    const nonMacResult = await nonMacService.loadAppleSelection(selected);
+    check("非 macOS 平台调用 Apple 导入被阻断并说明", nonMacResult.validationError !== null && nonMacResult.validationError!.includes("macOS"));
+
+    // 读取失败路径（缺表）
+    const missingTableDb = path.join(tmpDir, "BKLibrary_no_table.sqlite");
+    execFileSync(SQLITE, [missingTableDb], { input: "CREATE TABLE OTHER (id INTEGER);" });
+    const directMissingTable = await readAppleBooksCopy({
+      annotationPath: annotationDb,
+      libraryPath: missingTableDb,
+      annotationName: "AEAnnotation.sqlite",
+      libraryName: "BKLibrary_no_table.sqlite",
+      hasAnnotationWal: false,
+      hasLibraryWal: false,
+      reader,
+      now: FIXED_NOW
+    });
+    check("缺表副本只读校验阻断", directMissingTable.validationError !== null && directMissingTable.checks.some((check) => check.status === "error" && check.desc.includes("ZBKLIBRARYASSET")));
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+/* =====================================================================
+   7. ExcerptService 导入建卡复用（includeThinkingCallouts 关闭 + 同秒后缀）
+   ===================================================================== */
+console.log("ExcerptService 导入建卡：设置复用 / 同秒后缀 / 不覆盖");
+{
+  const env = makeEnv({
+    "Books/《设置之书》.md": bookNote({ name: "设置之书", key: "SETKEY", author: "设置作者" })
+  }, { includeThinkingCallouts: false });
+  const sourceDate = new Date(2024, 6, 8, 12, 0, 0);
+  const first = await env.excerpts.createImportedExcerpt({
+    bookKey: "SETKEY",
+    bookBasename: "《设置之书》",
+    quote: "设置关闭思考卡",
+    insight: "",
+    created: sourceDate
+  });
+  const second = await env.excerpts.createImportedExcerpt({
+    bookKey: "SETKEY",
+    bookBasename: "《设置之书》",
+    quote: "同秒第二张",
+    insight: "",
+    created: sourceDate
+  });
+  eq("同秒创建自动追加 -1 后缀", [first.path, second.path], [
+    "读书卡片/文章摘要_2024-07-08-12-00-00.md",
+    "读书卡片/文章摘要_2024-07-08-12-00-00-1.md"
+  ]);
+  const content = env.app.vault.contents.get(first.path) ?? "";
+  check("includeThinkingCallouts=false 时不写思考卡骨架", !content.includes("## 思考卡片"));
+  check("导入卡片 book 字段为 wikilink 且 created 本地日期", content.includes('book: "[[《设置之书》]]"') && content.includes("created: 2024/07/08"));
+  const third = await env.excerpts.createImportedExcerpt({
+    bookKey: "SETKEY",
+    bookBasename: "《设置之书》",
+    quote: "同秒第三张",
+    insight: "",
+    created: sourceDate
+  });
+  eq("第三个同秒文件追加 -2 后缀", third.path, "读书卡片/文章摘要_2024-07-08-12-00-00-2.md");
+}
+
+/* =====================================================================
+   辅助
+   ===================================================================== */
+function formatAppleCreated(iso: string): string {
+  const date = new Date(iso);
+  const pad = (value: number) => value.toString().padStart(2, "0");
+  return `${date.getFullYear()}/${pad(date.getMonth() + 1)}/${pad(date.getDate())}`;
+}
+
+console.log("");
+console.log(`共 ${assertions} 条断言`);
+if (failures > 0) {
+  console.error(`${failures} import pipeline test(s) failed`);
+  process.exit(1);
+}
+console.log("all import pipeline tests passed");

@@ -1,6 +1,7 @@
 import { App, TFile, normalizePath } from "obsidian";
 import type { Excerpt, ExcerptInput, ZhaiZhaiSettings } from "../types";
 import { timestampForFilename, todaySlash } from "../utils/date";
+import { formatSlashDateLocal } from "../utils/import-normalize";
 import { replaceFrontmatter, serializeFrontmatter, toStringList } from "../utils/frontmatter";
 import {
   EMPTY_THINKING_CARD,
@@ -83,6 +84,49 @@ export class ExcerptService {
     return this.app.vault.create(targetPath, `${frontmatter}${body}`);
   }
 
+  /**
+   * 按导入口径新建摘抄卡片（一条来源高亮 = 一张卡）：
+   * - created / 文件名时间戳均使用来源本地时间（不随导入时刻变化）
+   * - quote/insight/created/book_key/book 按现有 KnowledgeOS 字段顺序写入，零 schema 变更
+   * - tags / mood 留空；思考卡骨架复用 includeThinkingCallouts 设置
+   * - 同秒冲突沿用 uniquePath 的 -1 后缀，不跳过、不覆盖已有文件
+   */
+  async createImportedExcerpt(input: {
+    bookKey: string;
+    bookBasename: string;
+    quote: string;
+    insight: string;
+    created: Date;
+    page?: number;
+  }): Promise<TFile> {
+    const fields: Record<string, unknown> = {
+      created: formatSlashDateLocal(input.created),
+      book_key: input.bookKey,
+      quote: input.quote.trim(),
+      book: `[[${input.bookBasename}]]`,
+      insight: input.insight.trim(),
+      chapter: undefined,
+      page: input.page,
+      tags: [],
+      mood: ""
+    };
+    const frontmatter = serializeFrontmatter(orderedFields(fields));
+    const card = EMPTY_THINKING_CARD;
+    const shouldWriteCallouts = this.getSettings().includeThinkingCallouts;
+    const body = shouldWriteCallouts
+      ? `\n\n${serializeThinkingCard(card)}\n`
+      : "\n";
+    const folderPath = normalizePath(this.getSettings().excerptsFolder);
+    const targetPath = this.uniquePath(folderPath, timestampForFilename(input.created));
+    return this.app.vault.create(targetPath, `${frontmatter}${body}`);
+  }
+
+  /** 预览某来源时间对应的预计落盘路径（当前磁盘状态下的唯一路径）。 */
+  previewImportedExcerptPath(created: Date): string {
+    const folderPath = normalizePath(this.getSettings().excerptsFolder);
+    return this.uniquePath(folderPath, timestampForFilename(created));
+  }
+
   /** 读取摘抄笔记正文中的思考卡片（未填写任何区块返回空卡）。 */
   async readThinkingCard(file: TFile): Promise<ThinkingCard> {
     const { thinking } = await this.readExcerptNotes(file);
@@ -136,9 +180,9 @@ export class ExcerptService {
     await this.app.fileManager.trashFile(current);
   }
 
-  /** 生成唯一的摘抄文件名：文章摘要_YYYY-MM-DD-HH-mm-ss.md。 */
-  private uniquePath(folderPath: string): string {
-    const base = `文章摘要_${timestampForFilename()}`;
+  /** 生成唯一的摘抄文件名：文章摘要_YYYY-MM-DD-HH-mm-ss.md（同秒冲突追加 -1 后缀）。 */
+  private uniquePath(folderPath: string, stamp: string = timestampForFilename()): string {
+    const base = `文章摘要_${stamp}`;
     let candidate = `${folderPath}/${base}.md`;
     let suffix = 1;
     while (this.app.vault.getAbstractFileByPath(candidate) instanceof TFile) {

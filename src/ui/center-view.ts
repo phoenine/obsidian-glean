@@ -92,6 +92,7 @@ import {
 import { BookFormModal } from "./book-form-modal";
 import { DeleteExcerptModal } from "./delete-excerpt-modal";
 import { ExcerptFormModal } from "./excerpt-form-modal";
+import { ImportWorkspace, type ImportReturnMode, type ImportWorkspaceTab } from "./import-view";
 
 /** 无封面 URL 时的书封渐变（绿系为主，与原型一致）。 */
 const COVER_PALETTES = [
@@ -221,12 +222,28 @@ export class ZhaiZhaiView extends ItemView {
   private tooltipEl: HTMLElement | null = null;
   private tooltipTimer: number | null = null;
   private closed = false;
+  private importReturnMode: ImportReturnMode = "books";
+  private importWorkspace: ImportWorkspace;
 
   constructor(
     leaf: WorkspaceLeaf,
     private plugin: ZhaiZhaiPlugin
   ) {
     super(leaf);
+    this.importWorkspace = new ImportWorkspace({
+      plugin: this.plugin,
+      requestRender: () => {
+        if (!this.closed) this.render();
+      },
+      openBook: (bookKey, bookPath) => {
+        this.openBook({ key: bookKey || undefined, path: bookPath });
+      },
+      returnTo: (mode) => {
+        this.mode = mode;
+        this.resetTransientState();
+        this.render();
+      }
+    });
   }
 
   getViewType(): string {
@@ -252,6 +269,7 @@ export class ZhaiZhaiView extends ItemView {
 
   async onClose(): Promise<void> {
     this.closed = true;
+    this.importWorkspace.dispose();
     if (this.docClickHandler) document.removeEventListener("click", this.docClickHandler);
     if (this.docKeydownHandler) document.removeEventListener("keydown", this.docKeydownHandler);
     this.docClickHandler = null;
@@ -341,6 +359,29 @@ export class ZhaiZhaiView extends ItemView {
     this.mode = "excerpt-detail";
     this.resetTransientState();
     this.render();
+  }
+
+  /** 站内打开高亮导入视图（向导或账本管理）。 */
+  openImport(view: ImportWorkspaceTab = "wizard"): void {
+    if (this.mode !== "import") {
+      this.importReturnMode = this.resolveImportReturnMode();
+    }
+    this.mode = "import";
+    this.resetTransientState();
+    this.importWorkspace.open(view, this.importReturnMode);
+    this.render();
+  }
+
+  private resolveImportReturnMode(): ImportReturnMode {
+    if (this.mode === "books" || this.mode === "excerpts" || this.mode === "explore" || this.mode === "stats") {
+      return this.mode;
+    }
+    if (this.mode === "excerpt-detail") {
+      if (this.excerptReturnTo === "explore") return "explore";
+      if (this.excerptReturnTo === "excerpts") return "excerpts";
+      return "books";
+    }
+    return "books";
   }
 
   /** vault modify / delete 时由插件调用：使该路径的摘抄正文缓存失效（保留未保存草稿）。 */
@@ -459,6 +500,12 @@ export class ZhaiZhaiView extends ItemView {
       return;
     }
 
+    if (this.mode === "import") {
+      this.importWorkspace.render(stage);
+      this.finishRender(root);
+      return;
+    }
+
     this.renderBookList(stage);
     this.finishRender(root);
   }
@@ -546,6 +593,12 @@ export class ZhaiZhaiView extends ItemView {
     );
 
     const actions = topbar.createDiv({ cls: "zz-topbar-actions" });
+    const importButton = iconTextButton(actions, "导入", "download", () => this.openImport("wizard"), {
+      className: "zz-btn-import"
+    });
+    importButton.title = "从 Kindle / Apple Books 导入高亮";
+    importButton.setAttribute("aria-label", "从 Kindle / Apple Books 导入高亮");
+    if (this.mode === "import") importButton.addClass("is-active");
     iconTextButton(actions, "新建书籍", "plus", () => new BookFormModal(this.plugin).open());
     iconTextButton(actions, "新建摘抄", "plus", () => {
       this.openNewExcerptModal();
@@ -2278,11 +2331,20 @@ export class ZhaiZhaiView extends ItemView {
     const path = excerpt.path;
     const wasSelected = this.selectedExcerptPath === path;
     const plan = this.buildDeletionPlan(excerpt);
+    this.plugin.imports.beginInPluginDelete(path);
     try {
       await this.plugin.excerpts.deleteExcerpt(excerpt.file);
     } catch (error) {
+      this.plugin.imports.endInPluginDelete(path);
       new Notice(`删除失败：${error instanceof Error ? error.message : String(error)}`);
       return false;
+    }
+    try {
+      await this.plugin.imports.recordDeletedCard(path, "glean-delete");
+    } catch (error) {
+      new Notice(`已删除摘抄，但写入导入账本失败：${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      this.plugin.imports.endInPluginDelete(path);
     }
     if (this.closed) return true;
     this.applyExcerptDeleted(path, plan, wasSelected);

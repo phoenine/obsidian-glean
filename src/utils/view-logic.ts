@@ -25,12 +25,13 @@ export type ExcerptReturnTo = "book-detail" | "excerpts" | "explore";
 
 export type TopTab = "books" | "excerpts" | "explore" | "stats";
 
-/** 顶部横向导航当前高亮的 Tab。 */
-export function activeTopTab(mode: ZhaiZhaiViewMode, excerptReturnTo: ExcerptReturnTo): TopTab {
+/** 顶部横向导航当前高亮的 Tab（导入视图不新增一级 Tab，四个主 Tab 均不高亮）。 */
+export function activeTopTab(mode: ZhaiZhaiViewMode, excerptReturnTo: ExcerptReturnTo): TopTab | null {
   if (mode === "books" || mode === "book-detail") return "books";
   if (mode === "excerpts") return "excerpts";
   if (mode === "explore") return "explore";
   if (mode === "stats") return "stats";
+  if (mode === "import") return null;
   if (excerptReturnTo === "excerpts") return "excerpts";
   if (excerptReturnTo === "explore") return "explore";
   return "books";

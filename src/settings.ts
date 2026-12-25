@@ -278,6 +278,32 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
             await this.plugin.saveSettings();
           })
       );
+
+    const importSection = settingsSection(
+      containerEl,
+      "高亮导入与账本",
+      "Kindle My Clippings.txt 与 Apple Books（macOS 手动副本）本地高亮导入"
+    );
+    const importSummary = this.plugin.imports.summary();
+    const importDesc = importSummary.loadError
+      ? `导入账本不可用：${importSummary.loadError}`
+      : `支持 Kindle 本地 My Clippings.txt 与 Apple Books（EPUB）手动副本导入；账本保存在插件目录 import-state.json（不写入 Vault 笔记、不塞入 data.json）。当前：已导入 ${importSummary.totalActive} 条 · 已关联 ${importSummary.mappingCount} 本 · 已忽略 ${importSummary.ignoredCount} 条。`;
+    new Setting(importSection)
+      .setName("导入向导与账本")
+      .setDesc(importDesc)
+      .addButton((button) =>
+        button.setButtonText("管理忽略记录").onClick(() => {
+          void this.plugin.openImportView("ledger");
+        })
+      )
+      .addButton((button) =>
+        button
+          .setButtonText("打开导入向导")
+          .setCta()
+          .onClick(() => {
+            void this.plugin.openImportView("wizard");
+          })
+      );
   }
 }
 

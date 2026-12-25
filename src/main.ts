@@ -1,12 +1,14 @@
-import { Plugin, normalizePath } from "obsidian";
+import { Notice, Plugin, normalizePath } from "obsidian";
 import { ExcerptService } from "./services/excerpt-service";
 import { BookService } from "./services/book-service";
+import { ImportService } from "./services/import-service";
 import { ThinkingAi } from "./services/ai/thinking-ai";
 import { ZhaiZhaiSettingTab, normalizeSettings } from "./settings";
 import { ZHAIZHAI_VIEW_TYPE, type Book, type ZhaiZhaiSettings } from "./types";
 import { BookFormModal } from "./ui/book-form-modal";
 import { ExcerptFormModal } from "./ui/excerpt-form-modal";
 import { ZhaiZhaiView } from "./ui/center-view";
+import type { ImportWorkspaceTab } from "./ui/import-view";
 import { classifyZhaiZhaiLeaves, isMainAreaLeaf, type ExcerptReturnTo } from "./utils/view-logic";
 
 export default class ZhaiZhaiPlugin extends Plugin {
@@ -14,6 +16,7 @@ export default class ZhaiZhaiPlugin extends Plugin {
   books: BookService;
   excerpts: ExcerptService;
   thinkingAi: ThinkingAi;
+  imports: ImportService;
   private unloaded = false;
 
   async onload(): Promise<void> {
@@ -22,6 +25,14 @@ export default class ZhaiZhaiPlugin extends Plugin {
 
     this.books = new BookService(this.app, () => this.settings);
     this.excerpts = new ExcerptService(this.app, () => this.settings);
+    this.imports = new ImportService(this.app, () => this.settings, this.books, this.excerpts, {
+      pluginId: this.manifest.id,
+      pluginDir: this.manifest.dir
+    });
+    await this.imports.init();
+    if (this.imports.getLoadError()) {
+      new Notice(`拾墨导入账本读取失败：${this.imports.getLoadError()}`);
+    }
     this.thinkingAi = new ThinkingAi();
 
     this.registerView(ZHAIZHAI_VIEW_TYPE, (leaf) => new ZhaiZhaiView(leaf, this));
@@ -56,6 +67,7 @@ export default class ZhaiZhaiPlugin extends Plugin {
     this.registerEvent(this.app.vault.on("delete", (file) => {
       this.invalidateViews(file.path);
       this.refreshViews(file.path);
+      void this.imports.handleVaultFileDeleted(file.path).catch((error) => this.notifyImportLedgerError(error));
     }));
     this.registerEvent(this.app.vault.on("rename", (file, oldPath) => {
       this.renameInViews(oldPath, file.path);
@@ -64,6 +76,7 @@ export default class ZhaiZhaiPlugin extends Plugin {
       if (this.isRelevantPath(oldPath) || this.isRelevantPath(file.path)) {
         this.refreshViews();
       }
+      void this.imports.handleVaultFileRenamed(oldPath, file.path).catch((error) => this.notifyImportLedgerError(error));
     }));
     this.registerEvent(this.app.metadataCache.on("changed", (file) => this.refreshViews(file.path)));
 
@@ -148,6 +161,16 @@ export default class ZhaiZhaiPlugin extends Plugin {
   ): Promise<void> {
     const view = await this.activateView();
     view?.openExcerpt(path, options);
+  }
+
+  /** 设置页 / 账本入口：在拾墨工作台内打开导入向导或账本管理视图。 */
+  async openImportView(view: ImportWorkspaceTab = "wizard"): Promise<void> {
+    const activeView = await this.activateView();
+    activeView?.openImport(view);
+  }
+
+  private notifyImportLedgerError(error: unknown): void {
+    new Notice(`拾墨导入账本更新失败：${error instanceof Error ? error.message : String(error)}`);
   }
 
   refreshViews(path?: string): void {
