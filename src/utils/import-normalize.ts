@@ -229,10 +229,14 @@ const CN_NUMERAL_DIGITS: Record<string, number> = {
 function parseVolumeNumber(value: string): number | null {
   const text = value.trim();
   if (!text) return null;
-  if (/^[0-9]+$/.test(text)) return Number(text);
+  if (/^[0-9]+$/.test(text)) {
+    const parsed = Number(text);
+    return Number.isSafeInteger(parsed) ? parsed : null;
+  }
   if (!/^[零〇一二两三四五六七八九十百千]+$/u.test(text)) return null;
-  // 无单位连续数字按位转换（一〇一=101、一零一=101），避免逐位覆盖只剩末位
   if (!/[十百千]/.test(text)) {
+    // 无单位连续数字按位转换（一〇一=101、一零一=101）；多位前导零视为歧义保守拒绝
+    if (text.length > 1 && /^[零〇]/u.test(text)) return null;
     let digits = "";
     for (const ch of text) {
       if (!(ch in CN_NUMERAL_DIGITS)) return null;
@@ -240,21 +244,75 @@ function parseVolumeNumber(value: string): number | null {
     }
     return digits.length > 0 ? Number(digits) : null;
   }
-  // 含十/百/千：按位权累加（十一=11、一百零一=101、一百一十一=111、一千零一=1001）
+  // 含十/百/千：仅接受结构明确的写法（十/十一/二十/一百零一/一百一十/一百一十一/一千零一/一千二百等）
+  // 一百一、一千二、十十、百百、一〇十、一〇十一等歧义省略/重复单位/非法混写一律返回 null 转待确认
+  const unitValue: Record<string, number> = { 十: 10, 百: 100, 千: 1000 };
   let total = 0;
-  let current = 0;
-  for (const ch of text) {
-    if (ch in CN_NUMERAL_DIGITS) {
-      current = CN_NUMERAL_DIGITS[ch];
-      continue;
+  let lastUnit = Number.POSITIVE_INFINITY;
+  let index = 0;
+  let sawAny = false;
+  while (index < text.length) {
+    const ch = text[index];
+    if (ch === "零" || ch === "〇") {
+      if (!sawAny || index === 0 || index + 1 >= text.length) return null;
+      if (!(text[index - 1] in unitValue)) return null;
+      const next = text[index + 1];
+      if (!(next in CN_NUMERAL_DIGITS) || CN_NUMERAL_DIGITS[next] <= 0) return null;
+      const afterNext = text[index + 2];
+      if (afterNext === undefined) {
+        // 零后仅剩末位数字：只有跳过了更低数位（前一百/千）才合法（一百零一、一千零一）
+        if (lastUnit <= 10) return null;
+        total += CN_NUMERAL_DIGITS[next];
+        index += 2;
+        sawAny = true;
+        continue;
+      }
+      if (afterNext in unitValue) {
+        // 零后接「数字+单位」：必须跳过至少一个数位（一千零一十合法；一百零一十不合法）
+        if (unitValue[afterNext] >= lastUnit / 10) return null;
+        index += 1;
+        continue;
+      }
+      return null;
     }
-    const unit = ch === "十" ? 10 : ch === "百" ? 100 : ch === "千" ? 1000 : 0;
-    if (!unit) return null;
-    if (current === 0) current = 1;
-    total += current * unit;
-    current = 0;
+    if (ch in CN_NUMERAL_DIGITS) {
+      const digit = CN_NUMERAL_DIGITS[ch];
+      if (digit <= 0) return null;
+      const next = text[index + 1];
+      if (next && next in unitValue) {
+        const unit = unitValue[next];
+        if (unit >= lastUnit) return null;
+        total += digit * unit;
+        lastUnit = unit;
+        index += 2;
+        sawAny = true;
+        continue;
+      }
+      if (!next) {
+        // 末位裸数字只允许紧跟在十之后（十一、一百一十一）；一百一/一千二歧义拒绝
+        if (lastUnit !== 10) return null;
+        total += digit;
+        index += 1;
+        sawAny = true;
+        continue;
+      }
+      return null;
+    }
+    if (ch in unitValue) {
+      const unit = unitValue[ch];
+      if (unit >= lastUnit) return null;
+      if (unit === 10 && index === 0) {
+        total += 10;
+        lastUnit = 10;
+        index += 1;
+        sawAny = true;
+        continue;
+      }
+      return null;
+    }
+    return null;
   }
-  return total + current;
+  return sawAny ? total : null;
 }
 
 function stripTrailingBracketGroups(text: string): string {
@@ -271,17 +329,17 @@ export function extractTitleVolumeKeys(title: unknown): string[] {
   const raw = cleanText(title).normalize("NFKC");
   if (!raw) return [];
   const keys = new Set<string>();
-  for (const match of raw.matchAll(/第\s*([0-9零〇一二两三四五六七八九十百千]+)\s*([部卷册集])/gu)) {
+  for (const match of raw.matchAll(/第\s*([0-9零〇一二两三四五六七八九十百千万]+)\s*([部卷册集])/gu)) {
     const parsed = parseVolumeNumber(match[1]);
-    keys.add(parsed !== null ? `第${parsed}${match[2]}` : `第${match[1]}${match[2]}`);
+    keys.add(parsed !== null ? `v:${parsed}` : `?v:${match[1]}${match[2]}`);
   }
-  for (const match of raw.matchAll(/(?:卷|册)\s*([0-9零〇一二两三四五六七八九十百千]+)/gu)) {
+  for (const match of raw.matchAll(/(?:卷|册)\s*([0-9零〇一二两三四五六七八九十百千万]+)/gu)) {
     const parsed = parseVolumeNumber(match[1]);
-    keys.add(parsed !== null ? `卷${parsed}` : `卷${match[1]}`);
+    keys.add(parsed !== null ? `v:${parsed}` : `?v:${match[1]}`);
   }
-  for (const match of raw.matchAll(/[（(\[【]\s*([0-9]+|[零〇一二两三四五六七八九十百千]+)\s*(?:[部卷册集])?\s*[）)\]】]/gu)) {
+  for (const match of raw.matchAll(/[（(\[【]\s*([0-9]+|[零〇一二两三四五六七八九十百千万]+)\s*(?:[部卷册集])?\s*[）)\]】]/gu)) {
     const parsed = parseVolumeNumber(match[1]);
-    keys.add(parsed !== null ? `#${parsed}` : `#${match[1]}`);
+    keys.add(parsed !== null ? `v:${parsed}` : `?v:${match[1]}`);
   }
   for (const match of raw.matchAll(/[（(\[【]\s*([上中下])\s*(?:[册卷部集])?\s*[）)\]】]/gu)) {
     keys.add(match[1]);
@@ -318,14 +376,11 @@ function titleSubtitleKey(title: unknown): string {
 
 function normalizeBracketContent(content: string): string {
   const trimmed = content.normalize("NFKC").trim();
-  const numbered = /^第\s*([0-9零〇一二两三四五六七八九十百千]+)\s*([部卷册集])$/u.exec(trimmed);
+  const numbered = /^第?\s*([0-9零〇一二两三四五六七八九十百千万]+)\s*([部卷册集])?$/u.exec(trimmed);
   if (numbered) {
     const parsed = parseVolumeNumber(numbered[1]);
-    return parsed !== null ? `第${parsed}${numbered[2]}` : normalizeTitleBase(trimmed);
-  }
-  if (/^[0-9]+$/.test(trimmed) || /^[零〇一二两三四五六七八九十百千]+$/u.test(trimmed)) {
-    const parsed = parseVolumeNumber(trimmed);
-    return parsed !== null ? `#${parsed}` : normalizeTitleBase(trimmed);
+    if (parsed !== null) return `v:${parsed}`;
+    return `?${normalizeTitleBase(trimmed)}`;
   }
   return normalizeTitleBase(trimmed);
 }
@@ -345,13 +400,18 @@ function trailingBracketContents(title: unknown): string[] {
 
 function isVolumeLikeBracketContent(content: string): boolean {
   return /^[0-9]+$/.test(content)
-    || /^[零〇一二两三四五六七八九十百千]+$/u.test(content)
-    || /第\s*[0-9零〇一二两三四五六七八九十百千]+\s*[部卷册集]/u.test(content)
+    || /^[零〇一二两三四五六七八九十百千万]+$/u.test(content)
+    || /第\s*[0-9零〇一二两三四五六七八九十百千万]+\s*[部卷册集]/u.test(content)
     || /(?:上|中|下)(?:册|卷|部|集)?/u.test(content)
-    || /(?:卷|册)\s*[0-9零〇一二两三四五六七八九十百千]+/u.test(content);
+    || /(?:卷|册)\s*[0-9零〇一二两三四五六七八九十百千万]+/u.test(content);
+}
+
+function hasAmbiguousTitleVolume(title: unknown): boolean {
+  return extractTitleVolumeKeys(title).some((key) => key.startsWith("?"));
 }
 
 function titlesStronglyEquivalent(a: unknown, b: unknown): boolean {
+  if (hasAmbiguousTitleVolume(a) || hasAmbiguousTitleVolume(b)) return false;
   const mainA = titleMainKey(a);
   const mainB = titleMainKey(b);
   if (!mainA || !mainB || mainA !== mainB) return false;
@@ -387,14 +447,15 @@ export function matchTitleStrength(a: unknown, b: unknown): 0 | 1 | 2 | 3 {
   const av = titleVariants(a);
   const bv = titleVariants(b);
   if (av.length === 0 || bv.length === 0) return 0;
-  if (av[0] === bv[0]) return 3;
+  const ambiguousVolume = hasAmbiguousTitleVolume(a) || hasAmbiguousTitleVolume(b);
+  if (!ambiguousVolume && av[0] === bv[0]) return 3;
   let sharedVariant = false;
   for (const x of av) {
     for (const y of bv) {
       if (x === y) sharedVariant = true;
     }
   }
-  if (sharedVariant && titlesStronglyEquivalent(a, b)) return 2;
+  if (sharedVariant && !ambiguousVolume && titlesStronglyEquivalent(a, b)) return 2;
   for (const x of av) {
     for (const y of bv) {
       if (x === y) return 1;

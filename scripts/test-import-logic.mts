@@ -344,6 +344,34 @@ const volumeWrongGroup = buildImportBookGroups({
   ledger: emptyLedger,
   defaultStatus: "在读"
 })[0];
+const standardUnitVolumes: Array<[string, string]> = [
+  ["十", "10"],
+  ["十一", "11"],
+  ["二十", "20"],
+  ["一百零一", "101"],
+  ["一百一十", "110"],
+  ["一百一十一", "111"],
+  ["一千零一", "1001"],
+  ["一千二百", "1200"],
+  ["一零一", "101"],
+  ["一〇一", "101"]
+];
+check(
+  "结构明确的中文卷号（含逐位数字）按数值等价匹配",
+  standardUnitVolumes.every(([cn, num]) => matchTitleStrength(`长篇连载（第${cn}卷）`, `长篇连载（第${num}卷）`) === 2)
+);
+const ambiguousVolumeTitles = [
+  ["第一百一卷", "第101卷"],
+  ["第一千二卷", "第1002卷"],
+  ["第十十卷", "第20卷"],
+  ["第一百百卷", "第200卷"],
+  ["第一〇十一卷", "第11卷"]
+];
+check(
+  "歧义/异常中文单位卷号不用于强等价，即使同串也降级待确认",
+  ambiguousVolumeTitles.every(([sourceVol, shelfVol]) => matchTitleStrength(`长篇连载（${sourceVol}）`, `长篇连载（${shelfVol}）`) === 1)
+    && matchTitleStrength("长篇连载（第一百一卷）", "长篇连载（第一百一卷）") === 1
+);
 check(
   "卷号匹配正反例：第一〇一卷自动匹配第101卷，不误配第一卷",
   volumeCorrectGroup.action === "existing"

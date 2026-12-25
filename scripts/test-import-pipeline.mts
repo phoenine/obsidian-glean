@@ -2335,6 +2335,10 @@ console.log("三轮复核回归：中文卷号匹配与共享候选失效校验"
   const row = exec.perBook.find((entry) => entry.sourceBookId === group.sourceBookId);
   const ledger = env.service.getLedgerState();
   const activeRecord = Object.values(ledger.items).find((record) => record.sourceId === parse.items[0].sourceId);
+  const persistedLedger = JSON.parse(env.app.vault.adapter.files.get(ledgerFilePath()) ?? "{}") as {
+    bookMappings?: Array<{ sourceBookId: string; bookKey: string }>;
+    items?: Record<string, { sourceId?: string; bookKey?: string }>;
+  };
   check(
     "第一〇一卷最终书籍/卡片/结果/账本一致指向第101卷",
     exec.createdCount === 1
@@ -2347,6 +2351,10 @@ console.log("三轮复核回归：中文卷号匹配与共享候选失效校验"
       && row?.isNewBook === false
       && activeRecord?.bookKey === "VOL101KEY"
       && ledger.bookMappings.find((mapping) => mapping.sourceBookId === group.sourceBookId)?.bookKey === "VOL101KEY"
+      && persistedLedger.bookMappings?.find((mapping) => mapping.sourceBookId === group.sourceBookId)?.bookKey === "VOL101KEY"
+      && Object.values(persistedLedger.items ?? {}).some(
+        (record) => record.sourceId === parse.items[0].sourceId && record.bookKey === "VOL101KEY"
+      )
       && Boolean(env.app.vault.contents.get("Books/《长篇连载（第101卷）》.md"))
   );
 }
@@ -2372,6 +2380,65 @@ console.log("三轮复核回归：中文卷号匹配与共享候选失效校验"
       && group.candidates.length === 1
       && preview.summary.pendingBooks === 1
   );
+  let wrongVolumeRejected = "";
+  try {
+    await env.service.executeImport({ parseResult: parse, groups: preview.groups });
+  } catch (error) {
+    wrongVolumeRejected = error instanceof Error ? error.message : String(error);
+  }
+  check(
+    "第一〇一卷对第一卷：强制执行被拒，不建卡/不写映射/不建账本项",
+    wrongVolumeRejected.length > 0
+      && countFiles(env, "读书卡片/") === 0
+      && env.service.getLedgerState().bookMappings.length === 0
+      && Object.keys(env.service.getLedgerState().items).length === 0
+  );
+}
+{
+  // 歧义/异常含单位卷号：各自预览待确认、执行被拒、无卡片与账本新增
+  const ambiguousVolumeCases: Array<[string, string]> = [
+    ["第一百一卷", "第101卷"],
+    ["第一千二卷", "第1002卷"],
+    ["第十十卷", "第20卷"],
+    ["第一百百卷", "第200卷"],
+    ["第一〇十一卷", "第11卷"]
+  ];
+  for (const [index, [sourceVol, shelfVol]] of ambiguousVolumeCases.entries()) {
+    const env = makeEnv({
+      [`Books/《长篇连载（${shelfVol}）》.md`]: bookNote({
+        name: `长篇连载（${shelfVol}）`,
+        key: `SHELFKEY${index}`,
+        author: "余华"
+      })
+    });
+    await env.service.init();
+    const text = [
+      `长篇连载（${sourceVol}） (张译)`,
+      "- 您在位置 #1-2的标注 | 添加于 2024年8月3日 上午9:00:00",
+      `歧义卷号 ${sourceVol} 摘抄`,
+      "=========="
+    ].join("\n");
+    const parse = env.service.parseKindleFile(`ambiguous-volume-${index}.txt`, new TextEncoder().encode(text));
+    const preview = await env.service.prepareImport(parse);
+    const group = preview.groups[0];
+    let rejected = "";
+    try {
+      await env.service.executeImport({ parseResult: parse, groups: preview.groups });
+    } catch (error) {
+      rejected = error instanceof Error ? error.message : String(error);
+    }
+    check(
+      `歧义卷号 ${sourceVol}：预览待确认、强制执行被拒、无卡片/无映射/无账本项`,
+      group.action === "pending"
+        && group.matchOrigin === "conflict"
+        && group.targetBookKey === ""
+        && preview.summary.pendingBooks === 1
+        && rejected.length > 0
+        && countFiles(env, "读书卡片/") === 0
+        && env.service.getLedgerState().bookMappings.length === 0
+        && Object.keys(env.service.getLedgerState().items).length === 0
+    );
+  }
 }
 {
   // P2 多组共享候选：删除 A 后所有组候选都过滤 A；失效 key 被门禁/执行拒绝
