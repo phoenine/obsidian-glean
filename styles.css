@@ -1641,6 +1641,12 @@
   font-variant-numeric: tabular-nums;
 }
 
+.zz-excerpt-legacy-hint {
+  color: color-mix(in srgb, var(--zz-score) 78%, var(--zz-text));
+  font-size: 11px;
+  line-height: 1.5;
+}
+
 /* ===== 视图三：全部摘抄（宽屏 Master-Detail） ===== */
 
 .zz-excerpts-shell {

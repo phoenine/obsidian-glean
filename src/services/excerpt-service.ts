@@ -1,9 +1,15 @@
 import { App, TFile, normalizePath } from "obsidian";
-import type { Excerpt, ExcerptFieldUpdates, ExcerptInput, ZhaiZhaiSettings } from "../types";
+import type { Excerpt, ExcerptEditSnapshot, ExcerptFieldUpdates, ExcerptInput, ZhaiZhaiSettings } from "../types";
 import { timestampForFilename, todaySlash } from "../utils/date";
 import { formatSlashDateLocal } from "../utils/import-normalize";
-import { replaceFrontmatter, serializeFrontmatter, toStringList } from "../utils/frontmatter";
-import { parseExcerptNumberInput, parseExcerptTagsInput } from "../utils/excerpt-edit";
+import { serializeFrontmatter, toStringList } from "../utils/frontmatter";
+import { normalizeTagLabels } from "../utils/tags";
+import {
+  EXCERPT_FIELD_ORDER,
+  parseExcerptEditSnapshot,
+  updateExcerptContent,
+  type ExcerptUpdateOptions
+} from "../utils/excerpt-frontmatter";
 import {
   EMPTY_THINKING_CARD,
   THINKING_FIELDS,
@@ -13,9 +19,6 @@ import {
   type ThinkingCard
 } from "../utils/thinking-card";
 import { parseCoachReview, replaceCoachReview, type CoachReview } from "../utils/coach-review";
-import { normalizeTagLabels } from "../utils/tags";
-
-const EXCERPT_FIELD_ORDER = ["created", "book_key", "quote", "book", "insight", "chapter", "page", "tags", "mood"] as const;
 
 /** 摘抄卡片的读写：扫描 读书卡片/、新建卡片。 */
 export class ExcerptService {
@@ -155,42 +158,25 @@ export class ExcerptService {
 
   /**
    * 更新摘抄 frontmatter 中的已知字段（quote / insight / chapter / page / tags / mood）。
-   * 只修改 updates 中出现的字段，保留其他 frontmatter 字段与正文（思考卡、教练点评、dataviewjs 等）；
-   * 空值按新建/解析约定写成空行或空列表，不产生 null / "undefined"。
+   * 在 vault.process 回调内从实时正文解析 frontmatter 并合并改动，不依赖 metadataCache；
+   * 只修改 updates 中出现的字段，保留未编辑字段原始 YAML、其他字段与正文；支持初始快照冲突检测。
    */
-  async updateExcerptFields(file: TFile, updates: ExcerptFieldUpdates): Promise<void> {
-    const cache = this.app.metadataCache.getFileCache(file);
-    const fm = cache?.frontmatter ?? {};
-    const fields: Record<string, unknown> = { ...fm };
-    if ("quote" in updates) {
-      const quote = String(updates.quote ?? "").trim();
-      if (!quote) throw new Error("摘抄内容不能为空");
-      fields.quote = quote;
+  async updateExcerptFields(
+    file: TFile,
+    updates: ExcerptFieldUpdates,
+    options: ExcerptUpdateOptions = {}
+  ): Promise<void> {
+    await this.app.vault.process(file, (data) => updateExcerptContent(data, updates, options));
+  }
+
+  /** 从实时正文读取摘抄可编辑字段的原始快照（解析失败抛出错误）。 */
+  async readExcerptEditSnapshot(file: TFile): Promise<ExcerptEditSnapshot> {
+    const content = await this.app.vault.read(file);
+    const parsed = parseExcerptEditSnapshot(content);
+    if (!parsed.ok || !parsed.snapshot) {
+      throw new Error(`无法解析摘抄 frontmatter：${parsed.error ?? "格式错误"}`);
     }
-    if ("insight" in updates) {
-      fields.insight = String(updates.insight ?? "").trim();
-    }
-    if ("chapter" in updates) {
-      const chapter = parseExcerptNumberInput(updates.chapter, "章节");
-      if (!chapter.ok) throw new Error(chapter.message);
-      fields.chapter = chapter.value;
-    }
-    if ("page" in updates) {
-      const page = parseExcerptNumberInput(updates.page, "页码");
-      if (!page.ok) throw new Error(page.message);
-      fields.page = page.value;
-    }
-    if ("tags" in updates) {
-      const raw = updates.tags;
-      fields.tags = typeof raw === "string"
-        ? parseExcerptTagsInput(raw)
-        : normalizeTagLabels(raw ?? []);
-    }
-    if ("mood" in updates) {
-      fields.mood = updates.mood === null || updates.mood === undefined ? "" : String(updates.mood).trim();
-    }
-    const frontmatter = serializeFrontmatter(orderedFields(fields));
-    await this.app.vault.process(file, (data) => replaceFrontmatter(data, frontmatter));
+    return parsed.snapshot;
   }
 
   /**
@@ -229,6 +215,14 @@ export class ExcerptService {
     const cache = this.app.metadataCache.getFileCache(file);
     const fm = cache?.frontmatter ?? {};
     const quote = fm.quote !== undefined && fm.quote !== null ? String(fm.quote) : undefined;
+    const rawEditSnapshot: ExcerptEditSnapshot = {
+      quote: toRawScalarText(fm.quote),
+      insight: toRawScalarText(fm.insight),
+      chapter: toRawScalarText(fm.chapter),
+      page: toRawScalarText(fm.page),
+      tags: toRawTagList(fm.tags),
+      mood: toRawScalarText(fm.mood)
+    };
     return {
       file,
       path: file.path,
@@ -240,7 +234,8 @@ export class ExcerptService {
       chapter: toNumberOrUndefined(fm.chapter),
       page: toNumberOrUndefined(fm.page),
       tags: normalizeTagsFromFrontmatter(fm.tags),
-      mood: fm.mood !== undefined && fm.mood !== null ? String(fm.mood) : undefined
+      mood: fm.mood !== undefined && fm.mood !== null ? String(fm.mood) : undefined,
+      rawEditSnapshot
     };
   }
 }
@@ -273,4 +268,21 @@ function toNumberOrUndefined(value: unknown): number | undefined {
     return Number.isFinite(parsed) ? parsed : undefined;
   }
   return undefined;
+}
+
+function toRawScalarText(value: unknown): string {
+  if (value === undefined || value === null) return "";
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
+    return String(value);
+  }
+  return "";
+}
+
+function toRawTagList(value: unknown): string[] {
+  if (value === undefined || value === null) return [];
+  if (Array.isArray(value)) {
+    return value.map((item) => toRawScalarText(item).trim()).filter(Boolean);
+  }
+  const text = toRawScalarText(value).trim();
+  return text ? [text] : [];
 }

@@ -16,6 +16,7 @@ await build({
   platform: "node",
   target: "node18",
   outfile,
+  external: ["yaml"],
   loader: { ".txt": "text" },
   logLevel: "warning",
   plugins: [

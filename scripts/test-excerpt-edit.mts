@@ -6,10 +6,16 @@
 import {
   collectExcerptEditMoodOptions,
   createExcerptEditDraft,
+  createExcerptEditSnapshotFromExcerpt,
+  ExcerptEditSessionStore,
+  getExcerptEditLegacyWarnings,
   parseExcerptNumberInput,
   parseExcerptTagsInput,
-  validateExcerptEditDraft
+  reconcileExcerptEditPointers,
+  validateExcerptEditDraft,
+  validateExcerptEditSession
 } from "../src/utils/excerpt-edit.ts";
+import { filterExcerpts, resolveExcerptMoodFilter } from "../src/utils/view-logic.ts";
 
 let failures = 0;
 
@@ -158,6 +164,194 @@ check(
 );
 const presetIncluded = collectExcerptEditMoodOptions(["冷静"], [{ mood: "冷静" }], "治愈");
 check("预填心情不在配置中时补齐", presetIncluded.join("|") === "冷静|治愈");
+
+console.log("编辑会话：共享草稿 / 仅提交改动字段 / 旧值提示");
+const oldCardSnapshot = {
+  quote: "旧卡原文",
+  insight: "",
+  chapter: "序章",
+  page: "iv",
+  tags: ["A，B"],
+  mood: "冷静"
+};
+const oldSessionStore = new ExcerptEditSessionStore();
+const oldSession = oldSessionStore.open("读书卡片/旧卡.md", oldCardSnapshot);
+check(
+  "旧卡草稿保留非数字章节 / 页码与含逗号单标签",
+  oldSession.draft.chapter === "序章"
+    && oldSession.draft.page === "iv"
+    && oldSession.draft.tags === "A，B"
+    && oldSession.draft.mood === "冷静",
+  JSON.stringify(oldSession.draft)
+);
+oldSession.draft.mood = "治愈";
+const oldValidation = validateExcerptEditSession(oldSession);
+check(
+  "只改心情时仅提交 mood 字段",
+  oldValidation.ok
+    && oldValidation.changes.changed.join(",") === "mood"
+    && JSON.stringify(oldValidation.changes.updates) === JSON.stringify({ mood: "治愈" }),
+  JSON.stringify(oldValidation)
+);
+const oldWarnings = getExcerptEditLegacyWarnings(oldCardSnapshot, oldSession.draft);
+check(
+  "旧值无法用新控件表示时给出明确提示",
+  oldWarnings.length === 3
+    && oldWarnings.some((warning) => warning.includes("序章"))
+    && oldWarnings.some((warning) => warning.includes("iv"))
+    && oldWarnings.some((warning) => warning.includes("A，B")),
+  oldWarnings.join("|")
+);
+
+const editSession = new ExcerptEditSessionStore().open("读书卡片/新卡.md", {
+  quote: "原文",
+  insight: "旧感悟",
+  chapter: "", page: "5", tags: ["旧标签"], mood: "冷静"
+});
+editSession.draft.quote = " 更新原文 ";
+editSession.draft.chapter = " 12 ";
+editSession.draft.page = "";
+editSession.draft.tags = "# 新标签，行动, 新标签, ";
+editSession.draft.mood = "治愈";
+const multiValidation = validateExcerptEditSession(editSession);
+check(
+  "多字段改动时仅提交实际改动字段并归一化",
+  multiValidation.ok
+    && multiValidation.changes.changed.join(",") === "quote,chapter,page,tags,mood"
+    && multiValidation.changes.updates.quote === "更新原文"
+    && multiValidation.changes.updates.chapter === 12
+    && multiValidation.changes.updates.page === undefined
+    && JSON.stringify(multiValidation.changes.updates.tags) === JSON.stringify(["新标签", "行动"])
+    && multiValidation.changes.updates.mood === "治愈"
+    && !("insight" in multiValidation.changes.updates)
+    && "page" in multiValidation.changes.updates,
+  JSON.stringify(multiValidation)
+);
+editSession.draft.quote = "  ";
+const emptyQuoteSession = validateExcerptEditSession(editSession);
+check(
+  "改动 quote 为空时仍拒绝",
+  !emptyQuoteSession.ok && emptyQuoteSession.field === "quote" && emptyQuoteSession.message === "摘抄内容不能为空"
+);
+editSession.draft.page = "2.5";
+editSession.draft.quote = "更新原文";
+const badPageSession = validateExcerptEditSession(editSession);
+check(
+  "改动的非法页码拒绝提交",
+  !badPageSession.ok && badPageSession.field === "page" && badPageSession.message === "页码需为非负整数"
+);
+
+const rawSnapshotDraft = createExcerptEditDraft({
+  quote: "解析后旧值",
+  insight: "",
+  chapter: 3,
+  page: 9,
+  tags: ["归一化标签"],
+  mood: "冷静",
+  rawEditSnapshot: oldCardSnapshot
+});
+check(
+  "草稿优先采用原始快照（供旧值保留）",
+  rawSnapshotDraft.chapter === "序章" && rawSnapshotDraft.page === "iv" && rawSnapshotDraft.tags === "A，B"
+);
+const fallbackSnapshot = createExcerptEditSnapshotFromExcerpt({
+  quote: "q",
+  insight: "i",
+  chapter: 3,
+  page: 9,
+  tags: ["# 标签", "标签"],
+  mood: "冷静"
+});
+check(
+  "无原始快照时回退解析后字段",
+  fallbackSnapshot.chapter === "3"
+    && fallbackSnapshot.page === "9"
+    && fallbackSnapshot.tags.join("|") === "标签"
+);
+
+console.log("编辑会话：共享 / 延迟保存 / 重复提交保护");
+const store = new ExcerptEditSessionStore();
+const sessionA = store.open("A.md", oldCardSnapshot);
+const reopenedA = store.open("A.md", { ...oldCardSnapshot, quote: "另一快照" });
+check("同一路径共用同一个会话", reopenedA === sessionA && sessionA.draft.quote === "旧卡原文");
+sessionA.draft.page = "10";
+const begunA = store.beginSave("A.md");
+const duplicateBegin = store.beginSave("A.md");
+check("同一会话保存中不会重复提交", begunA === sessionA && duplicateBegin === null);
+store.discard("A.md");
+const sessionB = store.open("B.md", { ...oldCardSnapshot, quote: "B 原文" });
+sessionB.draft.quote = "B 草稿";
+const completedA = store.completeSave("A.md", sessionA);
+check(
+  "延迟保存 A 返回时不清掉新打开的 B 草稿",
+  completedA === false
+    && store.get("B.md") === sessionB
+    && store.get("B.md")?.draft.quote === "B 草稿"
+    && store.has("A.md") === false
+);
+store.failSave("B.md", sessionB, "保存冲突");
+check(
+  "保存失败保留草稿与会话并记录错误",
+  store.get("B.md") === sessionB && sessionB.saving === false && sessionB.draft.quote === "B 草稿" && sessionB.error === "保存冲突"
+);
+const success = store.beginSave("B.md");
+check(
+  "失败后可再次提交且成功后清理对应会话",
+  success === sessionB && store.completeSave("B.md", sessionB) === true && store.get("B.md") === undefined
+);
+
+console.log("编辑指针同步与失效心情筛选");
+const reconciled = reconcileExcerptEditPointers(
+  { inlineEditPath: "A.md", detailEditPath: "A.md" },
+  { activeDetailPath: "B.md", visiblePaths: ["B.md"] }
+);
+check(
+  "筛选切到 B 后清理 A 的编辑指针",
+  reconciled.state.inlineEditPath === null
+    && reconciled.state.detailEditPath === null
+    && reconciled.discardedPaths.includes("A.md")
+);
+const kept = reconcileExcerptEditPointers(
+  { inlineEditPath: "A.md", detailEditPath: "B.md" },
+  { activeDetailPath: "B.md", visiblePaths: ["A.md", "B.md"] }
+);
+check(
+  "仍可见且仍活动的编辑态保持不变",
+  kept.state.inlineEditPath === "A.md" && kept.state.detailEditPath === "B.md" && kept.discardedPaths.length === 0
+);
+const sceneStore = new ExcerptEditSessionStore();
+const sceneSessionA = sceneStore.open("A.md", oldCardSnapshot);
+const sceneSessionB = sceneStore.open("B.md", { ...oldCardSnapshot, quote: "B 原文" });
+sceneSessionB.draft.quote = "B 未保存草稿";
+const switched = reconcileExcerptEditPointers(
+  { inlineEditPath: null, detailEditPath: "A.md" },
+  { activeDetailPath: "B.md", visiblePaths: ["A.md", "B.md"] }
+);
+for (const path of switched.discardedPaths) sceneStore.discard(path);
+check(
+  "活动路径由 A 切到 B 时清理 A 会话且保留 B 草稿",
+  switched.state.detailEditPath === null
+    && sceneStore.get("A.md") === undefined
+    && sceneStore.get("B.md") === sceneSessionB
+    && sceneSessionB.draft.quote === "B 未保存草稿"
+);
+check("已切换的 A 会话引用不再匹配当前会话", sceneStore.completeSave("A.md", sceneSessionA) === false);
+
+const clearedExcerpts = [
+  { path: "A.md", mood: "成长" },
+  { path: "B.md" },
+  { path: "C.md", mood: "冷静" }
+];
+const resolvedFilter = resolveExcerptMoodFilter("唯一自定义心情", ["冷静", "成长"], clearedExcerpts);
+check("失效心情筛选在计算前回退为 all", resolvedFilter === "all");
+check(
+  "回退后同一轮筛选结果包含全部卡片",
+  filterExcerpts(clearedExcerpts, { query: "", bookFilter: "all", moodFilter: resolvedFilter }).length === 3
+);
+check(
+  "仍存在的自定义心情筛选保持有效",
+  resolveExcerptMoodFilter("成长", ["冷静", "成长"], clearedExcerpts) === "成长"
+);
 
 console.log("");
 if (failures > 0) {

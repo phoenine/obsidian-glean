@@ -51,6 +51,8 @@ export interface Excerpt {
   page?: number;
   tags?: string[];
   mood?: string;
+  /** 编辑会话用的原始可编辑字段快照（解析前值，用于保留旧值与并发冲突检测）。 */
+  rawEditSnapshot?: ExcerptEditSnapshot;
 }
 
 /** 新建摘抄的表单输入。 */
@@ -75,6 +77,16 @@ export interface ExcerptFieldUpdates {
   page?: number | string | null;
   tags?: readonly unknown[] | string | null;
   mood?: string | null;
+}
+
+/** 摘抄可编辑字段的原始 frontmatter 值快照（用于草稿基线、旧值保留与冲突检测）。 */
+export interface ExcerptEditSnapshot {
+  quote: string;
+  insight: string;
+  chapter: string;
+  page: string;
+  tags: string[];
+  mood: string;
 }
 
 export interface ZhaiZhaiSettings {

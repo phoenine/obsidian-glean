@@ -26,6 +26,7 @@
     "builtin-modules": "^3.3.0",
     "esbuild": "^0.28.1",
     "obsidian": "^1.7.2",
-    "typescript": "^5.7.2"
+    "typescript": "^5.7.2",
+    "yaml": "^2.9.1"
   }
 }

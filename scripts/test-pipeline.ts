@@ -4,9 +4,12 @@
  * 由 scripts/test-pipeline.mjs 打包后运行。
  */
 import { App, TFile } from "./mocks/obsidian-mock.ts";
+import { parse as parseYaml } from "yaml";
 import { BookService } from "../src/services/book-service.ts";
 import { ExcerptService } from "../src/services/excerpt-service.ts";
 import type { ExcerptFieldUpdates, ZhaiZhaiSettings } from "../src/types.ts";
+import { ExcerptEditSessionStore, validateExcerptEditSession } from "../src/utils/excerpt-edit.ts";
+import { ExcerptSaveConflictError } from "../src/utils/excerpt-frontmatter.ts";
 import {
   aggregateMoods,
   aggregateTags,
@@ -465,6 +468,311 @@ await rejectsExcerptUpdate("拒绝非法章节输入 abc", { chapter: "abc" });
 await rejectsExcerptUpdate("拒绝负数页码输入", { page: "-1" });
 await rejectsExcerptUpdate("拒绝小数页码输入", { page: "1.5" });
 await rejectsExcerptUpdate("拒绝空 quote 写回", { quote: "   " });
+
+// ---- 旧卡旧值保留 / YAML 未知结构 / 缓存缺失滞后 / 冲突检测 / 解析失败拒写 ----
+console.log("旧卡旧值只改心情不丢数据（保留原始 YAML）");
+function parseFrontmatterObject(content: string): Record<string, unknown> {
+  const lines = content.split("\n");
+  if (lines[0]?.trim() !== "---") return {};
+  let closing = -1;
+  for (let i = 1; i < lines.length; i++) {
+    if (lines[i].trim() === "---") {
+      closing = i;
+      break;
+    }
+  }
+  if (closing === -1) return {};
+  return parseYaml(lines.slice(1, closing).join("\n")) as Record<string, unknown>;
+}
+const oldCardBody = [
+  "## 思考卡片",
+  "",
+  "> [!note] Topic",
+  "> 旧卡正文保留",
+  "",
+  "> [!quote] 教练点评",
+  "> ★★★★☆",
+  ""
+].join("\n");
+const oldCardContent = [
+  "---",
+  "created: 2026/04/13",
+  "book_key: super-parenting",
+  "quote: 旧卡原文",
+  'book: "[[《分心的孩子这样教》]]"',
+  "insight: 旧卡感悟",
+  "chapter: 序章",
+  "page: iv",
+  "tags:",
+  "  - A，B",
+  "mood: 冷静",
+  "custom_map:",
+  "  author: 某人",
+  '  note: "A #B"',
+  "  meta:",
+  "    year: 2024",
+  "custom_objects:",
+  "  - name: alpha",
+  '    val: "001"',
+  "    tags:",
+  '      - "平静 #1"',
+  "  - name: beta",
+  "    deep:",
+  "      flag: true",
+  "---",
+  "",
+  oldCardBody
+].join("\n");
+const oldCardFile = await app.vault.create("读书卡片/文章摘要_2026-04-13-09-00-00.md", oldCardContent);
+const oldCardSnapshot = await excerpts.readExcerptEditSnapshot(oldCardFile);
+check(
+  "实时快照读到旧卡非数字章节 / 页码与单标签含逗号",
+  oldCardSnapshot.chapter === "序章"
+    && oldCardSnapshot.page === "iv"
+    && JSON.stringify(oldCardSnapshot.tags) === JSON.stringify(["A，B"]),
+  JSON.stringify(oldCardSnapshot)
+);
+const oldCardStore = new ExcerptEditSessionStore();
+const oldCardSession = oldCardStore.open(oldCardFile.path, oldCardSnapshot);
+check(
+  "旧卡编辑草稿回显原始旧值（不被控件静默清空）",
+  oldCardSession.draft.chapter === "序章"
+    && oldCardSession.draft.page === "iv"
+    && oldCardSession.draft.tags === "A，B",
+  JSON.stringify(oldCardSession.draft)
+);
+oldCardSession.draft.mood = "治愈";
+const oldCardChanges = validateExcerptEditSession(oldCardSession);
+check(
+  "旧卡只改心情时仅提交 mood 字段",
+  oldCardChanges.ok
+    && oldCardChanges.changes.changed.join(",") === "mood"
+    && JSON.stringify(oldCardChanges.changes.updates) === JSON.stringify({ mood: "治愈" }),
+  JSON.stringify(oldCardChanges)
+);
+if (oldCardChanges.ok) {
+  await excerpts.updateExcerptFields(oldCardFile, oldCardChanges.changes.updates, {
+    baseline: oldCardSession.rawBaseline
+  });
+}
+const oldCardAfter = await app.vault.read(oldCardFile);
+const oldCardFm = parseFrontmatterObject(oldCardAfter);
+check(
+  "旧卡只改心情后章节 / 页码 / 单标签原始值保留",
+  oldCardFm.chapter === "序章"
+    && oldCardFm.page === "iv"
+    && JSON.stringify(oldCardFm.tags) === JSON.stringify(["A，B"])
+    && oldCardFm.mood === "治愈",
+  JSON.stringify({ chapter: oldCardFm.chapter, page: oldCardFm.page, tags: oldCardFm.tags, mood: oldCardFm.mood })
+);
+check(
+  "旧卡未知嵌套映射 / 对象数组与正文原样保留",
+  JSON.stringify(oldCardFm.custom_map) === JSON.stringify({ author: "某人", note: "A #B", meta: { year: 2024 } })
+    && JSON.stringify(oldCardFm.custom_objects) === JSON.stringify([
+      { name: "alpha", val: "001", tags: ["平静 #1"] },
+      { name: "beta", deep: { flag: true } }
+    ])
+    && oldCardAfter.endsWith(oldCardBody),
+  JSON.stringify({ custom_map: oldCardFm.custom_map, custom_objects: oldCardFm.custom_objects })
+);
+check(
+  "旧卡未编辑字段在底层 YAML 行保持原样",
+  oldCardAfter.includes("\nchapter: 序章\n")
+    && oldCardAfter.includes("\npage: iv\n")
+    && oldCardAfter.includes("\ntags:\n  - A，B\n")
+);
+await excerpts.updateExcerptFields(oldCardFile, { mood: "成长" });
+const oldCardDirectFm = parseFrontmatterObject(await app.vault.read(oldCardFile));
+check(
+  "直接单字段更新同样保留旧卡未编辑字段",
+  oldCardDirectFm.chapter === "序章"
+    && oldCardDirectFm.page === "iv"
+    && JSON.stringify(oldCardDirectFm.tags) === JSON.stringify(["A，B"])
+    && oldCardDirectFm.mood === "成长"
+);
+
+console.log("YAML 歧义字符串编辑往返");
+const yamlFieldFile = await app.vault.create("读书卡片/文章摘要_2026-04-13-10-00-00.md", [
+  "---",
+  "created: 2026/04/13",
+  "book_key: super-parenting",
+  "quote: 初始原文",
+  'book: "[[《分心的孩子这样教》]]"',
+  "insight:",
+  "chapter:",
+  "page:",
+  "tags:",
+  "mood:",
+  "---",
+  "",
+  "## 正文",
+  ""
+].join("\n"));
+await excerpts.updateExcerptFields(yamlFieldFile, {
+  quote: "A #B 与 平静 #1",
+  insight: "001",
+  tags: ["001", "平静 #1", "A #B"],
+  mood: "平静 #1"
+});
+const yamlFieldFm = parseFrontmatterObject(await app.vault.read(yamlFieldFile));
+check(
+  "真实 YAML 解析器读回歧义字符串编辑结果",
+  yamlFieldFm.quote === "A #B 与 平静 #1"
+    && yamlFieldFm.insight === "001"
+    && JSON.stringify(yamlFieldFm.tags) === JSON.stringify(["001", "平静 #1", "A #B"])
+    && yamlFieldFm.mood === "平静 #1",
+  JSON.stringify({
+    quote: yamlFieldFm.quote,
+    insight: yamlFieldFm.insight,
+    tags: yamlFieldFm.tags,
+    mood: yamlFieldFm.mood
+  })
+);
+const yamlFieldReadback = await excerpts.readExcerptEditSnapshot(yamlFieldFile);
+const yamlFieldExcerpt = excerpts.getExcerptByFile(yamlFieldFile);
+check(
+  "服务层快照与 parseExcerpt 读回歧义字符串类型正确",
+  yamlFieldReadback.quote === "A #B 与 平静 #1"
+    && JSON.stringify(yamlFieldReadback.tags) === JSON.stringify(["001", "平静 #1", "A #B"])
+    && yamlFieldReadback.mood === "平静 #1"
+    && yamlFieldExcerpt?.tags?.join("|") === "001|平静 #1|A #B"
+    && yamlFieldExcerpt?.mood === "平静 #1",
+  JSON.stringify({ readback: yamlFieldReadback, tags: yamlFieldExcerpt?.tags, mood: yamlFieldExcerpt?.mood })
+);
+
+console.log("元数据缓存缺失 / 滞后不覆盖磁盘字段");
+const cacheFieldFile = await app.vault.create("读书卡片/文章摘要_2026-04-14-09-00-00.md", [
+  "---",
+  "created: 2026/04/14",
+  "book_key: super-parenting",
+  "quote: 实时原文",
+  'book: "[[《分心的孩子这样教》]]"',
+  "insight: 实时感悟",
+  "chapter: 3",
+  "page: 5",
+  "tags:",
+  "  - 实时标签",
+  "mood: 冷静",
+  "status: 在读",
+  "custom: keep",
+  "---",
+  "",
+  "缓存测试正文",
+  ""
+].join("\n"));
+const cacheObj = app.metadataCache as unknown as { getFileCache: (file: TFile) => unknown };
+const originalGetFileCache = cacheObj.getFileCache.bind(app.metadataCache);
+cacheObj.getFileCache = () => null;
+await excerpts.updateExcerptFields(cacheFieldFile, { mood: "成长" });
+const cacheMissingAfter = await app.vault.read(cacheFieldFile);
+const cacheMissingFm = parseFrontmatterObject(cacheMissingAfter);
+check(
+  "metadataCache 缺失时更新不改丢 quote/book_key/status 等字段",
+  cacheMissingFm.quote === "实时原文"
+    && cacheMissingFm.book_key === "super-parenting"
+    && cacheMissingFm.insight === "实时感悟"
+    && cacheMissingFm.chapter === 3
+    && cacheMissingFm.page === 5
+    && JSON.stringify(cacheMissingFm.tags) === JSON.stringify(["实时标签"])
+    && cacheMissingFm.status === "在读"
+    && cacheMissingFm.custom === "keep"
+    && cacheMissingFm.mood === "成长"
+    && cacheMissingAfter.endsWith("缓存测试正文\n"),
+  JSON.stringify(cacheMissingFm)
+);
+cacheObj.getFileCache = () => ({
+  frontmatter: { quote: "滞后缓存原文", book_key: "stale-key", status: "错", mood: "旧心情", custom: "不要" }
+});
+await excerpts.updateExcerptFields(cacheFieldFile, { mood: "治愈" });
+const cacheStaleFm = parseFrontmatterObject(await app.vault.read(cacheFieldFile));
+check(
+  "metadataCache 滞后时以实时正文合并，不覆盖真实字段",
+  cacheStaleFm.quote === "实时原文"
+    && cacheStaleFm.book_key === "super-parenting"
+    && cacheStaleFm.status === "在读"
+    && cacheStaleFm.custom === "keep"
+    && cacheStaleFm.mood === "治愈",
+  JSON.stringify(cacheStaleFm)
+);
+cacheObj.getFileCache = originalGetFileCache;
+
+console.log("并发修改冲突检测（草稿初始快照）");
+const conflictFieldFile = await app.vault.create("读书卡片/文章摘要_2026-04-15-08-00-00.md", [
+  "---",
+  "created: 2026/04/15",
+  "book_key: super-parenting",
+  "quote: 冲突原文",
+  'book: "[[《分心的孩子这样教》]]"',
+  "insight:",
+  "chapter: 1",
+  "page: 2",
+  "tags:",
+  "mood: 冷静",
+  "---",
+  "",
+  "冲突测试正文",
+  ""
+].join("\n"));
+const conflictBaseline = await excerpts.readExcerptEditSnapshot(conflictFieldFile);
+await excerpts.updateExcerptFields(conflictFieldFile, { page: "7" }, { baseline: conflictBaseline });
+await excerpts.updateExcerptFields(conflictFieldFile, { mood: "治愈" }, { baseline: conflictBaseline });
+const conflictAfterOtherField = parseFrontmatterObject(await app.vault.read(conflictFieldFile));
+check(
+  "旧草稿只改心情时不会回退已保存的页码",
+  conflictAfterOtherField.page === 7 && conflictAfterOtherField.mood === "治愈",
+  JSON.stringify({ page: conflictAfterOtherField.page, mood: conflictAfterOtherField.mood })
+);
+const conflictBeforeStaleSave = await app.vault.read(conflictFieldFile);
+let conflictError: unknown = null;
+try {
+  await excerpts.updateExcerptFields(conflictFieldFile, { page: "2" }, { baseline: conflictBaseline });
+} catch (error) {
+  conflictError = error;
+}
+const conflictAfterStaleSave = await app.vault.read(conflictFieldFile);
+check(
+  "同一字段磁盘值与初始快照不同则拒绝覆盖并提示冲突",
+  conflictError instanceof ExcerptSaveConflictError
+    && conflictError.field === "page"
+    && conflictError.message.includes("页码")
+    && conflictError.message.includes("草稿已保留")
+    && conflictAfterStaleSave === conflictBeforeStaleSave,
+  conflictError instanceof Error ? `${conflictError.name}: ${conflictError.message}` : String(conflictError)
+);
+const conflictFinalFm = parseFrontmatterObject(conflictAfterStaleSave);
+check("冲突后磁盘页码保持已保存的新值", conflictFinalFm.page === 7 && conflictFinalFm.mood === "治愈");
+
+console.log("frontmatter 解析失败拒绝写回");
+const brokenFrontmatterFile = await app.vault.create(
+  "读书卡片/文章摘要_2026-04-15-09-00-00.md",
+  '---\nquote: "未闭合\n---\n\n正文保留\n'
+);
+const brokenBefore = await app.vault.read(brokenFrontmatterFile);
+let parseRejected = false;
+try {
+  await excerpts.updateExcerptFields(brokenFrontmatterFile, { mood: "治愈" });
+} catch {
+  parseRejected = true;
+}
+check(
+  "未闭合引号解析失败拒写且保留原内容",
+  parseRejected && (await app.vault.read(brokenFrontmatterFile)) === brokenBefore
+);
+const missingEndFile = await app.vault.create(
+  "读书卡片/文章摘要_2026-04-15-09-00-01.md",
+  "---\nquote: 缺少结束分隔符\n正文\n"
+);
+const missingEndBefore = await app.vault.read(missingEndFile);
+let missingEndRejected = false;
+try {
+  await excerpts.updateExcerptFields(missingEndFile, { mood: "治愈" });
+} catch {
+  missingEndRejected = true;
+}
+check(
+  "缺少 frontmatter 结束分隔符拒写且保留原内容",
+  missingEndRejected && (await app.vault.read(missingEndFile)) === missingEndBefore
+);
 
 // ---- 标签归一化解析 ----
 console.log("标签归一化解析");

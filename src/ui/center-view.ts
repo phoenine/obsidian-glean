@@ -6,9 +6,13 @@ import { iconButton, iconTextButton, inlineIconSpan, section, text } from "../ut
 import { applyClassTokens } from "../utils/class-names";
 import {
   collectExcerptEditMoodOptions,
-  createExcerptEditDraft,
-  validateExcerptEditDraft,
-  type ExcerptEditDraft
+  createExcerptEditSnapshotFromExcerpt,
+  ExcerptEditSessionStore,
+  getExcerptEditLegacyWarnings,
+  reconcileExcerptEditPointers,
+  validateExcerptEditSession,
+  type ExcerptEditDraft,
+  type ExcerptEditSession
 } from "../utils/excerpt-edit";
 import { THINKING_FIELDS, type ThinkingCard } from "../utils/thinking-card";
 import type { CoachReview } from "../utils/coach-review";
@@ -34,6 +38,7 @@ import {
   planExcerptDeletion,
   readFileMtime,
   resolveActiveExcerpt,
+  resolveExcerptMoodFilter,
   resolveLayoutTier,
   resolveViewedExcerptPath,
   WIDE_LAYOUT_MIN_WIDTH,
@@ -200,9 +205,8 @@ export class ZhaiZhaiView extends ItemView {
 
   /** 列表里展开「就地编辑摘抄」的摘抄路径。 */
   private inlineEditExcerptPath: string | null = null;
-  /** 摘抄详情信息卡是否处于站内编辑态。 */
-  private detailEditExcerptInfo = false;
-  private detailDraft: (ExcerptEditDraft & { path: string }) | null = null;
+  /** 摘抄详情信息卡处于站内编辑态的摘抄路径（与列表卡共享按路径的编辑会话）。 */
+  private detailEditExcerptPath: string | null = null;
   /** 正以编辑态展示思考卡片的摘抄路径。 */
   private editingThinkingPath: string | null = null;
   /** 思考面板未保存草稿（仅编辑态存在，保存/取消后清除）。 */
@@ -212,8 +216,8 @@ export class ZhaiZhaiView extends ItemView {
   /** 已从磁盘读取的摘抄正文缓存（只有 loaded 状态才可被编辑与 AI 使用）。 */
   private notesData = new Map<string, ExcerptNotesData>();
   private notesLoadSeq = 0;
-  /** 列表就地编辑（quote / insight / chapter / page / tags / mood）的草稿。 */
-  private excerptDrafts = new Map<string, ExcerptEditDraft>();
+  /** 按摘抄路径共享的就地编辑 / 详情编辑会话（草稿 + 初始快照）。 */
+  private excerptEditSessions = new ExcerptEditSessionStore();
   /** AI 教练建议状态（关联到具体摘抄路径）。 */
   private ai = {
     excerptPath: null as string | null,
@@ -296,11 +300,10 @@ export class ZhaiZhaiView extends ItemView {
     this.statsNotesScanRunning = false;
     this.statsProgressState = null;
     this.thinkingDrafts.clear();
-    this.excerptDrafts.clear();
+    this.excerptEditSessions.clear();
     this.reviewInFlight.clear();
     this.reviewErrors.clear();
-    this.detailDraft = null;
-    this.detailEditExcerptInfo = false;
+    this.detailEditExcerptPath = null;
     this.editingThinkingPath = null;
     this.inlineEditExcerptPath = null;
     this.focusState = null;
@@ -412,28 +415,22 @@ export class ZhaiZhaiView extends ItemView {
     if (this.pendingExcerptPath === oldPath) this.pendingExcerptPath = newPath;
     if (this.editingThinkingPath === oldPath) this.editingThinkingPath = newPath;
     if (this.inlineEditExcerptPath === oldPath) this.inlineEditExcerptPath = newPath;
-    if (this.detailDraft?.path === oldPath) {
-      this.detailDraft = { ...this.detailDraft, path: newPath };
-    }
+    if (this.detailEditExcerptPath === oldPath) this.detailEditExcerptPath = newPath;
+    this.excerptEditSessions.rename(oldPath, newPath);
     const thinkingDraft = this.thinkingDrafts.get(oldPath);
     if (thinkingDraft) {
       this.thinkingDrafts.delete(oldPath);
       this.thinkingDrafts.set(newPath, thinkingDraft);
-    }
-    const excerptDraft = this.excerptDrafts.get(oldPath);
-    if (excerptDraft) {
-      this.excerptDrafts.delete(oldPath);
-      this.excerptDrafts.set(newPath, excerptDraft);
     }
   }
 
   private resetTransientState(): void {
     this.exploreIntersectOpen = false;
     this.statsProgressState = null;
-    if (this.inlineEditExcerptPath) this.excerptDrafts.delete(this.inlineEditExcerptPath);
+    if (this.inlineEditExcerptPath) this.excerptEditSessions.discard(this.inlineEditExcerptPath);
+    if (this.detailEditExcerptPath) this.excerptEditSessions.discard(this.detailEditExcerptPath);
     this.inlineEditExcerptPath = null;
-    this.detailEditExcerptInfo = false;
-    this.detailDraft = null;
+    this.detailEditExcerptPath = null;
     this.editingThinkingPath = null;
     this.ai.analogies = null;
     this.ai.analogyError = null;
@@ -882,6 +879,10 @@ export class ZhaiZhaiView extends ItemView {
   private renderBookDetail(stage: HTMLElement, book: Book): void {
     const allBookExcerpts = this.plugin.excerpts.listExcerptsForBook(book.bookKey);
     const filtered = filterBookExcerpts(allBookExcerpts, this.bookDetailExcerptSearch);
+    this.reconcileExcerptEditState({
+      activeDetailPath: null,
+      visiblePaths: filtered.map((excerpt) => excerpt.path)
+    });
 
     const container = stage.createDiv({ cls: "zz-container" });
 
@@ -1004,8 +1005,6 @@ export class ZhaiZhaiView extends ItemView {
 
   /** 聚合内导航前清理就地编辑 / 详情编辑 / AI 候选等瞬时状态，保留聚合钻取上下文。 */
   private prepareExploreNavigation(): void {
-    if (this.inlineEditExcerptPath) this.excerptDrafts.delete(this.inlineEditExcerptPath);
-    this.inlineEditExcerptPath = null;
     this.resetTransientState();
   }
 
@@ -1099,8 +1098,8 @@ export class ZhaiZhaiView extends ItemView {
   private handleExploreCardClick(excerpt: Excerpt): void {
     this.selectedExcerptPath = excerpt.path;
     this.selectedBookKey = excerpt.bookKey ?? this.selectedBookKey;
-    this.detailEditExcerptInfo = false;
-    this.detailDraft = null;
+    if (this.detailEditExcerptPath) this.excerptEditSessions.discard(this.detailEditExcerptPath);
+    this.detailEditExcerptPath = null;
     this.editingThinkingPath = null;
     this.ai.analogies = null;
     this.ai.analogyError = null;
@@ -1412,6 +1411,10 @@ export class ZhaiZhaiView extends ItemView {
       this.selectedExcerptPath = activeExcerpt.path;
       this.pendingExcerptPath = null;
     }
+    this.reconcileExcerptEditState({
+      activeDetailPath: activeExcerpt?.path ?? null,
+      visiblePaths: filtered.map((excerpt) => excerpt.path)
+    });
 
     const shell = stage.createDiv({ cls: "zz-excerpts-shell" });
 
@@ -1797,6 +1800,11 @@ export class ZhaiZhaiView extends ItemView {
     const excerpts = this.plugin.excerpts.listExcerpts();
     const books = this.plugin.books.listBooks();
     const bookByKey = new Map(books.map((book) => [book.bookKey, book]));
+    const moodOptions = collectMoodOptions(this.plugin.settings.moods, excerpts);
+    this.excerptMoodFilter = resolveExcerptMoodFilter(this.excerptMoodFilter, this.plugin.settings.moods, excerpts);
+    if (this.excerptBookFilter !== "all" && !books.some((book) => book.bookKey === this.excerptBookFilter)) {
+      this.excerptBookFilter = "all";
+    }
     const filtered = filterExcerpts(excerpts, {
       query: this.excerptSearch,
       bookFilter: this.excerptBookFilter,
@@ -1807,7 +1815,10 @@ export class ZhaiZhaiView extends ItemView {
       this.selectedExcerptPath = activeExcerpt.path;
       this.pendingExcerptPath = null;
     }
-    const moodOptions = collectMoodOptions(this.plugin.settings.moods, excerpts);
+    this.reconcileExcerptEditState({
+      activeDetailPath: activeExcerpt?.path ?? null,
+      visiblePaths: filtered.map((excerpt) => excerpt.path)
+    });
 
     const shell = stage.createDiv({ cls: "zz-excerpts-shell" });
 
@@ -1913,8 +1924,8 @@ export class ZhaiZhaiView extends ItemView {
   private handleMasterCardClick(excerpt: Excerpt): void {
     this.selectedExcerptPath = excerpt.path;
     this.selectedBookKey = excerpt.bookKey ?? this.selectedBookKey;
-    this.detailEditExcerptInfo = false;
-    this.detailDraft = null;
+    if (this.detailEditExcerptPath) this.excerptEditSessions.discard(this.detailEditExcerptPath);
+    this.detailEditExcerptPath = null;
     this.editingThinkingPath = null;
     this.ai.analogies = null;
     this.ai.analogyError = null;
@@ -1938,6 +1949,7 @@ export class ZhaiZhaiView extends ItemView {
   private renderExcerptDetail(stage: HTMLElement, excerpt: Excerpt): void {
     const allExcerpts = this.plugin.excerpts.listExcerpts();
     const sourceBook = excerpt.bookKey ? this.plugin.books.getBookByKey(excerpt.bookKey) : null;
+    this.reconcileExcerptEditState({ activeDetailPath: excerpt.path, visiblePaths: [] });
     let siblings: Excerpt[];
     if (this.excerptReturnTo === "explore") {
       // 从聚合进入详情：与删除后相邻卡共用同一套兄弟集合（总览=全部摘抄，钻取=聚合结果集）
@@ -2035,7 +2047,7 @@ export class ZhaiZhaiView extends ItemView {
     this.pendingExcerptPath = null;
     this.excerptReturnTo = returnTo;
     if (excerpt.bookKey) this.selectedBookKey = excerpt.bookKey;
-    if (this.inlineEditExcerptPath) this.excerptDrafts.delete(this.inlineEditExcerptPath);
+    if (this.inlineEditExcerptPath) this.excerptEditSessions.discard(this.inlineEditExcerptPath);
     this.inlineEditExcerptPath = null;
     this.mode = "excerpt-detail";
     this.resetDetailState();
@@ -2051,11 +2063,25 @@ export class ZhaiZhaiView extends ItemView {
   }
 
   private resetDetailState(): void {
-    this.detailEditExcerptInfo = false;
-    this.detailDraft = null;
+    if (this.detailEditExcerptPath) this.excerptEditSessions.discard(this.detailEditExcerptPath);
+    this.detailEditExcerptPath = null;
     this.editingThinkingPath = null;
     this.ai.analogies = null;
     this.ai.analogyError = null;
+  }
+
+  /** 渲染结果变化（筛选/切换卡片/切换视图）后同步编辑态，清理失效路径的草稿与指针。 */
+  private reconcileExcerptEditState(context: {
+    activeDetailPath: string | null;
+    visiblePaths?: readonly string[] | null;
+  }): void {
+    const result = reconcileExcerptEditPointers(
+      { inlineEditPath: this.inlineEditExcerptPath, detailEditPath: this.detailEditExcerptPath },
+      context
+    );
+    for (const path of result.discardedPaths) this.excerptEditSessions.discard(path);
+    this.inlineEditExcerptPath = result.state.inlineEditPath;
+    this.detailEditExcerptPath = result.state.detailEditPath;
   }
 
   // ============ 摘抄卡片（共用） ============
@@ -2084,14 +2110,17 @@ export class ZhaiZhaiView extends ItemView {
     options: { selected: boolean; onOpen: () => void; showTagsRow?: boolean; highlightTags?: string[] }
   ): void {
     const highlightTags = options.highlightTags ?? [];
-    const editing = this.inlineEditExcerptPath === excerpt.path;
+    const editingSession = this.inlineEditExcerptPath === excerpt.path
+      ? this.excerptEditSessions.get(excerpt.path) ?? null
+      : null;
+    const editing = editingSession !== null;
     const card = parent.createEl("article", {
       cls: `zz-excerpt-card${excerpt.mood ? ` zz-mood-${excerpt.mood}` : ""}${options.selected ? " is-selected" : ""}${editing ? " is-editing" : ""}`
     });
     card.addEventListener("click", () => {
       if (this.inlineEditExcerptPath === excerpt.path) return;
       if (this.inlineEditExcerptPath) {
-        this.excerptDrafts.delete(this.inlineEditExcerptPath);
+        this.excerptEditSessions.discard(this.inlineEditExcerptPath);
         this.inlineEditExcerptPath = null;
       }
       options.onOpen();
@@ -2136,7 +2165,7 @@ export class ZhaiZhaiView extends ItemView {
     }
 
     if (editing) {
-      this.renderExcerptEditor(card, excerpt);
+      this.renderExcerptEditor(card, excerpt, editingSession);
       return;
     }
 
@@ -2173,52 +2202,74 @@ export class ZhaiZhaiView extends ItemView {
     }
   }
 
-  private toggleExcerptEditor(excerpt: Excerpt): void {
-    if (this.inlineEditExcerptPath === excerpt.path) {
-      this.inlineEditExcerptPath = null;
-      this.excerptDrafts.delete(excerpt.path);
-      this.render();
+  private startExcerptEdit(excerpt: Excerpt, scope: "inline" | "detail"): void {
+    const existing = this.excerptEditSessions.get(excerpt.path);
+    if (existing?.saving) {
+      new Notice("摘抄正在保存，请稍候");
       return;
     }
-    if (this.inlineEditExcerptPath && this.inlineEditExcerptPath !== excerpt.path) {
-      this.excerptDrafts.delete(this.inlineEditExcerptPath);
+    if (scope === "inline") {
+      if (this.inlineEditExcerptPath && this.inlineEditExcerptPath !== excerpt.path) {
+        this.excerptEditSessions.discard(this.inlineEditExcerptPath);
+      }
+      if (this.detailEditExcerptPath === excerpt.path) {
+        // 同一摘抄的列表卡与详情编辑互斥，但共享同一草稿会话
+        this.detailEditExcerptPath = null;
+      }
+      this.inlineEditExcerptPath = excerpt.path;
+    } else {
+      if (this.detailEditExcerptPath && this.detailEditExcerptPath !== excerpt.path) {
+        this.excerptEditSessions.discard(this.detailEditExcerptPath);
+      }
+      if (this.inlineEditExcerptPath === excerpt.path) {
+        this.inlineEditExcerptPath = null;
+      }
+      this.detailEditExcerptPath = excerpt.path;
     }
-    this.inlineEditExcerptPath = excerpt.path;
-    if (!this.excerptDrafts.has(excerpt.path)) {
-      this.excerptDrafts.set(excerpt.path, createExcerptEditDraft(excerpt));
+    if (!this.excerptEditSessions.has(excerpt.path)) {
+      const snapshot = createExcerptEditSnapshotFromExcerpt(excerpt);
+      this.excerptEditSessions.open(excerpt.path, snapshot);
     }
     this.render();
-    this.focusByKey(`inline-quote:${excerpt.path}`);
+    this.focusByKey(`${scope}-quote:${excerpt.path}`);
   }
 
-  private cancelExcerptEdit(excerpt: Excerpt): void {
-    this.excerptDrafts.delete(excerpt.path);
-    if (this.inlineEditExcerptPath === excerpt.path) {
+  private toggleExcerptEditor(excerpt: Excerpt): void {
+    if (this.inlineEditExcerptPath === excerpt.path && this.excerptEditSessions.has(excerpt.path)) {
+      this.cancelExcerptEdit(excerpt, "inline");
+      return;
+    }
+    this.startExcerptEdit(excerpt, "inline");
+  }
+
+  private cancelExcerptEdit(excerpt: Excerpt, scope: "inline" | "detail" = "inline"): void {
+    if (scope === "inline" && this.inlineEditExcerptPath === excerpt.path) {
       this.inlineEditExcerptPath = null;
     }
+    if (scope === "detail" && this.detailEditExcerptPath === excerpt.path) {
+      this.detailEditExcerptPath = null;
+    }
+    if (this.inlineEditExcerptPath !== excerpt.path && this.detailEditExcerptPath !== excerpt.path) {
+      this.excerptEditSessions.discard(excerpt.path);
+    }
     this.render();
   }
 
-  private renderExcerptEditor(card: HTMLElement, excerpt: Excerpt): void {
+  private renderExcerptEditor(card: HTMLElement, excerpt: Excerpt, session: ExcerptEditSession): void {
     const panel = card.createDiv({ cls: "zz-inline-editor" });
     panel.addEventListener("click", (event) => event.stopPropagation());
     panel.addEventListener("keydown", (event) => {
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
-        this.cancelExcerptEdit(excerpt);
+        this.cancelExcerptEdit(excerpt, "inline");
       } else if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
         event.preventDefault();
         event.stopPropagation();
-        void this.saveExcerptEdit(excerpt);
+        void this.commitExcerptEdit(excerpt, session, "inline");
       }
     });
-    let draft = this.excerptDrafts.get(excerpt.path);
-    if (!draft) {
-      draft = createExcerptEditDraft(excerpt);
-      this.excerptDrafts.set(excerpt.path, draft);
-    }
-    const currentDraft = draft;
+    const draft = session.draft;
 
     const quoteField = panel.createDiv({ cls: "zz-field" });
     quoteField.createEl("label", { cls: "zz-field-label", text: "摘抄内容（原文）" });
@@ -2226,9 +2277,9 @@ export class ZhaiZhaiView extends ItemView {
       cls: "zz-textarea",
       attr: { rows: "3", placeholder: "输入摘抄原文…", "data-zz-focus": `inline-quote:${excerpt.path}` }
     });
-    quoteArea.value = currentDraft.quote;
+    quoteArea.value = draft.quote;
     quoteArea.addEventListener("input", () => {
-      currentDraft.quote = quoteArea.value;
+      draft.quote = quoteArea.value;
     });
 
     const insightField = panel.createDiv({ cls: "zz-field" });
@@ -2237,13 +2288,13 @@ export class ZhaiZhaiView extends ItemView {
       cls: "zz-textarea",
       attr: { rows: "3", placeholder: "可选，写下此刻感悟…", "data-zz-focus": `inline-insight:${excerpt.path}` }
     });
-    insightArea.value = currentDraft.insight;
+    insightArea.value = draft.insight;
     insightArea.addEventListener("input", () => {
-      currentDraft.insight = insightArea.value;
+      draft.insight = insightArea.value;
     });
 
-    this.renderExcerptMetaEditor(panel, excerpt, currentDraft, "inline", (patch) => {
-      Object.assign(currentDraft, patch);
+    this.renderExcerptMetaEditor(panel, excerpt, session, "inline", (patch) => {
+      Object.assign(draft, patch);
     });
 
     const foot = panel.createDiv({ cls: "zz-inline-editor-foot" });
@@ -2252,32 +2303,58 @@ export class ZhaiZhaiView extends ItemView {
     const cancel = actions.createEl("button", { cls: "zz-btn zz-btn-sm", text: "取消" });
     cancel.addEventListener("click", (event) => {
       event.stopPropagation();
-      this.cancelExcerptEdit(excerpt);
+      this.cancelExcerptEdit(excerpt, "inline");
     });
     const save = actions.createEl("button", { cls: "zz-btn zz-btn-primary zz-btn-sm", text: "保存" });
     save.addEventListener("click", (event) => {
       event.stopPropagation();
-      void this.saveExcerptEdit(excerpt);
+      void this.commitExcerptEdit(excerpt, session, "inline");
     });
   }
 
-  private async saveExcerptEdit(excerpt: Excerpt): Promise<void> {
-    const draft = this.excerptDrafts.get(excerpt.path);
-    if (!draft) return;
-    const validation = validateExcerptEditDraft(draft);
+  /**
+   * 列表卡与详情共用的保存流程：按会话与实际改动字段提交；
+   * 冲突/失败时保留草稿，延迟返回时只清理仍匹配的当前会话，避免清掉新打开的草稿。
+   */
+  private async commitExcerptEdit(
+    excerpt: Excerpt,
+    session: ExcerptEditSession,
+    scope: "inline" | "detail"
+  ): Promise<void> {
+    if (this.excerptEditSessions.get(excerpt.path) !== session || session.saving) return;
+    const validation = validateExcerptEditSession(session);
     if (!validation.ok) {
       new Notice(validation.message);
-      this.focusByKey(`inline-${validation.field}:${excerpt.path}`);
+      this.focusByKey(`${scope}-${validation.field}:${excerpt.path}`);
+      return;
+    }
+    const started = this.excerptEditSessions.beginSave(excerpt.path);
+    if (!started || started !== session) return;
+    if (validation.changes.changed.length === 0) {
+      if (this.excerptEditSessions.completeSave(excerpt.path, session)) {
+        if (this.inlineEditExcerptPath === excerpt.path) this.inlineEditExcerptPath = null;
+        if (this.detailEditExcerptPath === excerpt.path) this.detailEditExcerptPath = null;
+      }
+      new Notice("摘抄已保存");
+      if (!this.closed) this.render();
       return;
     }
     try {
-      await this.plugin.excerpts.updateExcerptFields(excerpt.file, validation.value);
-      this.excerptDrafts.delete(excerpt.path);
-      this.inlineEditExcerptPath = null;
+      await this.plugin.excerpts.updateExcerptFields(
+        excerpt.file,
+        validation.changes.updates,
+        { baseline: session.rawBaseline }
+      );
+      if (this.excerptEditSessions.completeSave(excerpt.path, session)) {
+        if (this.inlineEditExcerptPath === excerpt.path) this.inlineEditExcerptPath = null;
+        if (this.detailEditExcerptPath === excerpt.path) this.detailEditExcerptPath = null;
+      }
       new Notice("摘抄已保存");
       if (!this.closed) this.render();
     } catch (error) {
-      new Notice(`摘抄保存失败：${error instanceof Error ? error.message : String(error)}`);
+      const message = error instanceof Error ? error.message : String(error);
+      this.excerptEditSessions.failSave(excerpt.path, session, message);
+      new Notice(`摘抄保存失败：${message}`);
     }
   }
 
@@ -2289,10 +2366,11 @@ export class ZhaiZhaiView extends ItemView {
   private renderExcerptMetaEditor(
     parent: HTMLElement,
     excerpt: Excerpt,
-    draft: ExcerptEditDraft,
+    session: ExcerptEditSession,
     scope: "inline" | "detail",
     onChange: (patch: Partial<ExcerptEditDraft>) => void
   ): void {
+    const draft = session.draft;
     const grid = parent.createDiv({ cls: "zz-excerpt-meta-grid" });
 
     const chapterField = grid.createDiv({ cls: "zz-field" });
@@ -2356,6 +2434,14 @@ export class ZhaiZhaiView extends ItemView {
     moodSelect.value = draft.mood;
     if (moodSelect.value !== draft.mood) moodSelect.value = "";
     moodSelect.addEventListener("change", () => onChange({ mood: moodSelect.value }));
+
+    const legacyWarnings = getExcerptEditLegacyWarnings(session.rawBaseline, draft);
+    if (legacyWarnings.length > 0) {
+      parent.createDiv({
+        cls: "zz-excerpt-legacy-hint",
+        text: legacyWarnings.join("；")
+      });
+    }
   }
 
   // ============ 摘抄删除（列表卡 / Master-Detail / 独立详情共用确认弹窗） ============
@@ -2446,16 +2532,13 @@ export class ZhaiZhaiView extends ItemView {
     this.invalidateExcerptCache(deletedPath);
     this.reviewInFlight.delete(deletedPath);
     if (this.inlineEditExcerptPath === deletedPath) this.inlineEditExcerptPath = null;
-    this.excerptDrafts.delete(deletedPath);
+    if (this.detailEditExcerptPath === deletedPath) this.detailEditExcerptPath = null;
+    this.excerptEditSessions.discard(deletedPath);
     if (this.editingThinkingPath === deletedPath) this.editingThinkingPath = null;
     this.thinkingDrafts.delete(deletedPath);
-    if (this.detailDraft?.path === deletedPath) {
-      this.detailDraft = null;
-      this.detailEditExcerptInfo = false;
-    }
     if (wasSelected) {
-      this.detailEditExcerptInfo = false;
-      this.detailDraft = null;
+      if (this.detailEditExcerptPath) this.excerptEditSessions.discard(this.detailEditExcerptPath);
+      this.detailEditExcerptPath = null;
       this.ai.analogies = null;
       this.ai.analogyError = null;
       this.ai.analogyBusy = false;
@@ -2504,17 +2587,20 @@ export class ZhaiZhaiView extends ItemView {
     for (const tag of normalizeTagLabels(excerpt.tags)) {
       this.renderTagPill(metaGroup, tag);
     }
+    const detailSession = this.detailEditExcerptPath === excerpt.path
+      ? this.excerptEditSessions.get(excerpt.path) ?? null
+      : null;
+    const detailEditing = detailSession !== null;
     const editBtn = iconButton(
       metaGroup,
-      this.detailEditExcerptInfo ? "取消编辑" : "站内编辑摘抄信息",
-      this.detailEditExcerptInfo ? "x" : "pencil",
+      detailEditing ? "取消编辑" : "站内编辑摘抄信息",
+      detailEditing ? "x" : "pencil",
       () => this.toggleDetailExcerptEdit(excerpt)
     );
-    if (this.detailEditExcerptInfo) editBtn.addClass("is-active");
+    if (detailEditing) editBtn.addClass("is-active");
 
-    const editing = this.detailEditExcerptInfo && this.detailDraft?.path === excerpt.path;
-    if (editing && this.detailDraft) {
-      const detailDraft = this.detailDraft;
+    if (detailEditing && detailSession) {
+      const draft = detailSession.draft;
       const fields = card.createDiv({ cls: "zz-field-grid" });
       const quoteField = fields.createDiv({ cls: "zz-field" });
       quoteField.createEl("label", { cls: "zz-field-label", text: "摘抄内容（原文）" });
@@ -2522,9 +2608,9 @@ export class ZhaiZhaiView extends ItemView {
         cls: "zz-textarea",
         attr: { rows: "4", placeholder: "输入摘抄原文…", "data-zz-focus": `detail-quote:${excerpt.path}` }
       });
-      quoteInput.value = detailDraft.quote;
+      quoteInput.value = draft.quote;
       quoteInput.addEventListener("input", () => {
-        if (this.detailDraft?.path === excerpt.path) this.detailDraft.quote = quoteInput.value;
+        draft.quote = quoteInput.value;
       });
 
       const insightField = fields.createDiv({ cls: "zz-field" });
@@ -2533,24 +2619,22 @@ export class ZhaiZhaiView extends ItemView {
         cls: "zz-textarea",
         attr: { rows: "2", placeholder: "可选，写下此刻感悟…", "data-zz-focus": `detail-insight:${excerpt.path}` }
       });
-      insightInput.value = detailDraft.insight;
+      insightInput.value = draft.insight;
       insightInput.addEventListener("input", () => {
-        if (this.detailDraft?.path === excerpt.path) this.detailDraft.insight = insightInput.value;
+        draft.insight = insightInput.value;
       });
 
-      this.renderExcerptMetaEditor(fields, excerpt, detailDraft, "detail", (patch) => {
-        if (this.detailDraft?.path === excerpt.path) Object.assign(this.detailDraft, patch);
+      this.renderExcerptMetaEditor(fields, excerpt, detailSession, "detail", (patch) => {
+        Object.assign(draft, patch);
       });
 
       const actions = card.createDiv({ cls: "zz-detail-actions" });
       const cancel = actions.createEl("button", { cls: "zz-btn zz-btn-sm", text: "取消" });
       cancel.addEventListener("click", () => {
-        this.detailEditExcerptInfo = false;
-        this.detailDraft = null;
-        this.render();
+        this.cancelExcerptEdit(excerpt, "detail");
       });
       const save = actions.createEl("button", { cls: "zz-btn zz-btn-primary zz-btn-sm", text: "保存" });
-      save.addEventListener("click", () => void this.saveDetailExcerptEdit(excerpt));
+      save.addEventListener("click", () => void this.commitExcerptEdit(excerpt, detailSession, "detail"));
       return;
     }
 
@@ -2566,38 +2650,11 @@ export class ZhaiZhaiView extends ItemView {
   }
 
   private toggleDetailExcerptEdit(excerpt: Excerpt): void {
-    if (this.detailEditExcerptInfo) {
-      this.detailEditExcerptInfo = false;
-      this.detailDraft = null;
-      this.render();
+    if (this.detailEditExcerptPath === excerpt.path && this.excerptEditSessions.has(excerpt.path)) {
+      this.cancelExcerptEdit(excerpt, "detail");
       return;
     }
-    this.detailEditExcerptInfo = true;
-    this.detailDraft = {
-      path: excerpt.path,
-      ...createExcerptEditDraft(excerpt)
-    };
-    this.render();
-  }
-
-  private async saveDetailExcerptEdit(excerpt: Excerpt): Promise<void> {
-    const draft = this.detailDraft;
-    if (!draft || draft.path !== excerpt.path) return;
-    const validation = validateExcerptEditDraft(draft);
-    if (!validation.ok) {
-      new Notice(validation.message);
-      this.focusByKey(`detail-${validation.field}:${excerpt.path}`);
-      return;
-    }
-    try {
-      await this.plugin.excerpts.updateExcerptFields(excerpt.file, validation.value);
-      this.detailEditExcerptInfo = false;
-      this.detailDraft = null;
-      new Notice("摘抄已保存");
-      if (!this.closed) this.render();
-    } catch (error) {
-      new Notice(`摘抄保存失败：${error instanceof Error ? error.message : String(error)}`);
-    }
+    this.startExcerptEdit(excerpt, "detail");
   }
 
   /**
