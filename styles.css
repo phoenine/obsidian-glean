@@ -55,7 +55,8 @@
   --st-想读-bar: #e3953c;
   --st-搁置-bar: #829184;
   --st-未设-bar: #bcc8bd;
-  --mood-custom-dot: #8678c4;
+  /* 心情圆点辅助色（自定义=中性石板灰，避免与认知紫撞色） */
+  --mood-custom-dot: #748494;
   --mood-unset-dot: #aab6ac;
 
   /* P3 高亮导入语义色 */
@@ -67,27 +68,27 @@
   --zz-info-bg: rgba(75, 132, 196, 0.11);
   --zz-info-border: rgba(75, 132, 196, 0.28);
 
-  /* 五种心情底色（对齐原型与既有 styles.css） */
-  --mood-冷静-dot: #5b8ef5;
-  --mood-冷静-bg: color-mix(in srgb, #7aa7ff 10%, #ffffff);
-  --mood-冷静-border: color-mix(in srgb, #7aa7ff 28%, #d9e8d5);
-  --mood-冷静-text: #3a64b8;
-  --mood-警醒-dot: #eb6767;
-  --mood-警醒-bg: color-mix(in srgb, #ff7a7a 10%, #ffffff);
-  --mood-警醒-border: color-mix(in srgb, #ff7a7a 28%, #d9e8d5);
-  --mood-警醒-text: #c2413b;
-  --mood-成长-dot: #8fbc3f;
-  --mood-成长-bg: color-mix(in srgb, #a7cf4d 15%, #ffffff);
-  --mood-成长-border: color-mix(in srgb, #a7cf4d 38%, #d9e8d5);
-  --mood-成长-text: #557a18;
-  --mood-认知-dot: #f2a246;
-  --mood-认知-bg: color-mix(in srgb, #ffb86b 11%, #ffffff);
-  --mood-认知-border: color-mix(in srgb, #ffb86b 32%, #d9e8d5);
-  --mood-认知-text: #b86614;
-  --mood-治愈-dot: #3fa89f;
-  --mood-治愈-bg: color-mix(in srgb, #57bdb3 12%, #ffffff);
-  --mood-治愈-border: color-mix(in srgb, #57bdb3 34%, #d9e8d5);
-  --mood-治愈-text: #1f6f67;
+  /* 五种心情底色（定稿方案 A：冷静蓝 / 警醒红 / 成长琥珀 / 认知紫 / 治愈青） */
+  --mood-冷静-dot: #3e84e6;
+  --mood-冷静-bg: color-mix(in srgb, #4e94f2 11%, #ffffff);
+  --mood-冷静-border: color-mix(in srgb, #4e94f2 30%, #f4f6f4);
+  --mood-冷静-text: #245ca8;
+  --mood-警醒-dot: #e35c5c;
+  --mood-警醒-bg: color-mix(in srgb, #f26c6c 11%, #ffffff);
+  --mood-警醒-border: color-mix(in srgb, #f26c6c 30%, #f4f6f4);
+  --mood-警醒-text: #b83333;
+  --mood-成长-dot: #d9941e;
+  --mood-成长-bg: color-mix(in srgb, #f2ae35 14%, #ffffff);
+  --mood-成长-border: color-mix(in srgb, #e39c22 34%, #f4f6f4);
+  --mood-成长-text: #8f5407;
+  --mood-认知-dot: #9b62cc;
+  --mood-认知-bg: color-mix(in srgb, #ae73e0 12%, #ffffff);
+  --mood-认知-border: color-mix(in srgb, #a56ad6 32%, #f4f6f4);
+  --mood-认知-text: #6e389c;
+  --mood-治愈-dot: #269ea1;
+  --mood-治愈-bg: color-mix(in srgb, #36b5b8 12%, #ffffff);
+  --mood-治愈-border: color-mix(in srgb, #36b5b8 32%, #f4f6f4);
+  --mood-治愈-text: #166c6f;
 
   /* 阅读状态徽标 */
   --st-在读-bg: rgba(62, 127, 52, 0.13);
@@ -165,7 +166,7 @@
   --st-想读-bar: #f0b265;
   --st-搁置-bar: #8d9c90;
   --st-未设-bar: #536155;
-  --mood-custom-dot: #b1a4e8;
+  --mood-custom-dot: #98a8b8;
   --mood-unset-dot: #657467;
 
   /* P3 高亮导入语义色（深色） */
@@ -177,26 +178,27 @@
   --zz-info-bg: rgba(122, 178, 240, 0.14);
   --zz-info-border: rgba(122, 178, 240, 0.32);
 
-  --mood-冷静-dot: #86b2ff;
-  --mood-冷静-bg: color-mix(in srgb, #7aa7ff 11%, #222923);
-  --mood-冷静-border: color-mix(in srgb, #7aa7ff 28%, #314033);
-  --mood-冷静-text: #95baff;
-  --mood-警醒-dot: #ff8e88;
-  --mood-警醒-bg: color-mix(in srgb, #ff7a7a 11%, #222923);
-  --mood-警醒-border: color-mix(in srgb, #ff7a7a 28%, #314033);
-  --mood-警醒-text: #ff9a94;
-  --mood-成长-dot: #c2df70;
-  --mood-成长-bg: color-mix(in srgb, #b5d95a 13%, #222923);
-  --mood-成长-border: color-mix(in srgb, #b5d95a 30%, #314033);
-  --mood-成长-text: #d2e789;
-  --mood-认知-dot: #f5b971;
-  --mood-认知-bg: color-mix(in srgb, #ffb86b 12%, #222923);
-  --mood-认知-border: color-mix(in srgb, #ffb86b 28%, #314033);
-  --mood-认知-text: #f5bd79;
-  --mood-治愈-dot: #6fd4ca;
-  --mood-治愈-bg: color-mix(in srgb, #4fc0b5 13%, #222923);
-  --mood-治愈-border: color-mix(in srgb, #4fc0b5 30%, #314033);
-  --mood-治愈-text: #93e5dc;
+  /* 五种心情底色（定稿方案 A 深色） */
+  --mood-冷静-dot: #74b0fc;
+  --mood-冷静-bg: color-mix(in srgb, #5c9ef5 14%, #222923);
+  --mood-冷静-border: color-mix(in srgb, #5c9ef5 34%, #2b332d);
+  --mood-冷静-text: #96c5ff;
+  --mood-警醒-dot: #f78585;
+  --mood-警醒-bg: color-mix(in srgb, #f26b6b 15%, #222923);
+  --mood-警醒-border: color-mix(in srgb, #f26b6b 36%, #2b332d);
+  --mood-警醒-text: #ffa3a3;
+  --mood-成长-dot: #f0b751;
+  --mood-成长-bg: color-mix(in srgb, #f29e30 15%, #222923);
+  --mood-成长-border: color-mix(in srgb, #f29e30 36%, #2b332d);
+  --mood-成长-text: #f7ca74;
+  --mood-认知-dot: #c694ed;
+  --mood-认知-bg: color-mix(in srgb, #bb7ce8 16%, #222923);
+  --mood-认知-border: color-mix(in srgb, #bb7ce8 38%, #2b332d);
+  --mood-认知-text: #dab2f7;
+  --mood-治愈-dot: #5cccd0;
+  --mood-治愈-bg: color-mix(in srgb, #3bb5ba 14%, #222923);
+  --mood-治愈-border: color-mix(in srgb, #3bb5ba 34%, #2b332d);
+  --mood-治愈-text: #8ce2e6;
 
   --st-在读-bg: rgba(139, 198, 129, 0.16);
   --st-在读-text: #8bc681;
