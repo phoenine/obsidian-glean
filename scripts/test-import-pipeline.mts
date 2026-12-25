@@ -138,7 +138,14 @@ function makeEnv(
     () => settings,
     books,
     excerpts,
-    { pluginId: "zhaizhai", now: () => FIXED_NOW, ...serviceOptions }
+    {
+      pluginId: "zhaizhai",
+      now: () => FIXED_NOW,
+      // 测试默认显式注入 macOS 桌面平台，避免依赖宿主 process.platform；
+      // 非 macOS / 移动端禁用路径由各场景显式覆盖 platform。
+      platform: { isMacOS: true, isDesktop: true },
+      ...serviceOptions
+    }
   );
   return { app, settings, books, excerpts, service };
 }
