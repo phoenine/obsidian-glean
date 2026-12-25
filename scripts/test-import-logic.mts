@@ -460,7 +460,7 @@ check("parseKindleDate 非法日期回退", badDate.fallbackUsed === true && bad
    ===================================================================== */
 console.log("Apple Books：过滤 / 映射 / 稳定 ID / 时间 / 孤儿 / schema");
 const validSchema = validateAppleBooksSchema({
-  annotationColumns: ["Z_PK", "ZANNOTATIONTYPE", "ZANNOTATIONASSETID", "ZANNOTATIONSELECTEDTEXT", "ZREPRESENTATIVETEXT", "ZANNOTATIONNOTE", "ZANNOTATIONCREATIONDATE", "ZANNOTATIONDELETED", "ZANNOTATIONUUID", "ZANNOTATIONLOCATION"],
+  annotationColumns: ["Z_PK", "ZANNOTATIONTYPE", "ZANNOTATIONASSETID", "ZANNOTATIONSELECTEDTEXT", "ZANNOTATIONREPRESENTATIVETEXT", "ZANNOTATIONNOTE", "ZANNOTATIONCREATIONDATE", "ZANNOTATIONDELETED", "ZANNOTATIONUUID", "ZANNOTATIONLOCATION"],
   libraryColumns: ["ZASSETID", "ZTITLE", "ZAUTHOR", "ZCONTENTTYPE", "ZSTATE", "ZPATH"],
   hasAnnotationTable: true,
   hasLibraryTable: true
@@ -476,15 +476,32 @@ check("缺失必需列阻断并列出缺失项", !missingCols.ok && missingCols.
 const missingTable = validateAppleBooksSchema({ annotationColumns: [], libraryColumns: [], hasAnnotationTable: false, hasLibraryTable: false });
 check("缺失必需表阻断", !missingTable.ok && missingTable.errors.some((message) => message.includes("ZAEANNOTATION")) && missingTable.errors.some((message) => message.includes("ZBKLIBRARYASSET")));
 const optionalSchema = validateAppleBooksSchema({
-  annotationColumns: ["Z_PK", "ZANNOTATIONTYPE", "ZANNOTATIONASSETID", "ZANNOTATIONSELECTEDTEXT", "ZREPRESENTATIVETEXT", "ZANNOTATIONNOTE", "ZANNOTATIONCREATIONDATE"],
+  annotationColumns: ["Z_PK", "ZANNOTATIONTYPE", "ZANNOTATIONASSETID", "ZANNOTATIONSELECTEDTEXT", "ZANNOTATIONREPRESENTATIVETEXT", "ZANNOTATIONNOTE", "ZANNOTATIONCREATIONDATE"],
   libraryColumns: ["ZASSETID", "ZTITLE", "ZAUTHOR"],
   hasAnnotationTable: true,
   hasLibraryTable: true
 });
 check("缺少 UUID/删除列等仅警告不阻断（兼容旧 schema）", optionalSchema.ok && optionalSchema.warnings.some((message) => message.includes("ZANNOTATIONUUID")));
 
-const annotationSql = buildAppleAnnotationQuery(["Z_PK", "ZANNOTATIONTYPE", "ZANNOTATIONASSETID", "ZANNOTATIONSELECTEDTEXT", "ZREPRESENTATIVETEXT", "ZANNOTATIONNOTE", "ZANNOTATIONCREATIONDATE"]);
+const annotationSql = buildAppleAnnotationQuery(["Z_PK", "ZANNOTATIONTYPE", "ZANNOTATIONASSETID", "ZANNOTATIONSELECTEDTEXT", "ZANNOTATIONREPRESENTATIVETEXT", "ZANNOTATIONNOTE", "ZANNOTATIONCREATIONDATE"]);
 check("Annotation SQL 固定表与别名、缺失可选列用 NULL", annotationSql.includes('FROM "ZAEANNOTATION"') && annotationSql.includes('"ZANNOTATIONSELECTEDTEXT" AS selected_text') && annotationSql.includes("NULL AS uuid"));
+check(
+  "真实列名 ZANNOTATIONREPRESENTATIVETEXT 校验通过且查询使用真实列",
+  validSchema.ok
+    && annotationSql.includes('"ZANNOTATIONREPRESENTATIVETEXT" AS representative_text')
+    && !annotationSql.includes('"ZREPRESENTATIVETEXT"')
+);
+const legacyWrongNameSchema = validateAppleBooksSchema({
+  annotationColumns: ["Z_PK", "ZANNOTATIONTYPE", "ZANNOTATIONASSETID", "ZANNOTATIONSELECTEDTEXT", "ZREPRESENTATIVETEXT", "ZANNOTATIONNOTE", "ZANNOTATIONCREATIONDATE"],
+  libraryColumns: ["ZASSETID", "ZTITLE", "ZAUTHOR", "ZCONTENTTYPE", "ZSTATE", "ZPATH"],
+  hasAnnotationTable: true,
+  hasLibraryTable: true
+});
+check(
+  "仅含旧错名 ZREPRESENTATIVETEXT 的 schema 仍被阻断（不只兼容旧错名）",
+  !legacyWrongNameSchema.ok
+    && legacyWrongNameSchema.errors.some((message) => message.includes("ZANNOTATIONREPRESENTATIVETEXT"))
+);
 const librarySql = buildAppleLibraryQuery(["ZASSETID", "ZTITLE", "ZAUTHOR", "ZCONTENTTYPE"]);
 check("Library SQL 固定表与别名", librarySql.includes('FROM "ZBKLIBRARYASSET"') && librarySql.includes('"ZCONTENTTYPE" AS content_type') && librarySql.includes("NULL AS state"));
 check("识别原库路径并拒绝", isAppleOriginalLibraryPath("/Users/me/Library/Containers/com.apple.iBooksX/Data/Documents/AEAnnotation/a.sqlite") && !isAppleOriginalLibraryPath("/tmp/copy/AEAnnotation.sqlite"));

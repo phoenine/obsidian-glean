@@ -1094,7 +1094,7 @@ if (!sqliteAvailable) {
       ZANNOTATIONTYPE INTEGER,
       ZANNOTATIONASSETID TEXT,
       ZANNOTATIONSELECTEDTEXT TEXT,
-      ZREPRESENTATIVETEXT TEXT,
+      ZANNOTATIONREPRESENTATIVETEXT TEXT,
       ZANNOTATIONNOTE TEXT,
       ZANNOTATIONCREATIONDATE REAL,
       ZANNOTATIONDELETED INTEGER,
@@ -1160,6 +1160,12 @@ if (!sqliteAvailable) {
     const appleParse = await env.service.loadAppleSelection(selected);
     check("Apple 副本校验通过（无阻断错误）", appleParse.validationError === null, appleParse.validationError ?? "");
     check("Apple 校验清单含 quick_check / 结构兼容 / 范围说明", appleParse.checks.some((c) => c.title.includes("标注库副本校验") && c.desc.includes("ok")) && appleParse.checks.some((c) => c.title.includes("必需数据表与列结构兼容")) && appleParse.checks.some((c) => c.title.includes("范围与完整性说明")));
+    check(
+      "回归：真实列名 ZANNOTATIONREPRESENTATIVETEXT 校验通过且 selectedText 为空回退 representativeText 读取正常",
+      appleParse.validationError === null
+        && appleParse.checks.some((c) => c.title.includes("必需数据表与列结构兼容"))
+        && appleParse.items.find((item) => item.sourceId === "apple:annotation:U-2")?.quote === "回退文本"
+    );
     check("Apple 校验含缺少 -wal 提示", appleParse.checks.some((c) => c.status === "warn" && c.title.includes("-wal")));
     eq("Apple 有效标注 5 条（含回退/PK/云端/孤儿）", appleParse.items.length, 5);
     check("Apple 跳过 PDF/书签/阅读位置/已删除计数", appleParse.summary.skippedByCategory.pdf === 1 && appleParse.summary.skippedByCategory.bookmark === 1 && appleParse.summary.skippedByCategory["reading-position"] === 1 && appleParse.summary.skippedByCategory.deleted === 1);
@@ -1219,7 +1225,7 @@ if (!sqliteAvailable) {
       { name: "AEAnnotation_bad_schema.sqlite", path: badSchemaDb },
       { name: path.basename(libraryDb), path: libraryDb }
     ]);
-    check("缺少必需列阻断并给出结构不兼容错误", badSchemaResult.validationError !== null && badSchemaResult.validationError!.includes("结构不兼容") && badSchemaResult.checks.some((check) => check.status === "error" && check.desc.includes("ZAEANNOTATION")));
+    check("缺少必需列阻断并给出结构不兼容错误（含真实列名 ZANNOTATIONREPRESENTATIVETEXT）", badSchemaResult.validationError !== null && badSchemaResult.validationError!.includes("结构不兼容") && badSchemaResult.validationError!.includes("ZANNOTATIONREPRESENTATIVETEXT") && badSchemaResult.checks.some((check) => check.status === "error" && check.desc.includes("ZAEANNOTATION")));
 
     const originalPathResult = await env.service.loadAppleSelection([
       { name: "AEAnnotation_x.sqlite", path: "/Users/test/Library/Containers/com.apple.iBooksX/Data/Documents/AEAnnotation/AEAnnotation_x.sqlite" },
@@ -1451,7 +1457,7 @@ function createFakeAppleReader(options: {
     "ZANNOTATIONTYPE",
     "ZANNOTATIONASSETID",
     "ZANNOTATIONSELECTEDTEXT",
-    "ZREPRESENTATIVETEXT",
+    "ZANNOTATIONREPRESENTATIVETEXT",
     "ZANNOTATIONNOTE",
     "ZANNOTATIONCREATIONDATE",
     "ZANNOTATIONDELETED",

@@ -54,7 +54,7 @@ export const APPLE_REQUIRED_ANNOTATION_COLUMNS = [
   "ZANNOTATIONTYPE",
   "ZANNOTATIONASSETID",
   "ZANNOTATIONSELECTEDTEXT",
-  "ZREPRESENTATIVETEXT",
+  "ZANNOTATIONREPRESENTATIVETEXT",
   "ZANNOTATIONNOTE",
   "ZANNOTATIONCREATIONDATE"
 ] as const;
@@ -163,7 +163,7 @@ export function buildAppleAnnotationQuery(columns: readonly string[]): string {
     selectColumn(present, "ZANNOTATIONTYPE", "type"),
     selectColumn(present, "ZANNOTATIONASSETID", "asset_id"),
     selectColumn(present, "ZANNOTATIONSELECTEDTEXT", "selected_text"),
-    selectColumn(present, "ZREPRESENTATIVETEXT", "representative_text"),
+    selectColumn(present, "ZANNOTATIONREPRESENTATIVETEXT", "representative_text"),
     selectColumn(present, "ZANNOTATIONNOTE", "note"),
     selectColumn(present, "ZANNOTATIONCREATIONDATE", "creation_date"),
     selectColumn(present, "ZANNOTATIONDELETED", "deleted"),
