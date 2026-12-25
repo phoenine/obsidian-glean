@@ -211,21 +211,86 @@ function isMostlyCjk(text: string): boolean {
   return /[\u3400-\u9FFF\uF900-\uFAFF]/u.test(text);
 }
 
+const CN_VOLUME_DIGITS: Record<string, string> = {
+  零: "0", 一: "1", 二: "2", 三: "3", 四: "4",
+  五: "5", 六: "6", 七: "7", 八: "8", 九: "9", 十: "10"
+};
+
+function normalizeVolumeDigits(value: string): string {
+  return value.replace(/[零一二三四五六七八九十]/g, (ch) => CN_VOLUME_DIGITS[ch] ?? ch);
+}
+
+/** 提取互斥卷号（第X部/卷/册/集、卷X、上中下/上中下册等），用于排除跨卷误配。 */
+export function extractTitleVolumeKeys(title: unknown): string[] {
+  const raw = cleanText(title).normalize("NFKC");
+  if (!raw) return [];
+  const keys = new Set<string>();
+  for (const match of raw.matchAll(/第\s*([0-9零一二三四五六七八九十百]+)\s*([部卷册集])/gu)) {
+    keys.add(`第${normalizeVolumeDigits(match[1])}${match[2]}`);
+  }
+  for (const match of raw.matchAll(/(?:卷|册)\s*([0-9零一二三四五六七八九十百]+)/gu)) {
+    keys.add(`卷${normalizeVolumeDigits(match[1])}`);
+  }
+  for (const match of raw.matchAll(/[（(\[【]\s*([上中下])\s*(?:[册卷部集])?\s*[）)\]】]/gu)) {
+    keys.add(match[1]);
+  }
+  for (const match of raw.matchAll(/(?:^|[\s·])([上中下])\s*([册卷部集])?(?=$|[\s·])/gu)) {
+    keys.add(match[1]);
+  }
+  for (const match of raw.matchAll(/([上中下])\s*([册卷部集])/gu)) {
+    keys.add(match[1]);
+  }
+  for (const match of raw.matchAll(/\b(vol(?:ume)?|part|book)\s*\.?\s*([0-9ivx]+)\b/giu)) {
+    keys.add(`${match[1].toLowerCase()}${match[2].toLowerCase()}`);
+  }
+  return [...keys].sort();
+}
+
+function titleSubtitleKey(title: unknown): string {
+  const raw = stripBookBrackets(title).normalize("NFKC").trim();
+  if (!raw) return "";
+  const separator = /[:：]|(?:——|—|–|--|\s-\s)/u.exec(raw);
+  if (!separator || separator.index <= 0) return "";
+  const tail = raw.slice(separator.index + separator[0].length);
+  return normalizeTitleBase(tail);
+}
+
+function titlesStronglyEquivalent(a: unknown, b: unknown): boolean {
+  const va = extractTitleVolumeKeys(a);
+  const vb = extractTitleVolumeKeys(b);
+  if (va.length === 0 && vb.length === 0) {
+    // 无卷号：继续检查副标题
+  } else if (va.length === 0 || vb.length === 0) {
+    return false;
+  } else if (va.join("|") !== vb.join("|")) {
+    return false;
+  }
+  const sa = titleSubtitleKey(a);
+  const sb = titleSubtitleKey(b);
+  if (sa && sb && sa !== sb) return false;
+  return true;
+}
+
 /**
- * 两个书名的匹配强度：3 = 完整标题相等，2 = 副标题/后缀变体相等，1 = 前缀匹配，0 = 不匹配。
+ * 两个书名的匹配强度：
+ * 3 = 完整标题相等；2 = 强等价（仅单侧明确副标题/非卷号括号后缀等，且无冲突卷号/不同实质副标题）；
+ * 1 = 弱匹配（普通前缀续字、互斥卷号、双方不同实质副标题等，仅作为待确认候选，不自动归属）；0 = 不匹配。
  */
 export function matchTitleStrength(a: unknown, b: unknown): 0 | 1 | 2 | 3 {
   const av = titleVariants(a);
   const bv = titleVariants(b);
   if (av.length === 0 || bv.length === 0) return 0;
   if (av[0] === bv[0]) return 3;
+  let sharedVariant = false;
   for (const x of av) {
     for (const y of bv) {
-      if (x === y) return 2;
+      if (x === y) sharedVariant = true;
     }
   }
+  if (sharedVariant && titlesStronglyEquivalent(a, b)) return 2;
   for (const x of av) {
     for (const y of bv) {
+      if (x === y) return 1;
       const shorter = x.length <= y.length ? x : y;
       const longer = x.length <= y.length ? y : x;
       const minLength = isMostlyCjk(shorter) ? 2 : 4;
@@ -248,12 +313,28 @@ export function splitAuthorRaw(raw: unknown): string[] {
 
 const UNKNOWN_AUTHOR_WORDS = /^(?:unknown|未知|未知作者|匿名|佚名|n\/a|na|none|null|-|—)$/i;
 
-/** 去掉作者名中的括号内容（国籍、英文原名/译名、译者等）与末尾著作/译者标记。 */
+/**
+ * 冻结的持久化 ID 用作者归一化（必须与 main 基线完全一致）：
+ * 仅去掉开头国籍括号、空白后的角色后缀、Unknown 占位与标点，绝不用于匹配提示。
+ */
+export function normalizeAuthorNameBaseline(raw: unknown): string {
+  let text = cleanText(raw);
+  if (!text) return "";
+  if (UNKNOWN_AUTHOR_WORDS.test(text)) return "";
+  text = text.replace(/^[\s]*[\[(（【][^\]）)】]{1,8}[\])）】][\s]*/u, "");
+  text = text.replace(/^[\s]*[\[(（【][^\]）)】]{1,8}[\])）】][\s]*/u, "");
+  text = text.replace(/[\s]+(?:编著|著|译|编)$/u, "");
+  text = text.replace(/unknown/gi, "").replace(/未知作者?|匿名|佚名/gu, "");
+  text = text.replace(/[·•．.'"`]/g, "").replace(/[\p{P}\p{S}\s]/gu, "").toLowerCase();
+  return text;
+}
+
+/** 去掉作者名中的括号内容（国籍、英文原名/译名、译者等）与明确角色标记（需分隔符，避免截断“张译”）。 */
 function stripAuthorDecorations(raw: unknown): string {
   return cleanText(raw)
     .replace(/[\(（\[【][^\)）\]】]*[\)）\]】]/gu, " ")
     .replace(/\s+/g, " ")
-    .replace(/\s*(?:编著|著|译|编)$/u, "")
+    .replace(/[\s·,，、]+(?:编著|著|译|编)$/u, "")
     .trim();
 }
 
@@ -311,7 +392,8 @@ export function normalizeAuthorList(raw: unknown): string[] {
   const seen = new Set<string>();
   const result: string[] = [];
   for (const name of list) {
-    const cleaned = stripAuthorDecorations(name);
+    // 持久化用户确认的原姓名：只做文本清理与 Unknown 占位过滤，角色标记仅在匹配副本去掉
+    const cleaned = cleanText(name).trim();
     if (!cleaned || UNKNOWN_AUTHOR_WORDS.test(cleaned)) continue;
     const key = normalizeAuthorName(cleaned);
     if (!key || seen.has(key)) continue;

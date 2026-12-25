@@ -22,7 +22,7 @@ import {
   evaluateMatchingNextGate,
   sortPerBookResultsForDisplay
 } from "../utils/import-preview";
-import { buildAuthorHintFor } from "../utils/book-match";
+import { buildAuthorHintFor, countPendingBooks, newBookNameError, presentCandidateButtons } from "../utils/book-match";
 import type {
   ClassifiedImportItem,
   ImportBookGroup,
@@ -313,6 +313,10 @@ export class ImportWorkspace {
       button.createSpan({ text: step.label });
       if (clickable) {
         button.addEventListener("click", () => {
+          if (this.state.step === 5 && (step.num === 3 || step.num === 4)) {
+            void this.recomputePreviewForNavigation(step.num === 4 ? 4 : 3);
+            return;
+          }
           if (step.num === 4) this.resetPreviewExpansion();
           this.state.step = step.num;
           this.requestRender();
@@ -1194,7 +1198,7 @@ export class ImportWorkspace {
       shell.createDiv({ cls: "zz-imp-panel", text: "暂无书目匹配数据，请返回上一步重新读取来源文件。" });
       return;
     }
-    const buckets = buildMatchingBookBuckets(this.state.groups, this.state.classified);
+    const buckets = buildMatchingBookBuckets(this.state.groups, this.state.classified, this.booksCache);
     this.renderStep3SummaryBar(shell, summary, buckets);
     if (buckets.pending.length > 0) this.renderStep3PendingSection(shell, buckets.pending);
     if (buckets.newBooks.length > 0) this.renderStep3NewBooksSection(shell, buckets.newBooks);
@@ -1206,13 +1210,21 @@ export class ImportWorkspace {
     const gate = evaluateMatchingNextGate({
       groups: this.state.groups,
       summaryPendingBooks: summary.pendingBooks,
+      books: this.booksCache,
       previewError: this.state.previewError,
       busy: this.state.busy
     });
+    const newBookIssue = buckets.newBooks
+      .map((group) => newBookNameError(group, this.booksCache))
+      .find((reason): reason is string => Boolean(reason));
     if (gate.pendingBooks > 0) {
       const warn = status.createSpan({ cls: "zz-imp-warn-text" });
       this.icon(warn, "alert-triangle", "zz-icon zz-imp-inline-icon");
-      warn.createSpan({ text: `还有 ${gate.pendingBooks} 本书需要确认（解决后进入数据预览）` });
+      warn.createSpan({
+        text: newBookIssue
+          ? `新书信息待修正：${newBookIssue}`
+          : `还有 ${gate.pendingBooks} 本书需要确认（解决后进入数据预览）`
+      });
     } else if (this.state.previewError) {
       const err = status.createSpan({ cls: "zz-imp-danger-text" });
       this.icon(err, "alert-triangle", "zz-icon zz-imp-inline-icon");
@@ -1270,9 +1282,9 @@ export class ImportWorkspace {
     addMetric("匹配现有", buckets.matched.length, "本");
     metrics.createSpan({ cls: "zz-imp-metric-sep", text: "·" });
     addMetric("将新建", buckets.newBooks.length, "本", "is-info");
-    if (buckets.pending.length > 0) {
+    if (summary.pendingBooks > 0) {
       metrics.createSpan({ cls: "zz-imp-metric-sep", text: "·" });
-      metrics.createSpan({ cls: "zz-imp-tag-pill is-warn", text: `需确认 ${buckets.pending.length} 本` });
+      metrics.createSpan({ cls: "zz-imp-tag-pill is-warn", text: `需确认 ${summary.pendingBooks} 本` });
     }
     metrics.createSpan({ cls: "zz-imp-metric-sep", text: "·" });
     addMetric("跳过", skipTotal, "条");
@@ -1313,7 +1325,9 @@ export class ImportWorkspace {
       const info = main.createDiv({ cls: "zz-imp-brow-info" });
       const tagLabel = group.isUnknownMeta
         ? (group.isOrphan ? "孤儿标注 · 禁建 Unknown" : "缺书名 · 禁建 Unknown")
-        : (group.candidates.length >= 2 ? `多候选 · 命中 ${group.candidates.length} 本` : "待确认");
+        : (group.candidates.length >= 2
+          ? `多候选 · 命中 ${group.candidates.length} 本`
+          : (group.candidates.length === 1 ? "弱匹配 · 待确认" : "待确认"));
       const tag = this.tagPill(info, tagLabel, group.isUnknownMeta ? "is-danger" : "is-warn");
       tag.title = group.conflictReason ?? tagLabel;
       const title = info.createSpan({ cls: "zz-imp-brow-title", text: group.sourceTitle || "（缺失书名）" });
@@ -1322,14 +1336,22 @@ export class ImportWorkspace {
       info.createSpan({ cls: "zz-imp-brow-count", text: `${this.groupNewItemCount(group)} 条` });
 
       const controls = main.createDiv({ cls: "zz-imp-brow-controls" });
-      if (group.candidates.length >= 2) {
-        for (const candidate of group.candidates) {
+      if (group.candidates.length > 0) {
+        const presentation = presentCandidateButtons(group.candidates);
+        for (const chipMeta of presentation.chips) {
           const chip = controls.createEl("button", {
             cls: "zz-imp-cand-chip",
-            attr: { type: "button", title: `一键匹配到《${candidate.name}》` }
+            attr: {
+              type: "button",
+              title: chipMeta.title,
+              "aria-label": chipMeta.ariaLabel
+            }
           });
-          chip.textContent = `《${candidate.name}》`;
-          chip.addEventListener("click", () => this.pickExistingBook(group, candidate.bookKey));
+          chip.textContent = chipMeta.label;
+          chip.addEventListener("click", () => this.pickExistingBook(group, chipMeta.bookKey));
+        }
+        if (presentation.hiddenCount > 0) {
+          controls.createSpan({ cls: "zz-imp-cand-more", text: `另 ${presentation.hiddenCount} 本见下拉` });
         }
       }
       if (group.isUnknownMeta) {
@@ -1358,7 +1380,8 @@ export class ImportWorkspace {
     const list = section.createDiv({ cls: "zz-imp-brow-list" });
     for (const group of groups) {
       const isEditing = this.state.editingNewBookId === group.sourceBookId;
-      const row = list.createDiv({ cls: "zz-imp-brow" });
+      const nameError = newBookNameError(group, this.booksCache);
+      const row = list.createDiv({ cls: `zz-imp-brow${nameError ? " is-pending" : ""}` });
       const main = row.createDiv({ cls: "zz-imp-brow-main" });
       const info = main.createDiv({ cls: "zz-imp-brow-info" });
       this.tagPill(info, "将新建", "is-info");
@@ -1421,6 +1444,11 @@ export class ImportWorkspace {
           cls: "zz-imp-fixed-meta",
           text: `来源：${group.newBookDraft.source || sourceLabel} · 状态：${group.newBookDraft.status || defaultStatus}`
         });
+      }
+      if (nameError) {
+        const errorLine = row.createDiv({ cls: "zz-imp-newbook-error" });
+        this.icon(errorLine, "alert-triangle");
+        errorLine.createSpan({ text: nameError });
       }
     }
   }
@@ -1576,8 +1604,10 @@ export class ImportWorkspace {
     };
     if (group.candidates.length > 0) {
       const optgroup = select.createEl("optgroup", { attr: { label: "推荐候选书目" } });
+      const presentation = presentCandidateButtons(group.candidates);
+      const labelByKey = new Map(presentation.selectOptions.map((option) => [option.bookKey, option.label]));
       for (const candidate of group.candidates) {
-        addBookOption(optgroup, candidate.bookKey, candidate.name, candidate.author);
+        addBookOption(optgroup, candidate.bookKey, labelByKey.get(candidate.bookKey) ?? `《${candidate.name}》`, []);
       }
     }
     const others = this.booksCache.filter((book) => book.bookKey && !seen.has(book.bookKey));
@@ -1631,6 +1661,7 @@ export class ImportWorkspace {
     const gate = evaluateMatchingNextGate({
       groups: this.state.groups,
       summaryPendingBooks: summary.pendingBooks,
+      books: this.booksCache,
       previewError: this.state.previewError,
       busy: this.state.busy
     });
@@ -1742,6 +1773,7 @@ export class ImportWorkspace {
       classified: this.state.classified,
       groups: this.state.groups,
       ledger: this.host.plugin.imports.getLedgerState(),
+      books: this.booksCache,
       previewError: this.state.previewError,
       busy: this.state.busy
     });
@@ -2099,6 +2131,7 @@ export class ImportWorkspace {
       classified: this.state.classified,
       groups: this.state.groups,
       ledger: this.host.plugin.imports.getLedgerState(),
+      books: this.booksCache,
       previewError: this.state.previewError,
       busy: this.state.busy
     });
@@ -2192,11 +2225,7 @@ export class ImportWorkspace {
       panel.createSpan({ text: "暂无导入结果，请返回数据预览开始导入。" });
       this.button(panel, "返回数据预览", {
         cls: "zz-btn-sm",
-        onClick: () => {
-          this.resetPreviewExpansion();
-          this.state.step = 4;
-          this.requestRender();
-        }
+        onClick: () => void this.backToPreview()
       });
       return;
     }
@@ -2277,25 +2306,38 @@ export class ImportWorkspace {
   }
 
   private async backToPreview(): Promise<void> {
+    await this.recomputePreviewForNavigation(4);
+  }
+
+  /**
+   * 从结果页返回/步骤条回退：刷新账本与书架并按现有 groups 重算预览（保留人工决定，不陈旧）。
+   * 重算后仍有未决项或重算失败时回到第三步；目标为第四步且无未决项时再进入数据预览。
+   */
+  private async recomputePreviewForNavigation(targetStep: 3 | 4): Promise<void> {
     const parseResult = this.state.parseResult;
     if (!parseResult) {
-      this.state.step = 1;
+      this.state.step = targetStep === 4 ? 3 : targetStep;
       this.requestRender();
       return;
     }
+    if (this.state.busy || this.state.execState === "running") return;
     this.state.busy = true;
     this.requestRender();
     try {
-      const preview = await this.host.plugin.imports.prepareImport(parseResult);
+      const preview = await this.host.plugin.imports.refreshPreviewWithGroups(parseResult, this.state.groups);
       this.applyPreview(preview);
-      this.resetPreviewExpansion();
-      this.state.step = 4;
       this.state.execState = "idle";
       this.state.execError = null;
+      if (targetStep === 4 && preview.summary.pendingBooks > 0) {
+        this.state.step = 3;
+        this.state.deferredItemsExpanded = false;
+      } else {
+        if (targetStep === 4) this.resetPreviewExpansion();
+        this.state.step = targetStep;
+      }
     } catch (error) {
       this.state.previewError = error instanceof Error ? error.message : String(error);
-      this.resetPreviewExpansion();
-      this.state.step = 4;
+      this.state.step = 3;
     } finally {
       this.state.busy = false;
       this.requestRender();

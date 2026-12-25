@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 /**
  * P3 高亮导入纯逻辑测试：
  * - Kindle 解析（中英/BOM/CRLF/UTF-16/多笔记/重叠合并/日期/截断/稳定 ID）
@@ -14,6 +15,7 @@ import {
   formatFilenameTimestampLocal,
   formatSlashDateLocal,
   matchTitleStrength,
+  normalizeAuthorList,
   normalizeAuthorName,
   normalizeQuoteForMatch,
   normalizeTitleBase,
@@ -29,7 +31,10 @@ import {
   buildImportBookGroups,
   countPendingBooks,
   findBookCandidates,
+  forbiddenNewBookNameReason,
   importBookDisplayBucket,
+  newBookNameError,
+  presentCandidateButtons,
   sortImportBookGroupsForDisplay
 } from "../src/utils/book-match.ts";
 import {
@@ -141,6 +146,13 @@ check("作者冲突", compareAuthors("周岭", ["埃里克·乔根森"]) === "co
 check("作者括号内容（英文原名/译名/国籍/译者）归一", normalizeAuthorName("埃里克·乔根森（Eric Jorgenson）") === normalizeAuthorName("埃里克·乔根森") && normalizeAuthorName("周岭（著）") === normalizeAuthorName("周岭"));
 check("作者兼容：英文括号/译名", compareAuthors("埃里克·乔根森 (Eric Jorgenson)", ["埃里克·乔根森"]) === "compatible" && compareAuthors("周岭 著", ["周岭"]) === "compatible");
 check("作者兼容：英文中间名/子集包含", compareAuthors("David Burns", ["David D. Burns (MD)"]) === "compatible" && compareAuthors("吉姆·洛尔", ["吉姆·洛尔", "托尼·施瓦茨"]) === "compatible");
+check(
+  "作者持久化保留原姓名（张译不被角色后缀截断）且匹配副本仅去明确角色标记",
+  normalizeAuthorList("张译").join(",") === "张译"
+    && normalizeAuthorName("张译") === "张译"
+    && compareAuthors("张译 著", ["张译"]) === "compatible"
+    && normalizeAuthorName("周岭 著") === normalizeAuthorName("周岭")
+);
 check("正文归一化 NFKC/空白/引号/大小写", normalizeQuoteForMatch("  “Hello”\u00A0 WORLD\n测试 ") === '"hello" world 测试');
 check("相似度：包含关系视为高相似", quoteSimilarity("这是一个很长的句子用于测试重叠合并高亮内容", "这是一个很长的句子用于测试重叠合并高亮内容并补充") === 1);
 check("包含判定", quoteContains("abc def 中文", "ABC DEF 中文补充"));
@@ -263,6 +275,45 @@ check(
   buildAuthorHintFor("Donella H. Meadows", ["德内拉·梅多斯"]) === "来源作者：Donella H. Meadows ｜ 书架作者：德内拉·梅多斯"
     && buildAuthorHintFor("[美] 埃里克·乔根森", ["埃里克·乔根森"]) === undefined
 );
+const weakTitlePairs = [
+  ["人生", "人生海海"],
+  ["活着", "活着为了讲述"],
+  ["三体（第一部）", "三体（第二部）"],
+  ["三体：黑暗森林", "三体：死神永生"]
+];
+for (const [index, [sourceTitle, shelfTitle]] of weakTitlePairs.entries()) {
+  check(`弱书名匹配反例 ${index + 1}：${sourceTitle} ↔ ${shelfTitle} 匹配强度降级`, matchTitleStrength(sourceTitle, shelfTitle) === 1);
+  const weakGroup = buildImportBookGroups({
+    source: "kindle",
+    rawBooks: [{ sourceBookId: `weak-${index}`, source: "kindle", sourceTitle, sourceAuthor: "张译", isUnknownMeta: false }],
+    books: [{ bookKey: `wrong-${index}`, name: shelfTitle, author: ["余华"] }],
+    ledger: emptyLedger,
+    defaultStatus: "在读"
+  })[0];
+  check(
+    `弱书名匹配反例 ${index + 1}：${sourceTitle} → ${shelfTitle} 进入待确认不自动归属`,
+    weakGroup.action === "pending"
+      && weakGroup.matchOrigin === "conflict"
+      && weakGroup.targetBookKey === ""
+      && weakGroup.candidates.length === 1
+      && countPendingBooks([weakGroup]) === 1
+  );
+}
+const strongSubtitleGroup = buildImportBookGroups({
+  source: "kindle",
+  rawBooks: [{ sourceBookId: "strong-subtitle", source: "kindle", sourceTitle: "纳瓦尔宝典：财富与幸福指南", sourceAuthor: "张译", isUnknownMeta: false }],
+  books: [{ bookKey: "naval-strong", name: "纳瓦尔宝典", author: ["余华"] }],
+  ledger: emptyLedger,
+  defaultStatus: "在读"
+})[0];
+check(
+  "纳瓦尔宝典正例：单侧明确副标题强等价且作者不一致仍自动匹配",
+  matchTitleStrength("纳瓦尔宝典：财富与幸福指南", "纳瓦尔宝典") === 2
+    && strongSubtitleGroup.action === "existing"
+    && strongSubtitleGroup.matchOrigin === "unique"
+    && strongSubtitleGroup.targetBookKey === "naval-strong"
+    && countPendingBooks([strongSubtitleGroup]) === 0
+);
 
 const unmatchedGroup = buildImportBookGroups({
   source: "kindle",
@@ -381,6 +432,74 @@ check(
     && displayBuckets.newBooks.map((group) => group.sourceBookId).join(",") === "n-1,n-2"
     && displayBuckets.matched.map((group) => group.sourceBookId).join(",") === "m-2,m-1"
     && displayBuckets.skipped.map((group) => group.sourceBookId).join(",") === "s-remembered"
+);
+const validationBooks = [{ bookKey: "A", name: "同名书", author: ["作者甲"] }];
+const newBookBase = makeDisplayGroup("new-validation", {
+  matchOrigin: "unmatched",
+  action: "new",
+  targetBookKey: "",
+  sourceTitle: "同名书",
+  newBookDraft: { name: "同名书", author: "作者", source: "Kindle", status: "在读" }
+});
+check(
+  "新书书名校验：空书名 / Unknown / 同名冲突前置给出原因，改名后通过",
+  newBookNameError({ ...newBookBase, newBookDraft: { ...newBookBase.newBookDraft, name: "" } }, [])?.includes("不能为空") === true
+    && newBookNameError({ ...newBookBase, newBookDraft: { ...newBookBase.newBookDraft, name: "Unknown" } }, [])?.includes("Unknown") === true
+    && forbiddenNewBookNameReason("未知")?.includes("Unknown") === true
+    && newBookNameError(newBookBase, validationBooks)?.includes("同名") === true
+    && newBookNameError({ ...newBookBase, newBookDraft: { ...newBookBase.newBookDraft, name: "新版本" } }, validationBooks) === null
+);
+check(
+  "新书校验失败计入待确认并禁止下一步；空书名仍保留将新建分区编辑入口",
+  countPendingBooks([newBookBase], validationBooks) === 1
+    && countPendingBooks([{ ...newBookBase, newBookDraft: { ...newBookBase.newBookDraft, name: "新版本" } }], validationBooks) === 0
+    && buildMatchingBookBuckets([{ ...newBookBase, newBookDraft: { ...newBookBase.newBookDraft, name: "" } }], [], []).newBooks.length === 1
+    && !evaluateMatchingNextGate({ groups: [newBookBase], summaryPendingBooks: 1, books: validationBooks }).allowed
+);
+const duplicateAuthorCandidates = presentCandidateButtons([
+  { bookKey: "distract-a", name: "分心", author: ["作者甲"], path: "Books/《分心》.md" },
+  { bookKey: "distract-b", name: "分心", author: ["作者乙"], path: "Books/《分心》-1.md" }
+]);
+check(
+  "同名不同作者候选按钮显示作者并同步可访问名称",
+  duplicateAuthorCandidates.selectOptions.length === 2
+    && duplicateAuthorCandidates.chips[0].label.includes("作者甲")
+    && duplicateAuthorCandidates.chips[1].label.includes("作者乙")
+    && duplicateAuthorCandidates.chips[0].label !== duplicateAuthorCandidates.chips[1].label
+    && duplicateAuthorCandidates.chips[0].ariaLabel.includes("作者甲")
+    && duplicateAuthorCandidates.chips[1].title.includes("作者乙")
+);
+const duplicateVersionCandidates = presentCandidateButtons([
+  { bookKey: "ver-0", name: "分心", author: ["作者甲"], path: "Books/分心/第0版.md" },
+  { bookKey: "ver-1", name: "分心", author: ["作者甲"], path: "Books/分心/第1版.md" }
+]);
+check(
+  "同名同作者不同版本候选附加路径/版本信息且可访问名称不同",
+  duplicateVersionCandidates.chips[0].label.includes("第0版")
+    && duplicateVersionCandidates.chips[1].label.includes("第1版")
+    && duplicateVersionCandidates.chips[0].ariaLabel !== duplicateVersionCandidates.chips[1].ariaLabel
+    && duplicateVersionCandidates.chips[0].title !== duplicateVersionCandidates.chips[1].title
+);
+const manySameNameCandidates = Array.from({ length: 8 }, (_, index) => ({
+  bookKey: `many-${index}`,
+  name: "分心",
+  author: ["作者甲"],
+  path: `Books/分心/第${index}版.md`
+}));
+const cappedCandidates = presentCandidateButtons(manySameNameCandidates);
+check(
+  "候选快捷按钮限制数量、保留全量下拉选项供溢出场景收敛",
+  cappedCandidates.chips.length === 3
+    && cappedCandidates.hiddenCount === 5
+    && cappedCandidates.selectOptions.length === 8
+);
+const importCss = readFileSync("styles.css", "utf8");
+check(
+  "候选控件可收缩换行且下拉/按钮限宽，避免宽分窄屏横向溢出",
+  /\.zz-imp-brow-controls\s*\{[^}]*flex-wrap:\s*wrap[^}]*max-width:\s*100%[^}]*min-width:\s*0/s.test(importCss)
+    && /\.zz-imp-brow-main\s*\{[^}]*flex-wrap:\s*wrap/s.test(importCss)
+    && /\.zz-imp-compact-select\s*\{[^}]*max-width:\s*100%[^}]*min-width:\s*120px/s.test(importCss)
+    && /\.zz-imp-cand-chip\s*\{[^}]*max-width:\s*100%/s.test(importCss)
 );
 const pendingMatchingGate = evaluateMatchingNextGate({ groups: [multiGroup, unknownDisplay], summaryPendingBooks: 2 });
 check(
@@ -614,6 +733,11 @@ const kindleResultAgain = parseKindleClippings(kindleText, { fileName: "My Clipp
 eq("重复解析稳定 ID 完全一致", kindleResult.items.map((item) => item.sourceId), kindleResultAgain.items.map((item) => item.sourceId));
 check("书来源 ID 来自书名+作者归一化指纹", mergedTestItem?.sourceBookId.startsWith("kindle:book:"));
 eq("kindleBookId 忽略书名号与全半角差异", kindleBookId("《测试之书》", "测试作者"), kindleBookId("测试之书", "[中] 测试作者"));
+check(
+  "冻结持久化 ID 基线：书本(张译) 的 Kindle 书籍 ID 与 main 基线完全一致",
+  kindleBookId("书本", "张译") === "kindle:book:9d68c2cc97a66a1d"
+    && kindleBookId("书本", "张译") !== kindleBookId("书本", "张")
+);
 
 const bomBytes = new TextEncoder().encode(`\uFEFF${kindleText}`);
 const bomDecoded = decodeTextBytes(bomBytes);

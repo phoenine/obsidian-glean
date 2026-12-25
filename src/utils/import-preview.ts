@@ -176,7 +176,8 @@ function classifyCandidate(
 export function computeImportPreviewSummary(
   parseResult: ImportParseResult,
   classified: readonly ClassifiedImportItem[],
-  groups: readonly ImportBookGroup[]
+  groups: readonly ImportBookGroup[],
+  books: readonly MatchBook[] = []
 ): ImportPreviewSummary {
   let newCount = 0;
   let importedCount = 0;
@@ -200,7 +201,7 @@ export function computeImportPreviewSummary(
     importedCount,
     ignoredCount,
     skippedCount: skippedRaw + skippedItems,
-    pendingBooks: countPendingBooks(groups),
+    pendingBooks: countPendingBooks(groups, books),
     newBooksCount
   };
 }
@@ -245,7 +246,7 @@ export function buildImportPreview(context: PreviewContext): ImportPreview {
   const classified = context.parseResult.items.map((item) =>
     classifyCandidate(item, groupByBookId.get(item.sourceBookId), context, bookByKey)
   );
-  const summary = computeImportPreviewSummary(context.parseResult, classified, context.groups);
+  const summary = computeImportPreviewSummary(context.parseResult, classified, context.groups, context.books);
   const newItems = classified.filter((entry) => entry.bucket === "new").map((entry) => entry.item);
   const plannedPaths = planImportFileNames(newItems, context.existingPaths, context.excerptsFolder);
   return {
@@ -318,6 +319,7 @@ export interface ImportConfirmationGateInput {
   classified: readonly ClassifiedImportItem[];
   groups: readonly ImportBookGroup[];
   ledger: ImportState;
+  books?: readonly MatchBook[];
   previewError?: string | null;
   busy?: boolean;
 }
@@ -333,10 +335,11 @@ export interface MatchingNextGate {
 export function evaluateMatchingNextGate(input: {
   groups: readonly ImportBookGroup[];
   summaryPendingBooks: number;
+  books?: readonly MatchBook[];
   previewError?: string | null;
   busy?: boolean;
 }): MatchingNextGate {
-  const pendingBooks = Math.max(input.summaryPendingBooks, countPendingBooks(input.groups));
+  const pendingBooks = Math.max(input.summaryPendingBooks, countPendingBooks(input.groups, input.books));
   const label = "下一步：数据预览与确认";
   if (pendingBooks > 0) {
     return { allowed: false, pendingBooks, label, reason: `还有 ${pendingBooks} 本书需要确认` };
@@ -380,13 +383,16 @@ export interface MatchingBookBuckets {
  */
 export function buildMatchingBookBuckets(
   groups: readonly ImportBookGroup[],
-  classified: readonly ClassifiedImportItem[]
+  classified: readonly ClassifiedImportItem[],
+  books: readonly MatchBook[] = []
 ): MatchingBookBuckets {
   const ordered = sortImportBookGroupsForDisplay(groups, newItemCountsByGroup(classified));
   const buckets: MatchingBookBuckets = { pending: [], newBooks: [], matched: [], skipped: [] };
   for (const group of ordered) {
-    if (isBookGroupPending(group)) buckets.pending.push(group);
-    else if (group.action === "new" && !group.isUnknownMeta) buckets.newBooks.push(group);
+    // action=new 始终留在「将新建书籍」原地编辑（即使空书名/同名冲突也保持输入与焦点）；
+    // 其校验失败通过 countPendingBooks(groups, books) 计入待确认并禁用下一步/导入。
+    if (group.action === "new" && !group.isUnknownMeta) buckets.newBooks.push(group);
+    else if (isBookGroupPending(group, books)) buckets.pending.push(group);
     else if (group.action === "existing" && group.targetBookKey) buckets.matched.push(group);
     else buckets.skipped.push(group);
   }
@@ -497,7 +503,7 @@ export function evaluateImportConfirmation(input: ImportConfirmationGateInput): 
   }
 
   const ledgerWorkCount = baselineCount + mappingChangeCount + skipChangeCount;
-  const pendingBooks = Math.max(input.summary.pendingBooks, countPendingBooks(input.groups));
+  const pendingBooks = Math.max(input.summary.pendingBooks, countPendingBooks(input.groups, input.books));
   const baseLabel = newItemCount > 0 ? `确认并开始导入（${newItemCount} 条）` : "确认并写入账本";
 
   if (pendingBooks > 0) {

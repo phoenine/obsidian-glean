@@ -28,6 +28,7 @@ import {
 } from "../src/services/apple-books-access.ts";
 import { buildAppleAnnotationQuery, buildAppleLibraryQuery } from "../src/utils/apple-import.ts";
 import { formatFilenameTimestampLocal } from "../src/utils/import-normalize.ts";
+import { kindleBookId } from "../src/utils/kindle-import.ts";
 import { describeImportLedgerWork, evaluateImportConfirmation } from "../src/utils/import-preview.ts";
 import { APPLE_PRIVACY_SETTINGS_URL, APPLE_TMP_COPY_DIR } from "../src/utils/apple-access.ts";
 import type { ImportBookGroup, ImportExecutionProgress, ImportParseResult } from "../src/utils/import-types.ts";
@@ -658,6 +659,12 @@ console.log("失败重试：建书失败后重试不重复建书");
   const retry = await env.service.retryFailedImport({ result: first });
   eq("重试成功建书 1 本并建卡 1 张", [retry.failedItems.length, retry.createdCount, retry.createdBooksCount, bookList(env).length, countFiles(env, "读书卡片/")], [0, 1, 1, 1, 1]);
   check("重试后不重复建书（同名书仅 1 本）", bookList(env).filter((book) => book.name === "重试新书").length === 1);
+  const retryBook = bookList(env).find((book) => book.name === "重试新书");
+  const retryRow = retry.perBook.find((row) => row.sourceBookId === groups[0].sourceBookId);
+  check(
+    "重试结果与新建决策一致（isNewBook 真实反映新建且 bookKey 指向新书）",
+    retryRow?.isNewBook === true && retryRow?.bookKey === retryBook?.bookKey
+  );
   check("重试后账本映射已写入", env.service.getLedgerState().bookMappings.some((mapping) => mapping.sourceTitle === "重试新书"));
 }
 
@@ -1560,6 +1567,444 @@ function createFakeAppleReader(options: {
         : libraryRows.map((row) => ({ ...row }));
     }
   };
+}
+
+/* =====================================================================
+   7. L2 评审回归（P1/P2）：跨版本账本 / 新建书冲突 / 回退重算 / 作者保存
+   ===================================================================== */
+console.log("L2 评审回归：跨版本账本、新建书决策、回退重算、作者保存");
+{
+  // P1-1 跨版本账本：main 基线 Kindle ID 生成的真实账本结构（已导入/墓碑/映射/记住跳过/本地编辑）
+  const legacyBookId = "kindle:book:9d68c2cc97a66a1d";
+  const legacySkipBookId = "kindle:book:100f957dcd5c014c";
+  const legacyItemImported = `${legacyBookId}:193653a751806b7b@loc10-12`;
+  const legacyItemIgnored = `${legacyBookId}:3641e93b37bfd3fe@loc20-22`;
+  const legacyItemEdited = `${legacyBookId}:f57413b9047b1156`;
+  const legacySkipItem = `${legacySkipBookId}:e5696c4a2ac8d4e2@loc40-42`;
+  const legacyLedger = JSON.stringify({
+    version: 1,
+    updatedAt: "2024-01-05T00:00:00.000Z",
+    bookMappings: [
+      {
+        source: "kindle",
+        sourceBookId: legacyBookId,
+        sourceTitle: "书本",
+        sourceAuthor: "张译",
+        bookKey: "BOOKKEY",
+        updatedAt: "2024-01-05T00:00:00.000Z",
+        createdAt: "2024-01-05T00:00:00.000Z"
+      }
+    ],
+    items: {
+      [legacyItemImported]: {
+        sourceId: legacyItemImported,
+        sourceHash: "193653a751806b7b",
+        bookKey: "BOOKKEY",
+        bookName: "书本",
+        cardPath: "读书卡片/旧已导入卡.md",
+        importedAt: "2024-01-05T00:00:00.000Z",
+        status: "active",
+        source: "kindle",
+        sourceBookId: legacyBookId,
+        quotePreview: "旧账本已导入摘抄",
+        sourceDate: "2024/1/2"
+      },
+      [legacyItemEdited]: {
+        sourceId: legacyItemEdited,
+        sourceHash: "f57413b9047b1156",
+        bookKey: "BOOKKEY",
+        bookName: "书本",
+        cardPath: "读书卡片/旧手动改卡.md",
+        importedAt: "2024-01-05T00:00:00.000Z",
+        status: "active",
+        source: "kindle",
+        sourceBookId: legacyBookId,
+        quotePreview: "旧账本本地修改摘抄",
+        sourceDate: "2024/1/3"
+      }
+    },
+    ignored: [
+      {
+        sourceId: legacyItemIgnored,
+        source: "kindle",
+        bookKey: "BOOKKEY",
+        bookName: "书本",
+        quotePreview: "旧账本已删除摘抄",
+        cardPath: "读书卡片/旧已删除卡.md",
+        deletedAt: "2024-01-06T00:00:00.000Z",
+        reason: "glean-delete",
+        sourceBookId: legacyBookId
+      }
+    ],
+    skippedBooks: [
+      {
+        source: "kindle",
+        sourceBookId: legacySkipBookId,
+        sourceTitle: "记住跳过之书",
+        sourceAuthor: "某作者",
+        createdAt: "2024-01-05T00:00:00.000Z"
+      }
+    ],
+    runs: []
+  }, null, 2);
+  const legacyEnv = makeEnv({
+    "Books/《书本》.md": bookNote({ name: "书本", key: "BOOKKEY", author: "张译" }),
+    "读书卡片/旧已导入卡.md": excerptNote({ bookKey: "BOOKKEY", quote: "旧账本已导入摘抄", book: "书本" }),
+    "读书卡片/旧手动改卡.md": excerptNote({ bookKey: "BOOKKEY", quote: "本地已手工改写正文", book: "书本" })
+  });
+  legacyEnv.app.vault.adapter.files.set(ledgerFilePath(), legacyLedger);
+  await legacyEnv.service.init();
+  const legacyText = [
+    "书本 (张译)",
+    "- 您在位置 #10-12的标注 | 添加于 2024年1月2日 上午10:00:00",
+    "旧账本已导入摘抄",
+    "==========",
+    "书本 (张译)",
+    "- 您在位置 #20-22的标注 | 添加于 2024年1月2日 上午10:00:01",
+    "旧账本已删除摘抄",
+    "==========",
+    "书本 (张译)",
+    "- 您在位置 #30-32的标注 | 添加于 2024年1月3日 上午10:00:00",
+    "旧账本本地修改摘抄",
+    "==========",
+    "记住跳过之书 (某作者)",
+    "- 您在位置 #40-42的标注 | 添加于 2024年1月4日 上午10:00:00",
+    "记住跳过之书摘抄",
+    "=========="
+  ].join("\n");
+  const legacyParse = legacyEnv.service.parseKindleFile("My Clippings.txt", new TextEncoder().encode(legacyText));
+  check(
+    "冻结持久化 ID：新版本解析同一文件得到 main 基线书籍/高亮 ID",
+    legacyParse.books.find((book) => book.sourceTitle === "书本")?.sourceBookId === legacyBookId
+      && legacyParse.books.find((book) => book.sourceTitle === "记住跳过之书")?.sourceBookId === legacySkipBookId
+      && legacyParse.items.find((item) => item.quote === "旧账本已导入摘抄")?.sourceId === legacyItemImported
+      && legacyParse.items.find((item) => item.quote === "旧账本已删除摘抄")?.sourceId === legacyItemIgnored
+      && legacyParse.items.find((item) => item.quote === "旧账本本地修改摘抄")?.sourceId === legacyItemEdited
+      && legacyParse.items.find((item) => item.quote === "记住跳过之书摘抄")?.sourceId === legacySkipItem
+  );
+  const legacyPreview = await legacyEnv.service.prepareImport(legacyParse);
+  const legacyBookGroup = legacyPreview.groups.find((group) => group.sourceTitle === "书本");
+  const legacySkipGroup = legacyPreview.groups.find((group) => group.sourceTitle === "记住跳过之书");
+  const legacyImportedEntry = legacyPreview.classified.find((entry) => entry.item.sourceId === legacyItemImported);
+  const legacyEditedEntry = legacyPreview.classified.find((entry) => entry.item.sourceId === legacyItemEdited);
+  const legacyIgnoredEntry = legacyPreview.classified.find((entry) => entry.item.sourceId === legacyItemIgnored);
+  check(
+    "跨版本账本：旧映射保留并把书本映射到 BOOKKEY",
+    legacyBookGroup?.action === "existing" && legacyBookGroup?.matchOrigin === "ledger" && legacyBookGroup?.targetBookKey === "BOOKKEY"
+  );
+  check(
+    "跨版本账本：旧记住跳过仍生效",
+    legacySkipGroup?.action === "skip" && legacySkipGroup?.matchOrigin === "remembered-skip" && legacySkipGroup?.rememberSkip === true
+  );
+  check(
+    "跨版本账本：已导入与本地改写 active 条目跳过不重复建卡",
+    legacyImportedEntry?.bucket === "imported" && legacyEditedEntry?.bucket === "imported"
+  );
+  check(
+    "跨版本账本：已删除墓碑被识别为忽略不复活",
+    legacyIgnoredEntry?.bucket === "ignored" && legacyPreview.summary.newCount === 0
+  );
+  const legacyEditedBefore = legacyEnv.app.vault.contents.get("读书卡片/旧手动改卡.md") ?? "";
+  const legacyExec = await legacyEnv.service.executeImport({ parseResult: legacyParse, groups: legacyPreview.groups });
+  check(
+    "跨版本账本执行：0 新建/0 新书、不复活墓碑、不覆盖本地编辑",
+    legacyExec.createdCount === 0
+      && legacyExec.createdBooksCount === 0
+      && countFiles(legacyEnv, "读书卡片/") === 2
+      && !legacyEnv.app.vault.contents.has("读书卡片/旧已删除卡.md")
+      && legacyEnv.app.vault.contents.get("读书卡片/旧手动改卡.md") === legacyEditedBefore
+      && Boolean(legacyEnv.app.vault.contents.get("读书卡片/旧已导入卡.md"))
+  );
+  const legacyAfter = legacyEnv.service.getLedgerState();
+  check(
+    "跨版本账本执行后映射/记住跳过/墓碑仍保留",
+    legacyAfter.bookMappings.some((mapping) => mapping.sourceBookId === legacyBookId && mapping.bookKey === "BOOKKEY")
+      && legacyAfter.skippedBooks.some((entry) => entry.sourceBookId === legacySkipBookId)
+      && legacyAfter.ignored.some((entry) => entry.sourceId === legacyItemIgnored)
+  );
+}
+{
+  // P1-3 同名多候选：用户选新建但同名冲突按预览/执行统一拒绝；改名后真实新建不复用 A/B
+  const env = makeEnv({
+    "Books/《同名书》.md": bookNote({ name: "同名书", key: "SAMEA", author: "作者甲" }),
+    "Books/《同名书》副本.md": bookNote({ name: "同名书", key: "SAMEB", author: "作者乙" })
+  });
+  await env.service.init();
+  const text = [
+    "同名书 (作者甲)",
+    "- 您在位置 #1-2的标注 | 添加于 2024年6月1日 上午9:00:00",
+    "同名冲突摘抄",
+    "=========="
+  ].join("\n");
+  const parse = env.service.parseKindleFile("conflict.txt", new TextEncoder().encode(text));
+  const pendingPreview = await env.service.prepareImport(parse);
+  const sourceGroup = pendingPreview.groups[0];
+  check(
+    "同名多候选：初始进入需要确认并列出两本候选",
+    sourceGroup.action === "pending"
+      && sourceGroup.matchOrigin === "conflict"
+      && sourceGroup.candidates.length === 2
+      && pendingPreview.summary.pendingBooks === 1
+  );
+  const chooseNewSameName: ImportBookGroup[] = [{
+    ...sourceGroup,
+    action: "new",
+    targetBookKey: "",
+    newBookDraft: { ...sourceGroup.newBookDraft, name: "同名书", author: "作者甲", source: "Kindle", status: "在读" }
+  }];
+  const conflictPreview = env.service.buildPreviewWithGroups(parse, chooseNewSameName);
+  const conflictGate = evaluateImportConfirmation({
+    summary: conflictPreview.summary,
+    classified: conflictPreview.classified,
+    groups: chooseNewSameName,
+    ledger: env.service.getLedgerState()
+  });
+  check(
+    "用户选新建但同名：预览前置判为待确认并禁用确认",
+    conflictPreview.summary.pendingBooks === 1
+      && conflictPreview.groups[0].action === "new"
+      && !conflictGate.allowed
+      && conflictGate.action === "blocked"
+  );
+  let conflictRejected = "";
+  try {
+    await env.service.executeImport({ parseResult: parse, groups: chooseNewSameName });
+  } catch (error) {
+    conflictRejected = error instanceof Error ? error.message : String(error);
+  }
+  check(
+    "同名新建冲突：执行拒绝且不任取 A/B",
+    conflictRejected.length > 0
+      && bookList(env).length === 2
+      && countFiles(env, "读书卡片/") === 0
+      && env.service.getLedgerState().bookMappings.length === 0
+  );
+  const renamedGroups: ImportBookGroup[] = [{
+    ...chooseNewSameName[0],
+    newBookDraft: { ...chooseNewSameName[0].newBookDraft, name: "同名书 新版本" }
+  }];
+  const renamedPreview = env.service.buildPreviewWithGroups(parse, renamedGroups);
+  check(
+    "改名解除同名冲突：待确认归零且计入将新建 1 本",
+    renamedPreview.summary.pendingBooks === 0 && renamedPreview.summary.newBooksCount === 1
+  );
+  const renameExec = await env.service.executeImport({ parseResult: parse, groups: renamedGroups });
+  const renamedBook = bookList(env).find((book) => book.name === "同名书 新版本");
+  const renamedRow = renameExec.perBook.find((row) => row.sourceBookId === sourceGroup.sourceBookId);
+  check(
+    "用户明确新建执行：创建新书而非复用同名 A/B，结果 isNewBook 与预览一致",
+    renameExec.createdBooksCount === 1
+      && renameExec.createdCount === 1
+      && Boolean(renamedBook)
+      && renamedBook?.bookKey !== "SAMEA"
+      && renamedBook?.bookKey !== "SAMEB"
+      && renamedRow?.isNewBook === true
+      && renamedRow?.bookKey === renamedBook?.bookKey
+      && bookList(env).length === 3
+  );
+  check(
+    "改名新建后映射指向新书且旧书未被修改",
+    env.service.getLedgerState().bookMappings.some(
+      (mapping) => mapping.sourceBookId === sourceGroup.sourceBookId && mapping.bookKey === renamedBook?.bookKey
+    )
+      && bookList(env).find((book) => book.bookKey === "SAMEA")?.name === "同名书"
+      && bookList(env).find((book) => book.bookKey === "SAMEB")?.name === "同名书"
+  );
+}
+{
+  // P1-3 已有 B 映射后再选新建并改名：不得复用旧 B
+  const sourceTitle = "旧标题";
+  const sourceAuthor = "某作者";
+  const sourceBookId = kindleBookId(sourceTitle, sourceAuthor);
+  const env = makeEnv({
+    "Books/《旧标题》.md": bookNote({ name: "旧标题", key: "OLDB", author: sourceAuthor })
+  });
+  env.app.vault.adapter.files.set(ledgerFilePath(), JSON.stringify({
+    version: 1,
+    updatedAt: "2024-06-01T00:00:00.000Z",
+    bookMappings: [
+      {
+        source: "kindle",
+        sourceBookId,
+        sourceTitle,
+        sourceAuthor,
+        bookKey: "OLDB",
+        updatedAt: "2024-06-01T00:00:00.000Z"
+      }
+    ],
+    items: {},
+    ignored: [],
+    skippedBooks: [],
+    runs: []
+  }, null, 2));
+  await env.service.init();
+  const text = [
+    "旧标题 (某作者)",
+    "- 您在位置 #1-2的标注 | 添加于 2024年6月2日 上午9:00:00",
+    "先有映射再选新建",
+    "=========="
+  ].join("\n");
+  const parse = env.service.parseKindleFile("mapped-new.txt", new TextEncoder().encode(text));
+  const mappedPreview = await env.service.prepareImport(parse);
+  const mappedGroup = mappedPreview.groups[0];
+  check(
+    "旧映射存在时初始仍按账本映射匹配到 B",
+    mappedGroup.action === "existing" && mappedGroup.matchOrigin === "ledger" && mappedGroup.targetBookKey === "OLDB"
+  );
+  const chooseNewRenamed: ImportBookGroup[] = [{
+    ...mappedGroup,
+    action: "new",
+    targetBookKey: "",
+    newBookDraft: { ...mappedGroup.newBookDraft, name: "新版本", author: sourceAuthor, source: "Kindle", status: "在读" }
+  }];
+  const newPreview = env.service.buildPreviewWithGroups(parse, chooseNewRenamed);
+  check(
+    "改为显式新建并改名后预览待确认归零、将新建 1 本",
+    newPreview.summary.pendingBooks === 0 && newPreview.summary.newBooksCount === 1
+  );
+  const exec = await env.service.executeImport({ parseResult: parse, groups: chooseNewRenamed });
+  const newBook = bookList(env).find((book) => book.name === "新版本");
+  const row = exec.perBook.find((entry) => entry.sourceBookId === sourceBookId);
+  check(
+    "显式新建改名后不复用旧映射 B，真实创建新书且结果 isNewBook 一致",
+    exec.createdBooksCount === 1
+      && Boolean(newBook)
+      && newBook?.bookKey !== "OLDB"
+      && row?.isNewBook === true
+      && row?.bookKey === newBook?.bookKey
+      && bookList(env).filter((book) => book.bookKey === "OLDB").length === 1
+  );
+  check(
+    "旧映射被更新指向新书",
+    env.service.getLedgerState().bookMappings.find((mapping) => mapping.sourceBookId === sourceBookId)?.bookKey === newBook?.bookKey
+  );
+}
+{
+  // P2-3 回退重算保留人工决定、刷新账本/书架，成功后摘要不陈旧
+  const env = makeEnv({
+    "Books/《分心不是我的错》.md": bookNote({ name: "分心不是我的错", key: "K1", author: "作者甲" }),
+    "Books/《分心的孩子这样教》.md": bookNote({ name: "分心的孩子这样教", key: "K2", author: "作者乙" })
+  });
+  await env.service.init();
+  const text = [
+    "分心 (作者甲)",
+    "- 您在位置 #1-2的标注 | 添加于 2024年6月3日 上午9:00:00",
+    "回退重算摘抄",
+    "=========="
+  ].join("\n");
+  const parse = env.service.parseKindleFile("back-preview.txt", new TextEncoder().encode(text));
+  const pendingPreview = await env.service.prepareImport(parse);
+  check("回退前置：多候选待确认 1 本", pendingPreview.summary.pendingBooks === 1);
+  const unresolvedRefresh = await env.service.refreshPreviewWithGroups(parse, pendingPreview.groups);
+  check(
+    "回退重算：存在未决项时保留待确认计数（UI 将回第三步）",
+    unresolvedRefresh.summary.pendingBooks === 1
+  );
+  const manualGroups: ImportBookGroup[] = [{
+    ...pendingPreview.groups[0],
+    action: "existing",
+    targetBookKey: "K1",
+    conflictReason: undefined
+  }];
+  const vaultAny = env.app.vault as unknown as { create(path: string, content: string): Promise<TFile> };
+  const originalCreate = vaultAny.create.bind(env.app.vault);
+  let failCardOnce = true;
+  vaultAny.create = async (filePath: string, content: string) => {
+    if (failCardOnce && filePath.startsWith("读书卡片/")) {
+      failCardOnce = false;
+      throw new Error("EACCES：卡片写入失败一次");
+    }
+    return originalCreate(filePath, content);
+  };
+  const failedExec = await env.service.executeImport({ parseResult: parse, groups: manualGroups });
+  vaultAny.create = originalCreate;
+  check("回退前置：人工决定执行出现异常点并记录失败项", failedExec.failedItems.length === 1 && failedExec.createdCount === 0);
+  const refreshedAfterFail = await env.service.refreshPreviewWithGroups(parse, manualGroups);
+  check(
+    "回退重算保留人工决定且刷新后待确认归零、摘要按实际账本重算",
+    manualGroups[0].targetBookKey === "K1"
+      && refreshedAfterFail.groups[0].targetBookKey === "K1"
+      && refreshedAfterFail.summary.pendingBooks === 0
+      && refreshedAfterFail.summary.newCount === 1
+  );
+  const successExec = await env.service.executeImport({ parseResult: parse, groups: manualGroups });
+  check("回退重算：恢复后实际执行成功", successExec.createdCount === 1 && successExec.failedItems.length === 0);
+  const refreshedAfterSuccess = await env.service.refreshPreviewWithGroups(parse, manualGroups);
+  check(
+    "成功后回退重算摘要不陈旧（newCount 归零、已导入计数更新）",
+    refreshedAfterSuccess.summary.newCount === 0
+      && refreshedAfterSuccess.summary.importedCount === 1
+      && refreshedAfterSuccess.summary.pendingBooks === 0
+      && refreshedAfterSuccess.groups[0].targetBookKey === "K1"
+  );
+}
+{
+  // P2-1 作者持久化：张译完整保存，不被角色后缀规则截断
+  const env = makeEnv({});
+  await env.service.init();
+  const text = [
+    "译者之书 (张译)",
+    "- 您在位置 #1-2的标注 | 添加于 2024年6月4日 上午9:00:00",
+    "作者保存测试摘抄",
+    "=========="
+  ].join("\n");
+  const parse = env.service.parseKindleFile("author-save.txt", new TextEncoder().encode(text));
+  const preview = await env.service.prepareImport(parse);
+  const group = preview.groups[0];
+  check("新书草稿保留来源作者原姓名张译", group.action === "new" && group.newBookDraft.author === "张译");
+  const exec = await env.service.executeImport({ parseResult: parse, groups: preview.groups });
+  const book = bookList(env).find((entry) => entry.bookKey === exec.perBook[0]?.bookKey);
+  check(
+    "新书落盘作者完整保存为张译（不截断为张）",
+    Boolean(book)
+      && book?.author.includes("张译") === true
+      && book?.author.includes("张") === false
+      && (env.app.vault.contents.get(book?.path ?? "") ?? "").includes("张译")
+  );
+}
+
+{
+  // P2-2 空书名 / Unknown 占位：预览前置阻断并禁止执行，不产生半成品
+  const env = makeEnv({});
+  await env.service.init();
+  const text = [
+    "无标题新书 (某作者)",
+    "- 您在位置 #1-2的标注 | 添加于 2024年6月5日 上午9:00:00",
+    "新书名校验摘抄",
+    "=========="
+  ].join("\n");
+  const parse = env.service.parseKindleFile("invalid-name.txt", new TextEncoder().encode(text));
+  const preview = await env.service.prepareImport(parse);
+  const baseGroup = preview.groups[0];
+  for (const invalidName of ["", "Unknown"]) {
+    const invalidGroups = [{
+      ...baseGroup,
+      action: "new" as const,
+      targetBookKey: "",
+      newBookDraft: { ...baseGroup.newBookDraft, name: invalidName, author: "某作者", source: "Kindle", status: "在读" }
+    }];
+    const invalidPreview = env.service.buildPreviewWithGroups(parse, invalidGroups);
+    const invalidGate = evaluateImportConfirmation({
+      summary: invalidPreview.summary,
+      classified: invalidPreview.classified,
+      groups: invalidGroups,
+      ledger: env.service.getLedgerState()
+    });
+    let rejected = "";
+    try {
+      await env.service.executeImport({ parseResult: parse, groups: invalidGroups });
+    } catch (error) {
+      rejected = error instanceof Error ? error.message : String(error);
+    }
+    check(
+      `新书书名「${invalidName || "（空）"}」前置待确认且执行拒绝（不建卡/不建书）`,
+      invalidPreview.summary.pendingBooks === 1
+        && !invalidGate.allowed
+        && rejected.length > 0
+        && bookList(env).length === 0
+        && countFiles(env, "读书卡片/") === 0
+    );
+  }
 }
 
 console.log("");

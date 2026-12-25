@@ -7224,15 +7224,20 @@
 .zz-imp-brow-main {
   align-items: center;
   display: flex;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 8px 12px;
   justify-content: space-between;
   min-width: 0;
+}
+
+.zz-imp-brow.is-pending {
+  background: color-mix(in srgb, var(--zz-warn-softer) 55%, var(--zz-surface));
 }
 
 .zz-imp-brow-info {
   align-items: center;
   display: flex;
-  flex: 1;
+  flex: 1 1 220px;
   flex-wrap: wrap;
   gap: 8px;
   min-width: 0;
@@ -7280,10 +7285,12 @@
 .zz-imp-brow-controls {
   align-items: center;
   display: flex;
-  flex-shrink: 0;
+  flex: 0 1 auto;
   flex-wrap: wrap;
   gap: 7px;
   justify-content: flex-end;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .zz-imp-compact-select {
@@ -7292,13 +7299,15 @@
   border-radius: 6px;
   color: var(--zz-text);
   cursor: pointer;
+  flex: 0 1 230px;
   font-size: 12px;
   font-weight: 550;
   height: 30px;
-  max-width: 230px;
-  min-width: 140px;
+  max-width: 100%;
+  min-width: 120px;
   outline: none;
   padding: 0 8px;
+  width: 230px;
 }
 
 .zz-imp-compact-select:focus {
@@ -7324,8 +7333,35 @@
   font-weight: 600;
   gap: 5px;
   height: 28px;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
   padding: 0 10px;
+  text-overflow: ellipsis;
   transition: background 110ms ease, border-color 110ms ease, color 110ms ease;
+  white-space: nowrap;
+}
+
+.zz-imp-cand-more {
+  color: var(--zz-muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.zz-imp-newbook-error {
+  align-items: center;
+  color: var(--zz-danger);
+  display: inline-flex;
+  font-size: 11.5px;
+  gap: 4px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.zz-imp-newbook-error svg {
+  height: 12px;
+  width: 12px;
+  flex: 0 0 auto;
 }
 
 .zz-imp-cand-chip:hover {
@@ -7663,7 +7699,8 @@
 
   .zz-imp-compact-select {
     flex: 1 1 160px;
-    max-width: none;
+    max-width: 100%;
+    min-width: 0;
     width: 100%;
   }
 

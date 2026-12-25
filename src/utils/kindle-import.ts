@@ -20,7 +20,7 @@ import {
   cleanText,
   formatFilenameTimestampLocal,
   formatSlashDateLocal,
-  normalizeAuthorName,
+  normalizeAuthorNameBaseline,
   normalizeQuoteForKey,
   normalizeTitleBase,
   quoteContains,
@@ -206,12 +206,12 @@ export function parseKindlePage(meta: string): number | undefined {
   return Number.isFinite(page) && page > 0 ? page : undefined;
 }
 
-/** Kindle 书来源 ID：书名 + 作者归一化指纹。 */
+/** Kindle 书来源 ID：书名 + 冻结基线作者归一化指纹（持久化规则，不随宽松匹配规则变化）。 */
 export function kindleBookId(sourceTitle: string, sourceAuthor: string): string {
   const titleKey = normalizeTitleBase(sourceTitle);
   if (!titleKey) return "kindle:unknown";
   const authors = splitAuthorRaw(sourceAuthor)
-    .map((name) => normalizeAuthorName(name))
+    .map((name) => normalizeAuthorNameBaseline(name))
     .filter(Boolean)
     .sort()
     .join(",");

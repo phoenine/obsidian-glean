@@ -102,6 +102,7 @@ export interface ImportBookCandidate {
   name: string;
   author: string[];
   excerptCount?: number;
+  path?: string;
 }
 
 export type BookMatchOrigin =

@@ -6,6 +6,7 @@
  * 绝不创建 Unknown 书、不静默新建、不采用 asset_id 当 book_key。
  */
 import type {
+  ImportBookCandidate,
   ImportBookGroup,
   ImportBookMapping,
   ImportRawBook,
@@ -16,7 +17,8 @@ import type {
 } from "./import-types";
 import {
   compareAuthors,
-  matchTitleStrength
+  matchTitleStrength,
+  normalizeTitleBase
 } from "./import-normalize";
 
 export interface BookCandidateMatch {
@@ -197,9 +199,9 @@ export function buildImportBookGroups(params: BuildBookGroupsParams): ImportBook
       continue;
     }
 
-    // 4. 首次候选匹配
-    const { candidates } = findBookCandidates(rawBook.sourceTitle, books);
-    if (candidates.length === 1) {
+    // 4. 首次候选匹配：仅强等价（strength >= 2）且唯一候选自动归属；弱匹配/多候选进入需要确认
+    const { candidates, strength } = findBookCandidates(rawBook.sourceTitle, books);
+    if (candidates.length === 1 && strength >= 2) {
       groups.push({
         ...base,
         matchOrigin: "unique",
@@ -210,14 +212,16 @@ export function buildImportBookGroups(params: BuildBookGroupsParams): ImportBook
       });
       continue;
     }
-    if (candidates.length >= 2) {
+    if (candidates.length >= 1) {
       groups.push({
         ...base,
         matchOrigin: "conflict",
         candidates: candidates.map(toCandidate),
         action: "pending",
         targetBookKey: "",
-        conflictReason: `命中书架 ${candidates.length} 本相近书目，请人工确认归属`
+        conflictReason: candidates.length >= 2
+          ? `命中书架 ${candidates.length} 本同名/相近书目，请人工确认归属`
+          : "书名仅弱匹配（前缀续字/卷号/副标题差异），请确认归属"
       });
       continue;
     }
@@ -240,20 +244,111 @@ function toCandidate(book: MatchBook): ImportBookGroup["candidates"][number] {
     bookKey: book.bookKey,
     name: book.name,
     author: book.author,
-    excerptCount: book.excerptCount
+    excerptCount: book.excerptCount,
+    path: book.path
   };
 }
 
+/** 新书书名校验（UI 与服务层共用，前置阻断空书名 / Unknown 占位 / 书架同名冲突）。 */
+export function forbiddenNewBookNameReason(name: string): string | null {
+  const trimmed = name.trim();
+  if (!trimmed) return "书名不能为空";
+  if (/^[(（\[]?(?:unknown|未知|未识别书名|未匹配书目|元数据缺失)/i.test(trimmed)) {
+    return "书名不能使用 Unknown / 未知等占位名称，请填写真实书名";
+  }
+  const key = normalizeTitleBase(trimmed);
+  if (!key || key === "unknown" || key === "未知" || key === "未识别书名元数据缺失") {
+    return "书名无效，请填写真实书名（绝不创建 Unknown 书）";
+  }
+  return null;
+}
+
+/** 校验 action=new 的书目：空书名/Unknown/同名冲突均返回可读原因，null 表示可新建。 */
+export function newBookNameError(group: ImportBookGroup, books: readonly MatchBook[]): string | null {
+  if (group.action !== "new" || group.isUnknownMeta) return null;
+  const name = group.newBookDraft.name.trim();
+  const basicReason = forbiddenNewBookNameReason(name);
+  if (basicReason) return basicReason;
+  if (group.createdBookKey) return null;
+  const normalized = normalizeTitleBase(name);
+  const sameName = books.find(
+    (book) => book.bookKey !== group.createdBookKey && normalizeTitleBase(book.name) === normalized
+  );
+  if (sameName) {
+    return `书架已存在同名书籍《${sameName.name}》：请修改书名或选择匹配现有书（不自动复用）`;
+  }
+  return null;
+}
+
 /** 书目分组是否需要人工确认（决定「确认并开始导入」是否禁用）。 */
-export function isBookGroupPending(group: ImportBookGroup): boolean {
+export function isBookGroupPending(group: ImportBookGroup, books: readonly MatchBook[] = []): boolean {
   if (group.action === "pending") return true;
   if (group.action === "existing" && !group.targetBookKey.trim()) return true;
-  if (group.action === "new" && !group.newBookDraft.name.trim()) return true;
+  if (group.action === "new" && newBookNameError(group, books) !== null) return true;
   return false;
 }
 
-export function countPendingBooks(groups: readonly ImportBookGroup[]): number {
-  return groups.filter(isBookGroupPending).length;
+export function countPendingBooks(groups: readonly ImportBookGroup[], books: readonly MatchBook[] = []): number {
+  return groups.filter((group) => isBookGroupPending(group, books)).length;
+}
+
+export interface QuickCandidatePresentation {
+  bookKey: string;
+  label: string;
+  ariaLabel: string;
+  title: string;
+}
+
+export interface CandidateButtonPresentation {
+  chips: QuickCandidatePresentation[];
+  hiddenCount: number;
+  selectOptions: QuickCandidatePresentation[];
+}
+
+export const MAX_QUICK_CANDIDATES = 3;
+
+function presentCandidates(candidates: readonly ImportBookCandidate[]): QuickCandidatePresentation[] {
+  const titleCount = new Map<string, number>();
+  const titleAuthorCount = new Map<string, number>();
+  const rows = candidates.map((candidate) => {
+    const normalizedTitle = normalizeTitleBase(candidate.name);
+    const authorText = candidate.author.map((author) => String(author).trim()).filter(Boolean).join(" / ") || "未填作者";
+    const titleAuthorKey = `${normalizedTitle}::${authorText}`;
+    titleCount.set(normalizedTitle, (titleCount.get(normalizedTitle) ?? 0) + 1);
+    titleAuthorCount.set(titleAuthorKey, (titleAuthorCount.get(titleAuthorKey) ?? 0) + 1);
+    return { candidate, normalizedTitle, authorText, titleAuthorKey };
+  });
+  return rows.map(({ candidate, normalizedTitle, authorText, titleAuthorKey }, index) => {
+    const duplicatedTitle = (titleCount.get(normalizedTitle) ?? 0) > 1;
+    const duplicatedTitleAuthor = duplicatedTitle && (titleAuthorCount.get(titleAuthorKey) ?? 0) > 1;
+    const detailParts: string[] = [];
+    if (duplicatedTitle) detailParts.push(authorText);
+    if (duplicatedTitleAuthor) {
+      detailParts.push(candidate.path ? candidate.path : `版本 ${index + 1}`);
+    }
+    const label = `《${candidate.name}》${detailParts.length > 0 ? `（${detailParts.join(" · ")}）` : ""}`;
+    const accessible = `匹配到${label}`;
+    return {
+      bookKey: candidate.bookKey,
+      label,
+      ariaLabel: accessible,
+      title: accessible
+    };
+  });
+}
+
+/** 待确认候选按钮：重名显示作者、仍重名加路径/版本；快捷按钮限制数量，下拉保留全量选项。 */
+export function presentCandidateButtons(
+  candidates: readonly ImportBookCandidate[],
+  maxQuick: number = MAX_QUICK_CANDIDATES
+): CandidateButtonPresentation {
+  const selectOptions = presentCandidates(candidates);
+  const chips = selectOptions.slice(0, Math.max(0, maxQuick));
+  return {
+    chips,
+    hiddenCount: Math.max(0, selectOptions.length - chips.length),
+    selectOptions
+  };
 }
 
 /** 供 UI 预览：按组内匹配后的现有书构造候选详情。 */
