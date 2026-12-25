@@ -23,6 +23,8 @@ export interface FrontmatterEntry {
 export interface ParsedFrontmatterEntries {
   ok: boolean;
   error?: string;
+  /** 顶层映射的统一缩进（列首空白）；默认无缩进为空字符串。 */
+  topIndent: string;
   leadingTrivia: string[];
   entries: FrontmatterEntry[];
 }
@@ -30,10 +32,19 @@ export interface ParsedFrontmatterEntries {
 export interface SplitFrontmatterResult {
   ok: boolean;
   error?: string;
+  hasOpeningDelimiter: boolean;
   lines: string[];
   innerLines: string[];
   innerText: string;
   closingIndex: number;
+  /** 原始内容偏移：innerText 起点（开分隔线行尾之后）、终点（结束分隔线行首）。 */
+  innerStart: number;
+  innerEnd: number;
+  /** 结束分隔线行尾之后的正文起点；正文按原始偏移/换行原样保留。 */
+  closingLineEnd: number;
+  closingLineEnding: string;
+  newline: string;
+  body: string;
 }
 
 /** Serialize a frontmatter record into the full `---` fenced block. */
@@ -67,31 +78,111 @@ export function serializeFrontmatterField(key: string, value: unknown): string[]
 
 /**
  * Split a markdown document into frontmatter inner text and lines.
- * 只有原文列首（不 trim）的 `---` 才是 frontmatter 边界，块文本内缩进的 `---` 不会误判为结束符。
+ * 分隔线必须从原文列首开始，允许行尾水平空白；块文本内缩进的 `---` 不会误判为结束符。
+ * innerText/body 都按原文偏移截取，保留原始换行与末尾换行（如 `|+` 需要的尾换行）。
  */
 export function splitFrontmatter(content: string): SplitFrontmatterResult {
+  const sourceLines = scanSourceLines(content);
   const lines = content.split("\n").map((line) => (line.endsWith("\r") ? line.slice(0, -1) : line));
-  if (lines.length === 0 || lines[0] !== "---") {
-    return { ok: false, error: "缺少 frontmatter 起始分隔符", lines, innerLines: [], innerText: "", closingIndex: -1 };
+  const empty: SplitFrontmatterResult = {
+    ok: false,
+    hasOpeningDelimiter: false,
+    lines,
+    innerLines: [],
+    innerText: "",
+    closingIndex: -1,
+    innerStart: 0,
+    innerEnd: 0,
+    closingLineEnd: 0,
+    closingLineEnding: "",
+    newline: "\n",
+    body: content
+  };
+  if (sourceLines.length === 0 || !isFrontmatterDelimiter(sourceLines[0].text)) {
+    return { ...empty, error: "缺少 frontmatter 起始分隔符" };
   }
   let closingIndex = -1;
-  for (let i = 1; i < lines.length; i++) {
-    if (lines[i] === "---") {
+  for (let i = 1; i < sourceLines.length; i++) {
+    if (isFrontmatterDelimiter(sourceLines[i].text)) {
       closingIndex = i;
       break;
     }
   }
   if (closingIndex === -1) {
-    return { ok: false, error: "frontmatter 缺少结束分隔符", lines, innerLines: [], innerText: "", closingIndex: -1 };
+    return { ...empty, hasOpeningDelimiter: true, error: "frontmatter 缺少结束分隔符" };
   }
-  const innerLines = lines.slice(1, closingIndex);
+  const opening = sourceLines[0];
+  const closing = sourceLines[closingIndex];
+  const innerStart = opening.end;
+  const innerEnd = closing.start;
+  const innerText = content.slice(innerStart, innerEnd);
+  const newline = opening.ending || closing.ending || "\n";
   return {
     ok: true,
+    hasOpeningDelimiter: true,
     lines,
-    innerLines,
-    innerText: innerLines.join("\n"),
-    closingIndex
+    innerLines: innerTextToLines(innerText),
+    innerText,
+    closingIndex,
+    innerStart,
+    innerEnd,
+    closingLineEnd: closing.end,
+    closingLineEnding: closing.ending,
+    newline,
+    body: content.slice(closing.end)
   };
+}
+
+interface SourceLine {
+  start: number;
+  contentEnd: number;
+  end: number;
+  text: string;
+  ending: string;
+}
+
+function scanSourceLines(content: string): SourceLine[] {
+  const lines: SourceLine[] = [];
+  if (content.length === 0) return lines;
+  let start = 0;
+  while (start < content.length) {
+    const newlineIndex = content.indexOf("\n", start);
+    if (newlineIndex === -1) {
+      const cr = content.endsWith("\r");
+      const contentEnd = cr ? content.length - 1 : content.length;
+      lines.push({
+        start,
+        contentEnd,
+        end: content.length,
+        text: content.slice(start, contentEnd),
+        ending: cr ? "\r" : ""
+      });
+      break;
+    }
+    const hasCr = newlineIndex > start && content[newlineIndex - 1] === "\r";
+    const contentEnd = hasCr ? newlineIndex - 1 : newlineIndex;
+    lines.push({
+      start,
+      contentEnd,
+      end: newlineIndex + 1,
+      text: content.slice(start, contentEnd),
+      ending: hasCr ? "\r\n" : "\n"
+    });
+    start = newlineIndex + 1;
+  }
+  return lines;
+}
+
+function isFrontmatterDelimiter(lineText: string): boolean {
+  return /^---[ \t]*$/.test(lineText);
+}
+
+function innerTextToLines(innerText: string): string[] {
+  if (innerText === "") return [];
+  const normalized = innerText.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+  const parts = normalized.split("\n");
+  if (normalized.endsWith("\n")) parts.pop();
+  return parts;
 }
 
 /**
@@ -99,16 +190,23 @@ export function splitFrontmatter(content: string): SplitFrontmatterResult {
  * rest of the body untouched. Returns the full new file content.
  */
 export function replaceFrontmatter(content: string, newFrontmatter: string): string {
-  const body = stripFrontmatter(content);
-  return `${newFrontmatter}\n${body}`;
+  const block = splitFrontmatter(content);
+  if (!block.ok) {
+    if (block.hasOpeningDelimiter) {
+      throw new Error(`无法切分现有 frontmatter：${block.error ?? "格式错误"}，已拒绝写入`);
+    }
+    return `${newFrontmatter}\n${content}`;
+  }
+  const newline = block.newline || "\n";
+  const header = newFrontmatter.replace(/\r\n|\r|\n/g, newline);
+  return `${header}${block.closingLineEnding}${block.body}`;
 }
 
-/** Extract everything after the closing column-0 `---` of the top frontmatter block. */
+/** Extract body after the closing delimiter with legacy LF-leading-blank trimming. */
 export function stripFrontmatter(content: string): string {
   const block = splitFrontmatter(content);
   if (!block.ok) return content;
-  const body = block.lines.slice(block.closingIndex + 1).join("\n");
-  return body.replace(/^\n+/, "");
+  return block.body.replace(/^\n+/, "");
 }
 
 /** Normalize a legacy/unknown value into a string list (or null). */
@@ -130,7 +228,7 @@ export function toStringList(value: unknown): string[] | null {
 export function parseFrontmatterEntries(content: string): ParsedFrontmatterEntries {
   const block = splitFrontmatter(content);
   if (!block.ok) {
-    return { ok: false, error: block.error, leadingTrivia: [], entries: [] };
+    return { ok: false, error: block.error, topIndent: "", leadingTrivia: [], entries: [] };
   }
   const doc = parseDocument(block.innerText, { uniqueKeys: true, prettyErrors: false, strict: true });
   const issue = doc.errors[0] ?? doc.warnings[0] ?? null;
@@ -138,18 +236,20 @@ export function parseFrontmatterEntries(content: string): ParsedFrontmatterEntri
     return {
       ok: false,
       error: formatYamlIssue(issue, block.innerText),
+      topIndent: "",
       leadingTrivia: [],
       entries: []
     };
   }
   const contents = doc.contents;
   if (contents === null || contents === undefined) {
-    return { ok: true, leadingTrivia: [...block.innerLines], entries: [] };
+    return { ok: true, topIndent: "", leadingTrivia: [...block.innerLines], entries: [] };
   }
   if (!isMap(contents) || (contents as { flow?: boolean }).flow === true) {
     return {
       ok: false,
       error: "frontmatter 顶层必须是块状键值映射",
+      topIndent: "",
       leadingTrivia: [],
       entries: []
     };
@@ -159,11 +259,11 @@ export function parseFrontmatterEntries(content: string): ParsedFrontmatterEntri
   for (const pair of contents.items) {
     const keyNode = pair.key as { value?: unknown; range?: [number, number, number] } | null;
     if (!isScalar(keyNode) || typeof keyNode.value !== "string") {
-      return { ok: false, error: "frontmatter 顶层键必须为字符串", leadingTrivia: [], entries: [] };
+      return { ok: false, error: "frontmatter 顶层键必须为字符串", topIndent: "", leadingTrivia: [], entries: [] };
     }
     const keyRange = keyNode.range;
     if (!keyRange) {
-      return { ok: false, error: `frontmatter 字段 ${keyNode.value} 缺少位置信息`, leadingTrivia: [], entries: [] };
+      return { ok: false, error: `frontmatter 字段 ${keyNode.value} 缺少位置信息`, topIndent: "", leadingTrivia: [], entries: [] };
     }
     const startLine = offsetToLine(lineStarts, keyRange[0]);
     let value: unknown = null;
@@ -171,7 +271,7 @@ export function parseFrontmatterEntries(content: string): ParsedFrontmatterEntri
       const valueNode = pair.value as { toJS?: (doc: unknown) => unknown } | null;
       value = valueNode && typeof valueNode.toJS === "function" ? valueNode.toJS(doc) : null;
     } catch {
-      return { ok: false, error: `frontmatter 字段 ${keyNode.value} 解析失败`, leadingTrivia: [], entries: [] };
+      return { ok: false, error: `frontmatter 字段 ${keyNode.value} 解析失败`, topIndent: "", leadingTrivia: [], entries: [] };
     }
     let endLine = startLine;
     const valueRange = (pair.value as { range?: [number, number, number] } | null)?.range;
@@ -184,6 +284,7 @@ export function parseFrontmatterEntries(content: string): ParsedFrontmatterEntri
       return {
         ok: false,
         error: `frontmatter 字段 ${keyNode.value} 与前一字段位于同一行，无法安全编辑`,
+        topIndent: "",
         leadingTrivia: [],
         entries: []
       };
@@ -191,7 +292,7 @@ export function parseFrontmatterEntries(content: string): ParsedFrontmatterEntri
     drafts.push({ key: keyNode.value, value, startLine, endLine });
   }
   if (drafts.length === 0) {
-    return { ok: true, leadingTrivia: [...block.innerLines], entries: [] };
+    return { ok: true, topIndent: "", leadingTrivia: [...block.innerLines], entries: [] };
   }
   const leadingTrivia = block.innerLines.slice(0, drafts[0].startLine);
   const entries: FrontmatterEntry[] = drafts.map((draft, index) => {
@@ -205,7 +306,24 @@ export function parseFrontmatterEntries(content: string): ParsedFrontmatterEntri
       trailingLines: block.innerLines.slice(coreEnd, nextStart)
     };
   });
-  return { ok: true, leadingTrivia, entries };
+  const topIndentMatch = /^[ \t]*/.exec(entries[0].rawLines[0] ?? "");
+  const topIndent = topIndentMatch ? topIndentMatch[0] : "";
+  if (topIndent.includes("\t")) {
+    return { ok: false, error: "frontmatter 顶层缩进包含制表符，无法可靠处理", topIndent: "", leadingTrivia: [], entries: [] };
+  }
+  for (const entry of entries) {
+    const leading = /^[ \t]*/.exec(entry.rawLines[0] ?? "");
+    if ((leading ? leading[0] : "") !== topIndent) {
+      return {
+        ok: false,
+        error: `frontmatter 顶层字段 ${entry.key} 缩进不一致，无法可靠处理`,
+        topIndent: "",
+        leadingTrivia: [],
+        entries: []
+      };
+    }
+  }
+  return { ok: true, topIndent, leadingTrivia, entries };
 }
 
 function extractInlineValue(line: string): string {

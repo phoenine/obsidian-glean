@@ -16,6 +16,8 @@ import {
   validateExcerptEditDraft,
   validateExcerptEditSession
 } from "../src/utils/excerpt-edit.ts";
+import { parseFrontmatterEntries, splitFrontmatter } from "../src/utils/frontmatter.ts";
+import { parseExcerptEditSnapshot, validateExcerptUpdateCandidate } from "../src/utils/excerpt-frontmatter.ts";
 import { filterExcerpts, resolveExcerptMoodFilter } from "../src/utils/view-logic.ts";
 
 let failures = 0;
@@ -452,6 +454,114 @@ check(
   "仍存在的自定义心情筛选保持有效",
   resolveExcerptMoodFilter("成长", ["冷静", "成长"], clearedExcerpts) === "成长"
 );
+
+console.log("候选内容严格复解析校验");
+const candidateOriginalContent = [
+  "---",
+  "created: 2026/04/20",
+  "book_key: super-parenting",
+  "quote: hello",
+  'book: "[[《分心的孩子这样教》]]"',
+  "insight:",
+  "chapter:",
+  "page:",
+  "tags:",
+  "mood: old",
+  "custom:",
+  "  nested:",
+  "    a: 1",
+  "---",
+  "",
+  "## 正文",
+  "",
+  "保留",
+  ""
+].join("\n");
+const candidateOriginal = parseFrontmatterEntries(candidateOriginalContent);
+const candidateOriginalSplit = splitFrontmatter(candidateOriginalContent);
+const candidateSnapshotResult = parseExcerptEditSnapshot(candidateOriginalContent);
+check(
+  "候选校验准备数据解析成功",
+  candidateOriginal.ok
+    && candidateOriginalSplit.ok
+    && candidateSnapshotResult.ok
+    && candidateSnapshotResult.snapshot !== undefined
+);
+if (candidateOriginal.ok && candidateOriginalSplit.ok && candidateSnapshotResult.ok && candidateSnapshotResult.snapshot) {
+  const validCandidate = [
+    "---",
+    "created: 2026/04/20",
+    "book_key: super-parenting",
+    "quote: hello",
+    'book: "[[《分心的孩子这样教》]]"',
+    "insight:",
+    "chapter:",
+    "page:",
+    "tags:",
+    "mood: new",
+    "custom:",
+    "  nested:",
+    "    a: 1",
+    "---",
+    "",
+    "## 正文",
+    "",
+    "保留",
+    ""
+  ].join("\n");
+  const validationBase = {
+    original: candidateOriginal,
+    originalSnapshot: candidateSnapshotResult.snapshot,
+    originalBody: candidateOriginalSplit.body,
+    normalized: { mood: "new" }
+  };
+  check("合法候选内容校验通过", validateExcerptUpdateCandidate({ ...validationBase, candidateContent: validCandidate }).ok);
+  const brokenCandidate = validateExcerptUpdateCandidate({
+    ...validationBase,
+    candidateContent: validCandidate.replace("mood: new", "mood: [broken")
+  });
+  check(
+    "候选内容 YAML 解析失败拒绝",
+    !brokenCandidate.ok && brokenCandidate.error.includes("候选 frontmatter 无法严格解析"),
+    JSON.stringify(brokenCandidate)
+  );
+  const wrongValueCandidate = validateExcerptUpdateCandidate({
+    ...validationBase,
+    candidateContent: validCandidate.replace("mood: new", "mood: other")
+  });
+  check(
+    "候选修改后的字段值不符拒绝",
+    !wrongValueCandidate.ok && wrongValueCandidate.error.includes("字段值与预期不一致"),
+    JSON.stringify(wrongValueCandidate)
+  );
+  const missingFieldCandidate = validateExcerptUpdateCandidate({
+    ...validationBase,
+    candidateContent: validCandidate.replace("book_key: super-parenting\n", "")
+  });
+  check(
+    "候选丢失未编辑字段拒绝",
+    !missingFieldCandidate.ok && missingFieldCandidate.error.includes("丢失未编辑字段"),
+    JSON.stringify(missingFieldCandidate)
+  );
+  const changedUntouchedCandidate = validateExcerptUpdateCandidate({
+    ...validationBase,
+    candidateContent: validCandidate.replace("book_key: super-parenting", "book_key: changed")
+  });
+  check(
+    "候选未编辑字段值变化拒绝",
+    !changedUntouchedCandidate.ok && changedUntouchedCandidate.error.includes("未编辑字段"),
+    JSON.stringify(changedUntouchedCandidate)
+  );
+  const changedBodyCandidate = validateExcerptUpdateCandidate({
+    ...validationBase,
+    candidateContent: validCandidate.replace("保留", "被改")
+  });
+  check(
+    "候选正文变化拒绝",
+    !changedBodyCandidate.ok && changedBodyCandidate.error.includes("候选正文与原文不一致"),
+    JSON.stringify(changedBodyCandidate)
+  );
+}
 
 console.log("");
 if (failures > 0) {

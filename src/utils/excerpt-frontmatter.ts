@@ -10,6 +10,7 @@ import {
   parseFrontmatterEntries,
   replaceFrontmatter,
   serializeFrontmatterField,
+  splitFrontmatter,
   type FrontmatterEntry,
   type ParsedFrontmatterEntries
 } from "./frontmatter";
@@ -53,6 +54,16 @@ export interface ExcerptUpdateOptions {
   /** 草稿初始原始快照；提供时对本次实际更新的字段做并发修改冲突检测。 */
   baseline?: ExcerptEditSnapshot;
 }
+
+export interface ExcerptCandidateValidationInput {
+  original: ParsedFrontmatterEntries;
+  originalSnapshot: ExcerptEditSnapshot;
+  originalBody: string;
+  normalized: Partial<Record<ExcerptEditableField, unknown>>;
+  candidateContent: string;
+}
+
+export type ExcerptCandidateValidationResult = { ok: true } | { ok: false; error: string };
 
 export interface ExcerptSnapshotParseResult {
   ok: boolean;
@@ -133,6 +144,10 @@ export function updateExcerptContent(
   updates: ExcerptFieldUpdates,
   options: ExcerptUpdateOptions = {}
 ): string {
+  const originalSplit = splitFrontmatter(content);
+  if (!originalSplit.ok) {
+    throw new Error(`无法解析摘抄 frontmatter：${originalSplit.error ?? "格式错误"}`);
+  }
   const parsed: ParsedFrontmatterEntries = parseFrontmatterEntries(content);
   if (!parsed.ok) {
     throw new Error(`无法解析摘抄 frontmatter：${parsed.error ?? "格式错误"}`);
@@ -154,7 +169,119 @@ export function updateExcerptContent(
     }
   }
   const frontmatter = buildUpdatedFrontmatterBlock(parsed, normalized);
-  return replaceFrontmatter(content, frontmatter);
+  const candidateContent = replaceFrontmatter(content, frontmatter);
+  const candidateValidation = validateExcerptUpdateCandidate({
+    original: parsed,
+    originalSnapshot: snapshotResult.snapshot,
+    originalBody: originalSplit.body,
+    normalized,
+    candidateContent
+  });
+  if (!candidateValidation.ok) {
+    throw new Error(`无法安全写回摘抄：${candidateValidation.error}`);
+  }
+  return candidateContent;
+}
+
+/**
+ * 写回前对整份候选内容（新头 + 正文）做严格复解析：
+ * 修改后的字段值与归一化预期一致、全部未编辑字段值不变、正文逐字节不变。
+ */
+export function validateExcerptUpdateCandidate(
+  input: ExcerptCandidateValidationInput
+): ExcerptCandidateValidationResult {
+  const candidateSplit = splitFrontmatter(input.candidateContent);
+  if (!candidateSplit.ok) {
+    return { ok: false, error: `候选 frontmatter 无法切分：${candidateSplit.error ?? "格式错误"}` };
+  }
+  const candidateParsed = parseFrontmatterEntries(input.candidateContent);
+  if (!candidateParsed.ok) {
+    return { ok: false, error: `候选 frontmatter 无法严格解析：${candidateParsed.error ?? "格式错误"}` };
+  }
+  const candidateSnapshotResult = extractExcerptEditSnapshot(candidateParsed.entries);
+  if (!candidateSnapshotResult.ok || !candidateSnapshotResult.snapshot) {
+    return { ok: false, error: `候选 frontmatter 无法读取字段：${candidateSnapshotResult.error ?? "格式错误"}` };
+  }
+  const expectedSnapshot = expectedSnapshotAfterUpdates(input.originalSnapshot, input.normalized);
+  if (!snapshotEquals(candidateSnapshotResult.snapshot, expectedSnapshot)) {
+    return { ok: false, error: "候选 frontmatter 的字段值与预期不一致" };
+  }
+  const originalMap = new Map<string, unknown>();
+  for (const entry of input.original.entries) originalMap.set(entry.key, entry.value);
+  const candidateMap = new Map<string, unknown>();
+  for (const entry of candidateParsed.entries) candidateMap.set(entry.key, entry.value);
+  for (const entry of input.original.entries) {
+    if (hasOwn(input.normalized, entry.key)) continue;
+    if (!candidateMap.has(entry.key)) {
+      return { ok: false, error: `候选 frontmatter 丢失未编辑字段 ${entry.key}` };
+    }
+    if (!yamlValuesEqual(entry.value, candidateMap.get(entry.key))) {
+      return { ok: false, error: `候选 frontmatter 未编辑字段 ${entry.key} 发生变化` };
+    }
+  }
+  for (const entry of candidateParsed.entries) {
+    if (originalMap.has(entry.key)) continue;
+    if (!hasOwn(input.normalized, entry.key)) {
+      return { ok: false, error: `候选 frontmatter 出现意外字段 ${entry.key}` };
+    }
+  }
+  if (candidateSplit.body !== input.originalBody) {
+    return { ok: false, error: "候选正文与原文不一致" };
+  }
+  return { ok: true };
+}
+
+function expectedSnapshotAfterUpdates(
+  original: ExcerptEditSnapshot,
+  normalized: Partial<Record<ExcerptEditableField, unknown>>
+): ExcerptEditSnapshot {
+  const expected: ExcerptEditSnapshot = { ...original, tags: [...original.tags] };
+  if (hasOwn(normalized, "quote")) expected.quote = String(normalized.quote ?? "");
+  if (hasOwn(normalized, "insight")) expected.insight = String(normalized.insight ?? "");
+  if (hasOwn(normalized, "chapter")) {
+    expected.chapter = normalized.chapter === undefined || normalized.chapter === null ? "" : String(normalized.chapter);
+  }
+  if (hasOwn(normalized, "page")) {
+    expected.page = normalized.page === undefined || normalized.page === null ? "" : String(normalized.page);
+  }
+  if (hasOwn(normalized, "tags")) {
+    expected.tags = Array.isArray(normalized.tags) ? (normalized.tags as unknown[]).map((item) => String(item)) : [];
+  }
+  if (hasOwn(normalized, "mood")) expected.mood = String(normalized.mood ?? "");
+  return expected;
+}
+
+function snapshotEquals(left: ExcerptEditSnapshot, right: ExcerptEditSnapshot): boolean {
+  return left.quote === right.quote
+    && left.insight === right.insight
+    && left.chapter === right.chapter
+    && left.page === right.page
+    && left.mood === right.mood
+    && left.tags.length === right.tags.length
+    && left.tags.every((tag, index) => tag === right.tags[index]);
+}
+
+function yamlValuesEqual(left: unknown, right: unknown): boolean {
+  if (left === right) return true;
+  if ((left === null || left === undefined) && (right === null || right === undefined)) return true;
+  if (Array.isArray(left) && Array.isArray(right)) {
+    return left.length === right.length && left.every((item, index) => yamlValuesEqual(item, right[index]));
+  }
+  if (typeof left === "object" && left !== null && typeof right === "object" && right !== null && !Array.isArray(left) && !Array.isArray(right)) {
+    const leftKeys = Object.keys(left as Record<string, unknown>);
+    const rightKeys = Object.keys(right as Record<string, unknown>);
+    if (leftKeys.length !== rightKeys.length) return false;
+    for (const key of leftKeys) {
+      if (!Object.prototype.hasOwnProperty.call(right, key)) return false;
+      if (!yamlValuesEqual((left as Record<string, unknown>)[key], (right as Record<string, unknown>)[key])) return false;
+    }
+    return true;
+  }
+  return false;
+}
+
+function hasOwn(record: object, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(record, key);
 }
 
 function normalizeFieldUpdates(updates: ExcerptFieldUpdates): Partial<Record<ExcerptEditableField, unknown>> {
@@ -207,11 +334,15 @@ function buildUpdatedFrontmatterBlock(
   for (const entry of parsed.entries) existing.set(entry.key, entry);
   const known = new Set<string>(EXCERPT_FIELD_ORDER);
   const lines: string[] = [...parsed.leadingTrivia];
+  const indent = parsed.topIndent ?? "";
 
   for (const key of EXCERPT_FIELD_ORDER) {
     const entry = existing.get(key);
-    if (Object.prototype.hasOwnProperty.call(normalized, key)) {
-      lines.push(...serializeFrontmatterField(key, normalized[key as ExcerptEditableField]));
+    if (hasOwn(normalized, key)) {
+      lines.push(
+        ...serializeFrontmatterField(key, normalized[key as ExcerptEditableField])
+          .map((line) => `${indent}${line}`)
+      );
       if (entry && entry.trailingLines.length > 0) lines.push(...entry.trailingLines);
     } else if (entry) {
       lines.push(...entry.rawLines, ...entry.trailingLines);

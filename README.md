@@ -210,9 +210,12 @@ GitHub Actions 包含两条发布相关工作流：
 发布前应确保 `package.json`、`package-lock.json`、`manifest.json` 和 `versions.json` 使用同一版本。可以在本地运行：
 
 ```bash
+npm run build
 npm run release:check
 npm test
 ```
+
+`release:check` 会检查构建产物 `main.js` 已包含随包打包的 yaml 许可声明；打包 ZIP 后可用 `npm run release:check -- --zip zhaizhai-1.0.0.zip` 进一步校验 ZIP 内的 `main.js`。
 
 以 `1.0.0` 为例：
 

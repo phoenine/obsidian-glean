@@ -472,11 +472,11 @@ await rejectsExcerptUpdate("拒绝空 quote 写回", { quote: "   " });
 // ---- 旧卡旧值保留 / YAML 未知结构 / 缓存缺失滞后 / 冲突检测 / 解析失败拒写 ----
 console.log("旧卡旧值只改心情不丢数据（保留原始 YAML）");
 function parseFrontmatterObject(content: string): Record<string, unknown> {
-  const lines = content.split("\n");
-  if (lines[0] !== "---") return {};
+  const lines = content.split("\n").map((line) => (line.endsWith("\r") ? line.slice(0, -1) : line));
+  if (!/^---[ \t]*$/.test(lines[0] ?? "")) return {};
   let closing = -1;
   for (let i = 1; i < lines.length; i++) {
-    if (lines[i] === "---") {
+    if (/^---[ \t]*$/.test(lines[i])) {
       closing = i;
       break;
     }
@@ -1282,6 +1282,199 @@ check(
     && afterRenameBegin === afterRenameSession
     && afterRenameFinish === "cleared"
     && parseFrontmatterObject(await app.vault.read(renameSaveFile)).page === 7
+);
+
+console.log("顶层统一缩进 / |+ 尾换行 / CRLF 正文 / 书籍结束线空格");
+const indentedContent = [
+  "---",
+  "  created: 2026/04/20",
+  "  book_key: super-parenting",
+  "  quote: hello",
+  '  book: "[[《分心的孩子这样教》]]"',
+  "  insight:",
+  "  chapter:",
+  "  page:",
+  "  tags:",
+  "  mood: old",
+  "  custom:",
+  "    nested: true",
+  "---",
+  "",
+  "缩进正文",
+  ""
+].join("\n");
+const indentedFile = await app.vault.create("读书卡片/文章摘要_2026-04-20-09-00-00.md", indentedContent);
+const indentedBaseline = await excerpts.readExcerptEditSnapshot(indentedFile);
+await excerpts.updateExcerptFields(indentedFile, { mood: "new" }, { baseline: indentedBaseline });
+const indentedAfter = await app.vault.read(indentedFile);
+const indentedAfterFm = parseFrontmatterObject(indentedAfter);
+check(
+  "顶层统一缩进旧卡仅改心情成功写回并严格回读通过",
+  indentedAfterFm.quote === "hello"
+    && indentedAfterFm.mood === "new"
+    && JSON.stringify(indentedAfterFm.custom) === JSON.stringify({ nested: true })
+    && indentedAfter.includes("\n  quote: hello\n")
+    && indentedAfter.includes("\n  mood: new\n")
+    && indentedAfter.endsWith("缩进正文\n"),
+  JSON.stringify(indentedAfterFm)
+);
+const indentedLiveAfter = await excerpts.readExcerptEditSnapshot(indentedFile);
+check(
+  "顶层统一缩进写回后实时快照仍读取正确",
+  indentedLiveAfter.quote === "hello" && indentedLiveAfter.mood === "new",
+  JSON.stringify(indentedLiveAfter)
+);
+const indentedTagsStore = new ExcerptEditSessionStore();
+const indentedTagsSession = indentedTagsStore.open(indentedFile.path, indentedLiveAfter);
+indentedTagsSession.draft.tags = "甲, 乙";
+const indentedTagsValidation = validateExcerptEditSession(indentedTagsSession);
+if (indentedTagsValidation.ok) {
+  await excerpts.updateExcerptFields(indentedFile, indentedTagsValidation.changes.updates, {
+    baseline: indentedTagsSession.rawBaseline
+  });
+  indentedTagsStore.finishSave(indentedTagsSession, indentedTagsValidation.changes.updates);
+}
+const indentedTagsAfter = await app.vault.read(indentedFile);
+check(
+  "顶层统一缩进下修改列表字段使用一致缩进且可回读",
+  indentedTagsValidation.ok
+    && indentedTagsAfter.includes("\n  tags:\n    - 甲\n    - 乙\n")
+    && JSON.stringify(parseFrontmatterObject(indentedTagsAfter).tags) === JSON.stringify(["甲", "乙"])
+    && parseFrontmatterObject(indentedTagsAfter).mood === "new",
+  indentedTagsAfter
+);
+
+const plusInitialContent = [
+  "---",
+  "created: 2026/04/21",
+  "book_key: super-parenting",
+  "quote: |+",
+  "  hello",
+  "---",
+  "",
+  "加号正文",
+  ""
+].join("\n");
+const plusFile = await app.vault.create("读书卡片/文章摘要_2026-04-21-09-00-00.md", plusInitialContent);
+const plusBaseline = await excerpts.readExcerptEditSnapshot(plusFile);
+check("末字段 |+ 初始快照包含 1 个尾换行", plusBaseline.quote === "hello\n", JSON.stringify(plusBaseline.quote));
+const plusExternalContent = [
+  "---",
+  "created: 2026/04/21",
+  "book_key: super-parenting",
+  "quote: |+",
+  "  hello",
+  "",
+  "---",
+  "",
+  "加号正文",
+  ""
+].join("\n");
+await app.vault.process(plusFile, () => plusExternalContent);
+const plusLive = await excerpts.readExcerptEditSnapshot(plusFile);
+check("末字段 |+ 外部追加空行后快照看到 2 个尾换行", plusLive.quote === "hello\n\n", JSON.stringify(plusLive.quote));
+const plusStore = new ExcerptEditSessionStore();
+const plusSession = plusStore.open(plusFile.path, plusBaseline);
+plusSession.draft.quote = "my";
+const plusChanges = validateExcerptEditSession(plusSession);
+plusStore.beginSave(plusSession);
+let plusError: unknown = null;
+try {
+  await excerpts.updateExcerptFields(
+    plusFile,
+    plusChanges.ok ? plusChanges.changes.updates : {},
+    { baseline: plusSession.rawBaseline }
+  );
+} catch (error) {
+  plusError = error;
+}
+plusStore.failSave(plusSession, plusError instanceof Error ? plusError.message : String(plusError));
+const plusAfter = await app.vault.read(plusFile);
+check(
+  "末字段 |+ 外部修改冲突拒写且原文件与草稿保留",
+  plusError instanceof ExcerptSaveConflictError
+    && plusError.field === "quote"
+    && plusAfter === plusExternalContent
+    && plusStore.get(plusFile.path) === plusSession
+    && plusSession.draft.quote === "my"
+    && plusSession.saving === false,
+  plusError instanceof Error ? `${plusError.name}: ${plusError.message}` : String(plusError)
+);
+
+const crlfBodyRaw = "\r\n正文第一行\r\n\r\n正文第二行\r\n";
+const crlfContent = [
+  "---",
+  "created: 2026/04/22",
+  "book_key: super-parenting",
+  "quote: 原文",
+  'book: "[[《分心的孩子这样教》]]"',
+  "mood: 冷静",
+  "---",
+  ""
+].join("\r\n") + crlfBodyRaw;
+const crlfFile = await app.vault.create("读书卡片/文章摘要_2026-04-22-09-00-00.md", crlfContent);
+await excerpts.updateExcerptFields(crlfFile, { mood: "治愈" });
+const crlfAfter = await app.vault.read(crlfFile);
+check(
+  "CRLF 摘抄仅改心情后正文逐字节相等且前置空行保留",
+  crlfAfter.endsWith(crlfBodyRaw)
+    && crlfAfter.includes("\r\n正文第一行\r\n\r\n正文第二行\r\n")
+    && parseFrontmatterObject(crlfAfter).mood === "治愈",
+  JSON.stringify(crlfAfter.slice(-crlfBodyRaw.length))
+);
+
+const spacedBookBodyRaw = "\n## 读书卡片\n\n正文保留\n";
+const spacedBookContent = "---\nstart: 2026/01/01\nbook_key: spacedbook\nname: 旧书\nstatus: 在读\n---  \n" + spacedBookBodyRaw;
+const spacedBookFile = await app.vault.create("Books/《空格结束线》.md", spacedBookContent);
+await books.updateBook(spacedBookFile, {
+  name: "空格结束线",
+  author: ["作者"],
+  description: "简介",
+  score: "4",
+  category: "测试",
+  source: ["IPAD"],
+  status: "在读",
+  start: "2026/01/02",
+  cover: "",
+  bookKey: "spacedbook"
+});
+const spacedBookAfter = await app.vault.read(spacedBookFile);
+const spacedBookFm = parseFrontmatterObject(spacedBookAfter);
+const spacedBookDelimiters = spacedBookAfter.match(/^---[ \t]*$/gm) ?? [];
+check(
+  "书籍结束线带尾随空格时只保留一个新头部与正文",
+  spacedBookFm.name === "空格结束线"
+    && spacedBookFm.category === "测试"
+    && spacedBookDelimiters.length === 2
+    && (spacedBookAfter.match(/^name:/gm) ?? []).length === 1
+    && (spacedBookAfter.match(/^status:/gm) ?? []).length === 1
+    && spacedBookAfter.endsWith(spacedBookBodyRaw),
+  JSON.stringify({ fm: spacedBookFm, delimiters: spacedBookDelimiters, tail: spacedBookAfter.slice(-40) })
+);
+
+const brokenHeadBookContent = "---\nname: 断头书\nbook_key: brokenhead\n正文\n";
+const brokenHeadBookFile = await app.vault.create("Books/《断头书》.md", brokenHeadBookContent);
+const brokenHeadBookBefore = await app.vault.read(brokenHeadBookFile);
+let brokenHeadBookRejected = false;
+try {
+  await books.updateBook(brokenHeadBookFile, {
+    name: "断头书",
+    author: [],
+    description: "",
+    score: "",
+    category: "",
+    source: [],
+    status: "在读",
+    start: "2026/01/01",
+    cover: "",
+    bookKey: "brokenhead"
+  });
+} catch {
+  brokenHeadBookRejected = true;
+}
+check(
+  "疑似已有书籍头部但无法可靠切分时拒写且保留原文",
+  brokenHeadBookRejected && (await app.vault.read(brokenHeadBookFile)) === brokenHeadBookBefore
 );
 
 // ---- 标签归一化解析 ----

@@ -128,9 +128,27 @@ check("stripFrontmatter 保留正文", stripFrontmatter(original), "## 读书卡
 check(
   "replaceFrontmatter 仅换头部",
   replaceFrontmatter(original, "---\nnew: 2\n---"),
-  "---\nnew: 2\n---\n## 读书卡片\n\n```dataviewjs\nconsole.log(1)\n```\n"
+  "---\nnew: 2\n---\n\n## 读书卡片\n\n```dataviewjs\nconsole.log(1)\n```\n"
 );
 check("无 frontmatter 原样返回", stripFrontmatter("plain body"), "plain body");
+const crlfOriginal = "---\r\nold: 1\r\n---  \r\n\r\n第一行\r\n\r\n第二行\r\n";
+check(
+  "replaceFrontmatter 允许分隔线尾随空格并逐字节保留 CRLF 正文与前置空行",
+  replaceFrontmatter(crlfOriginal, "---\nnew: 2\n---"),
+  "---\r\nnew: 2\r\n---\r\n\r\n第一行\r\n\r\n第二行\r\n"
+);
+check(
+  "replaceFrontmatter 对结束线带尾随空格只替换一个头部",
+  replaceFrontmatter("---\nold: 1\n---  \n\nbody\n", "---\nnew: 2\n---"),
+  "---\nnew: 2\n---\n\nbody\n"
+);
+let rejectedBrokenHeader = false;
+try {
+  replaceFrontmatter("---\nold: 1\nbody\n", "---\nnew: 2\n---");
+} catch {
+  rejectedBrokenHeader = true;
+}
+check("疑似已有头部却无法切分时拒写", rejectedBrokenHeader);
 
 console.log("frontmatter: YAML 安全往返（真实 yaml 解析器）");
 function parseSerializedBlock(block: string): Record<string, unknown> {
