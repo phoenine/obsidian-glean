@@ -248,14 +248,21 @@ export function splitAuthorRaw(raw: unknown): string[] {
 
 const UNKNOWN_AUTHOR_WORDS = /^(?:unknown|未知|未知作者|匿名|佚名|n\/a|na|none|null|-|—)$/i;
 
-/** 作者名归一化：去国籍括号、去 Unknown 占位与分隔标点、大小写折叠。 */
+/** 去掉作者名中的括号内容（国籍、英文原名/译名、译者等）与末尾著作/译者标记。 */
+function stripAuthorDecorations(raw: unknown): string {
+  return cleanText(raw)
+    .replace(/[\(（\[【][^\)）\]】]*[\)）\]】]/gu, " ")
+    .replace(/\s+/g, " ")
+    .replace(/\s*(?:编著|著|译|编)$/u, "")
+    .trim();
+}
+
+/** 作者名归一化：去掉全部括号内容、Unknown 占位与分隔标点、大小写折叠。 */
 export function normalizeAuthorName(raw: unknown): string {
   let text = cleanText(raw);
   if (!text) return "";
   if (UNKNOWN_AUTHOR_WORDS.test(text)) return "";
-  text = text.replace(/^[\s]*[\[(（【][^\]）)】]{1,8}[\])）】][\s]*/u, "");
-  text = text.replace(/^[\s]*[\[(（【][^\]）)】]{1,8}[\])）】][\s]*/u, "");
-  text = text.replace(/[\s]+(?:编著|著|译|编)$/u, "");
+  text = stripAuthorDecorations(text);
   text = text.replace(/unknown/gi, "").replace(/未知作者?|匿名|佚名/gu, "");
   text = text.replace(/[·•．.'"`]/g, "").replace(/[\p{P}\p{S}\s]/gu, "").toLowerCase();
   return text;
@@ -263,9 +270,7 @@ export function normalizeAuthorName(raw: unknown): string {
 
 /** 作者兼容键集合（额外生成忽略英文名的单字母缩写变体）。 */
 export function authorKeys(raw: unknown): string[] {
-  const text = cleanText(raw)
-    .replace(/^[\s]*[\[(（【][^\]）)】]{1,8}[\])）】][\s]*/u, "")
-    .replace(/[\s]+(?:编著|著|译|编)$/u, "")
+  const text = stripAuthorDecorations(raw)
     .replace(/unknown/gi, "")
     .replace(/未知作者?|匿名|佚名/gu, "");
   const keys = new Set<string>();
@@ -288,8 +293,16 @@ export function compareAuthors(sourceAuthorRaw: unknown, bookAuthors: readonly u
   const sourceKeys = sourceAuthors.flatMap((name) => authorKeys(name));
   const bookKeys = bookAuthors.flatMap((author) => splitAuthorRaw(author)).flatMap((name) => authorKeys(name));
   if (sourceKeys.length === 0 || bookKeys.length === 0) return "missing";
-  const bookSet = new Set(bookKeys);
-  return sourceKeys.some((key) => bookSet.has(key)) ? "compatible" : "conflict";
+  for (const sourceKey of sourceKeys) {
+    for (const bookKey of bookKeys) {
+      if (sourceKey === bookKey) return "compatible";
+      const shorter = sourceKey.length <= bookKey.length ? sourceKey : bookKey;
+      const longer = sourceKey.length <= bookKey.length ? bookKey : sourceKey;
+      const minLength = /[\u3400-\u9FFF]/u.test(shorter) ? 2 : 4;
+      if (shorter.length >= minLength && longer.includes(shorter)) return "compatible";
+    }
+  }
+  return "conflict";
 }
 
 /** 作者字符串列表（用于新建书籍）。 */
@@ -298,7 +311,7 @@ export function normalizeAuthorList(raw: unknown): string[] {
   const seen = new Set<string>();
   const result: string[] = [];
   for (const name of list) {
-    const cleaned = cleanText(name).replace(/^[\s]*[\[(（【][^\]）)】]{1,8}[\])）】][\s]*/u, "").trim();
+    const cleaned = stripAuthorDecorations(name);
     if (!cleaned || UNKNOWN_AUTHOR_WORDS.test(cleaned)) continue;
     const key = normalizeAuthorName(cleaned);
     if (!key || seen.has(key)) continue;

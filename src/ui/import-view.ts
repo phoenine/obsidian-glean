@@ -6,7 +6,6 @@
  */
 import { Notice, setIcon } from "obsidian";
 import type ZhaiZhaiPlugin from "../main";
-import { BOOK_STATUS_OPTIONS } from "../constants";
 import { ImportConfirmModal } from "./import-confirm-modal";
 import {
   collectIgnoredBookNames,
@@ -43,7 +42,6 @@ export type ImportReturnMode = "books" | "excerpts" | "explore" | "stats";
 export type ImportWorkspaceTab = "wizard" | "ledger";
 
 type WizardStep = 1 | 2 | 3 | 4;
-type PreviewTab = "items" | "books";
 type ItemFilter = "all" | "new" | "imported" | "ignored" | "skipped";
 type ExecState = "idle" | "running" | "cancelled" | "done";
 type LedgerTab = "ignored" | "mappings";
@@ -69,8 +67,10 @@ interface WorkspaceState {
   classified: ClassifiedImportItem[];
   summary: ImportPreviewSummary | null;
   plannedPaths: Record<string, string>;
-  previewTab: PreviewTab;
   itemFilter: ItemFilter;
+  autoMatchedExpanded: boolean;
+  itemsPreviewExpanded: boolean;
+  skippedGroupsExpanded: boolean;
   execState: ExecState;
   execProgress: ImportExecutionProgress;
   lastResult: ImportExecutionResult | null;
@@ -99,8 +99,10 @@ function initialState(): WorkspaceState {
     classified: [],
     summary: null,
     plannedPaths: {},
-    previewTab: "items",
     itemFilter: "all",
+    autoMatchedExpanded: false,
+    itemsPreviewExpanded: false,
+    skippedGroupsExpanded: false,
     execState: "idle",
     execProgress: { done: 0, total: 0, currentLabel: "", recentLogs: [] },
     lastResult: null,
@@ -1102,8 +1104,10 @@ export class ImportWorkspace {
     this.state.classified = [];
     this.state.summary = null;
     this.state.plannedPaths = {};
-    this.state.previewTab = "items";
     this.state.itemFilter = "all";
+    this.state.autoMatchedExpanded = false;
+    this.state.itemsPreviewExpanded = false;
+    this.state.skippedGroupsExpanded = false;
     this.state.execState = "idle";
     this.state.lastResult = null;
     this.state.execError = null;
@@ -1181,130 +1185,63 @@ export class ImportWorkspace {
       return;
     }
     const isApple = parseResult.source === "apple";
+    const skipTotal = summary.importedCount + summary.ignoredCount + summary.skippedCount;
 
-    if (isApple) {
-      const passBar = shell.createDiv({ cls: "zz-imp-notice-bar" });
-      this.icon(passBar, "shield-check");
-      const body = passBar.createDiv();
-      body.createEl("strong", { text: "副本校验已通过（只读）：" });
-      body.appendText("AEAnnotation*.sqlite 与 BKLibrary*.sqlite PRAGMA quick_check: ok · 必需列兼容 · 已自动过滤 PDF 高亮 / 书签 / 阅读位置 / 已删除标注（不读取当前阅读位置）。");
-    }
+    // 顶部：校验/解析通过一行 + 紧凑统计摘要（明细可展开）
+    const top = shell.createDiv({ cls: "zz-imp-step3-top" });
+    const source = top.createDiv({ cls: "zz-imp-step3-source" });
+    this.icon(source, isApple ? "shield-check" : "file-text");
+    source.createSpan({ cls: "zz-imp-step3-source-main", text: isApple ? "校验通过" : "解析完成" });
+    source.createSpan({
+      cls: "zz-imp-step3-source-meta",
+      text: `${isApple ? "Apple Books（EPUB 副本）" : "Kindle My Clippings.txt"} · ${parseResult.fileName}`
+    });
 
-    const kpiStrip = shell.createDiv({ cls: "zz-imp-kpi-strip", attr: { role: "region", "aria-label": "导入解析统计" } });
-    const kpiDefs: {
-      key: "new" | "imported" | "ignored" | "pending" | "skipped";
-      label: string;
-      value: string;
-      sub: string;
-      tone?: "is-accent" | "is-warn" | "is-danger";
-      selected: boolean;
-      warnBox?: boolean;
-    }[] = [
-      {
-        key: "new",
-        label: "预计新增",
-        value: String(summary.newCount),
-        sub: "将新建摘抄卡片",
-        tone: "is-accent",
-        selected: this.state.previewTab === "items" && this.state.itemFilter === "new"
-      },
-      {
-        key: "imported",
-        label: "已导入跳过",
-        value: String(summary.importedCount),
-        sub: "保留本地编辑",
-        selected: this.state.previewTab === "items" && this.state.itemFilter === "imported"
-      },
-      {
-        key: "ignored",
-        label: "已删除忽略",
-        value: String(summary.ignoredCount),
-        sub: "账本墓碑不复活",
-        selected: this.state.previewTab === "items" && this.state.itemFilter === "ignored"
-      },
-      {
-        key: "pending",
-        label: "待确认书目",
-        value: String(summary.pendingBooks),
-        sub: summary.pendingBooks > 0 ? "需人工确认匹配" : "全部书目已确认",
-        tone: summary.pendingBooks > 0 ? "is-warn" : "is-accent",
-        selected: this.state.previewTab === "books",
-        warnBox: summary.pendingBooks > 0
-      },
-      {
-        key: "skipped",
-        label: "异常 / 非范围跳过",
-        value: String(summary.skippedCount),
-        sub: isApple ? "PDF / 书签 / 跳过" : "书签 / 截断 / 跳过",
-        selected: this.state.previewTab === "items" && this.state.itemFilter === "skipped"
-      }
-    ];
-    for (const kpi of kpiDefs) {
-      const card = kpiStrip.createEl("button", {
-        cls: `zz-imp-kpi${kpi.selected ? " is-selected" : ""}${kpi.warnBox ? " is-warn" : ""}`,
-        attr: { type: "button" }
-      });
-      card.createSpan({ cls: "zz-imp-kpi-label", text: kpi.label });
-      card.createSpan({ cls: `zz-imp-kpi-val${kpi.tone ? ` ${kpi.tone}` : ""}`, text: kpi.value });
-      card.createSpan({ cls: "zz-imp-kpi-sub", text: kpi.sub });
-      card.addEventListener("click", () => {
-        if (kpi.key === "pending") {
-          this.state.previewTab = "books";
-        } else {
-          this.state.previewTab = "items";
-          this.state.itemFilter = kpi.key;
-        }
-        this.requestRender();
-      });
-    }
-
-    const subtabsRow = shell.createDiv({ cls: "zz-imp-subtabs-row" });
-    const seg = subtabsRow.createDiv({ cls: "zz-imp-seg", attr: { role: "tablist" } });
-    const renderSeg = (tab: PreviewTab, icon: string, label: string, count: number, warnBadge = 0) => {
-      const btn = seg.createEl("button", {
-        cls: `zz-imp-seg-btn${this.state.previewTab === tab ? " is-active" : ""}`,
-        attr: { type: "button", role: "tab" }
-      });
-      const is = btn.createSpan();
-      setIcon(is, icon);
-      btn.createSpan({ text: label });
-      btn.createSpan({ cls: "zz-imp-count-chip", text: String(count) });
-      if (warnBadge > 0) {
-        btn.createSpan({ cls: "zz-imp-badge-warn", text: `${warnBadge} 本待确认` });
-      }
-      btn.addEventListener("click", () => {
-        this.state.previewTab = tab;
-        this.requestRender();
-      });
+    const summaryBar = shell.createDiv({ cls: "zz-imp-step3-summary", attr: { role: "region", "aria-label": "导入预览摘要" } });
+    const stats = summaryBar.createDiv({ cls: "zz-imp-step3-stats" });
+    const addStat = (label: string, value: number, suffix: string, tone = "") => {
+      const span = stats.createSpan({ cls: `zz-imp-step3-stat${tone ? ` ${tone}` : ""}` });
+      span.appendText(`${label} `);
+      span.createEl("strong", { text: String(value) });
+      span.appendText(` ${suffix}`);
     };
-    renderSeg("items", "quote", "摘抄条目预览", parseResult.items.length + parseResult.skippedRecords.length);
-    renderSeg("books", "library", "书目匹配确认", this.state.groups.length, summary.pendingBooks);
-    const sourceNote = subtabsRow.createSpan({ cls: "zz-imp-source-note" });
-    sourceNote.appendText("来源：");
-    sourceNote.createEl("strong", { text: isApple ? "Apple Books（EPUB 副本）" : "Kindle My Clippings.txt" });
-    sourceNote.appendText(` · ${parseResult.fileName}`);
+    addStat("将新增", summary.newCount, "条摘抄", "is-accent");
+    stats.createSpan({ cls: "zz-imp-step3-sep", text: "·" });
+    addStat("将新建", summary.newBooksCount, "本书籍");
+    stats.createSpan({ cls: "zz-imp-step3-sep", text: "·" });
+    addStat("跳过", skipTotal, "条", skipTotal > 0 ? "is-muted" : "");
 
-    if (this.state.previewError) {
-      const errBar = shell.createDiv({ cls: "zz-imp-notice-bar is-danger" });
-      this.icon(errBar, "alert-triangle");
-      errBar.createDiv({ text: this.state.previewError });
+    const breakdown = summaryBar.createEl("details", { cls: "zz-imp-step3-breakdown" });
+    breakdown.createEl("summary", { text: "明细" });
+    const breakdownBody = breakdown.createDiv({ cls: "zz-imp-step3-breakdown-body" });
+    breakdownBody.createSpan({ text: `已导入跳过 ${summary.importedCount}` });
+    breakdownBody.createSpan({ text: `已删除忽略 ${summary.ignoredCount}` });
+    breakdownBody.createSpan({ text: `异常 / 非范围跳过 ${summary.skippedCount}` });
+    if (summary.pendingBooks > 0) {
+      breakdownBody.createSpan({ cls: "zz-imp-warn-text", text: `待确认 ${summary.pendingBooks} 本` });
     }
 
-    if (this.state.previewTab === "books") {
-      this.renderBookMatching(shell, summary);
-    } else {
-      this.renderItemsPreview(shell, summary);
+    const confirmGroups: ImportBookGroup[] = [];
+    const newGroups: ImportBookGroup[] = [];
+    const autoGroups: ImportBookGroup[] = [];
+    const skippedGroups: ImportBookGroup[] = [];
+    for (const group of this.state.groups) {
+      if (group.action === "existing" && group.targetBookKey) {
+        autoGroups.push(group);
+      } else if (group.action === "new" && !group.isUnknownMeta) {
+        newGroups.push(group);
+      } else if (group.action === "skip" && !group.isUnknownMeta) {
+        skippedGroups.push(group);
+      } else {
+        confirmGroups.push(group);
+      }
     }
 
-    const details = shell.createEl("details", { cls: "zz-imp-details" });
-    details.createEl("summary", { text: "卡片生成口径说明（不改 KnowledgeOS 字段 · 点击展开）" });
-    const detailBody = details.createDiv({ cls: "zz-imp-details-body" });
-    const lines = [
-      "1 条高亮 = 1 张卡片：原文写入 quote，关联笔记合并写入 insight，tags 与 mood 留空供复盘整理；不写入额外来源字段。",
-      "时间与命名：created 与文件名 文章摘要_YYYY-MM-DD-HH-mm-ss.md 沿用来源本地创建时间，同秒冲突自动加 -1 后缀，绝不跳过。",
-      `${isApple ? "Apple Books 的 chapter/page 留空（EPUB 位置仅存于插件账本）" : "Kindle 阿拉伯数字页码填入 page，Location 仅存账本，chapter 留空"}；思考卡骨架按现有设置（当前：${this.host.plugin.settings.includeThinkingCallouts ? "自动写入" : "不写入"}）。`
-    ];
-    for (const line of lines) detailBody.createDiv({ text: `• ${line}` });
+    if (confirmGroups.length > 0) this.renderStep3ConfirmSection(shell, confirmGroups);
+    if (newGroups.length > 0) this.renderStep3NewBooksSection(shell, newGroups, isApple ? "APPLE" : "Kindle");
+    if (autoGroups.length > 0) this.renderStep3AutoMatchedSection(shell, autoGroups);
+    if (skippedGroups.length > 0) this.renderStep3SkippedSection(shell, skippedGroups);
+    this.renderStep3ItemsSection(shell, summary);
 
     const footer = shell.createDiv({ cls: "zz-imp-footer-bar" });
     const status = footer.createDiv({ cls: "zz-imp-footer-status" });
@@ -1320,33 +1257,26 @@ export class ImportWorkspace {
     if (pending > 0) {
       const warn = status.createSpan({ cls: "zz-imp-warn-text" });
       this.icon(warn, "alert-triangle", "zz-icon zz-imp-inline-icon");
-      warn.createSpan({ text: `还有 ${pending} 本书目待确认匹配，确认后方可开始导入` });
-      if (this.state.previewTab !== "books") {
-        this.button(status, "前往书目匹配 →", {
-          cls: "zz-btn-sm",
-          onClick: () => {
-            this.state.previewTab = "books";
-            this.requestRender();
-          }
-        });
-      }
+      warn.createSpan({ text: `还有 ${pending} 本书目待确认匹配` });
     } else if (this.state.previewError) {
       const err = status.createSpan({ cls: "zz-imp-danger-text" });
       this.icon(err, "alert-triangle", "zz-icon zz-imp-inline-icon");
-      err.createSpan({ text: "预览存在错误，请先处理后再确认导入" });
+      err.createSpan({ text: `预览存在错误：${this.state.previewError}` });
     } else if (gate.action === "ledger-only") {
       const ready = status.createSpan();
       this.icon(ready, "check-circle", "zz-icon zz-imp-inline-icon");
       ready.appendText(`无新增摘抄卡片，将写入账本：${describeImportLedgerWork(gate)}`);
     } else if (gate.action === "noop") {
-      const neutral = status.createSpan({ cls: "zz-imp-muted-text" });
-      neutral.textContent = gate.reason ?? "当前没有需要新建的摘抄或需要写入账本的确认结果";
+      status.createSpan({
+        cls: "zz-imp-muted-text",
+        text: gate.reason ?? "当前没有需要新建的摘抄或需要写入账本的确认结果"
+      });
     } else if (gate.action === "blocked") {
       status.createSpan({ cls: "zz-imp-muted-text", text: gate.reason ?? "当前暂不可确认" });
     } else {
       const ready = status.createSpan();
       this.icon(ready, "check-circle", "zz-icon zz-imp-inline-icon");
-      ready.appendText(`将新建 ${summary.newBooksCount} 本书籍、${summary.newCount} 条摘抄卡片（跳过 ${summary.importedCount + summary.ignoredCount + summary.skippedCount} 条）`);
+      ready.appendText(`将新建 ${summary.newBooksCount} 本书籍、${summary.newCount} 条摘抄（跳过 ${skipTotal} 条）`);
       const ledgerWork = describeImportLedgerWork(gate);
       if (ledgerWork) ready.appendText(` · 同时写入账本：${ledgerWork}`);
     }
@@ -1369,208 +1299,389 @@ export class ImportWorkspace {
     if (!gate.allowed && gate.reason) confirmButton.title = gate.reason;
   }
 
-  private renderBookMatching(shell: HTMLElement, summary: ImportPreviewSummary): void {
-    const isApple = this.state.source === "apple";
-    const sourceLabel = isApple ? "APPLE" : "Kindle";
-    const notice = shell.createDiv({ cls: "zz-imp-notice-bar" });
-    this.icon(notice, "shield-check");
-    const noticeBody = notice.createDiv();
-    noticeBody.createEl("strong", { text: "书目匹配原则：" });
-    noticeBody.appendText("账本已记忆映射优先；首次导入唯一命中且作者兼容可预选；多候选或作者冲突必须人工确认；未命中需从「匹配现有书 / 新建书籍 / 跳过此书」三选一，绝不静默新建，绝不创建 Unknown 书籍。");
-
-    const list = shell.createDiv({ cls: "zz-imp-book-list" });
-    if (this.state.groups.length === 0) {
-      list.createDiv({ cls: "zz-imp-panel zz-imp-empty", text: "当前来源没有可匹配的书目。" });
+  private renderStep3SectionHead(
+    section: HTMLElement,
+    options: {
+      title: string;
+      count?: number;
+      unit?: string;
+      format?: "paren" | "plain";
+      meta?: string;
+      trailing?: string;
+      collapsible?: boolean;
+      expanded?: boolean;
+      onToggle?: () => void;
+      controlsId?: string;
+    }
+  ): void {
+    const countUnit = options.unit ?? "本";
+    const titleText = options.count === undefined
+      ? options.title
+      : options.format === "plain"
+        ? `${options.title} ${options.count} ${countUnit}`
+        : `${options.title}（${options.count} ${countUnit}）`;
+    const renderInner = (head: HTMLElement) => {
+      if (options.collapsible) {
+        const chevron = head.createSpan({ cls: "zz-imp-step3-section-chevron" });
+        setIcon(chevron, options.expanded ? "chevron-down" : "chevron-right");
+      }
+      head.createSpan({ cls: "zz-imp-step3-section-title", text: titleText });
+      if (options.meta) head.createSpan({ cls: "zz-imp-step3-section-meta", text: options.meta });
+      if (options.trailing) head.createSpan({ cls: "zz-imp-step3-section-trailing", text: options.trailing });
+    };
+    if (options.collapsible && options.onToggle) {
+      const head = section.createEl("button", {
+        cls: "zz-imp-step3-section-head is-toggle",
+        attr: {
+          type: "button",
+          "aria-expanded": options.expanded ? "true" : "false",
+          ...(options.controlsId ? { "aria-controls": options.controlsId } : {})
+        }
+      });
+      renderInner(head);
+      head.addEventListener("click", options.onToggle);
       return;
     }
-    for (const group of this.state.groups) {
-      const groupItems = this.state.classified.filter((entry) => entry.group?.sourceBookId === group.sourceBookId);
-      const newCount = groupItems.filter((entry) => entry.bucket === "new").length;
-      const isPending = isGroupPending(group);
-      const card = list.createDiv({
-        cls: `zz-imp-book-card${isPending ? " is-pending" : ""}${group.action === "skip" ? " is-skipped" : ""}`
-      });
-      const top = card.createDiv({ cls: "zz-imp-book-top" });
-      const source = top.createDiv({ cls: "zz-imp-book-source" });
-      const sourceTitle = source.createDiv({ cls: "zz-imp-book-source-title" });
-      sourceTitle.createSpan({ text: group.sourceTitle });
-      const originBadge = this.originBadge(group, isPending);
-      this.tagPill(sourceTitle, originBadge.label, originBadge.tone);
-      const meta = source.createDiv({ cls: "zz-imp-book-source-meta" });
-      meta.createSpan({ text: group.sourceAuthor ? `作者：${group.sourceAuthor}` : "作者未提供" });
-      meta.createSpan({ text: "·" });
-      const countSpan = meta.createSpan();
-      countSpan.appendText("含 ");
-      countSpan.createEl("strong", { text: String(newCount) });
-      countSpan.appendText(` 条待新增高亮（共 ${groupItems.length} 条记录）`);
+    const head = section.createDiv({ cls: "zz-imp-step3-section-head" });
+    renderInner(head);
+  }
 
-      const actionSeg = top.createDiv({ cls: "zz-imp-action-seg", attr: { role: "group", "aria-label": "书目处理方式" } });
-      const addAction = (action: "existing" | "new" | "skip", label: string, extraCls = "") => {
-        const btn = actionSeg.createEl("button", {
-          cls: `zz-imp-action-opt${extraCls}${group.action === action ? " is-active" : ""}`,
-          attr: { type: "button" }
-        });
-        btn.textContent = label;
-        btn.addEventListener("click", () => this.setGroupAction(group.sourceBookId, action));
-        return btn;
-      };
-      addAction("existing", "匹配现有书");
-      if (!group.isUnknownMeta) addAction("new", "新建书籍");
-      addAction("skip", "跳过此书", " is-skip");
-
-      const box = card.createDiv({ cls: "zz-imp-book-match-box" });
-      const showExistingBox = group.action === "existing" || (group.matchOrigin === "conflict" && group.action === "pending");
-      if (showExistingBox) {
-        if (group.conflictReason) {
-          box.createDiv({ cls: "zz-imp-book-conflict", text: group.conflictReason });
-        }
-        if (group.candidates.length >= 2) {
-          const grid = box.createDiv({ cls: "zz-imp-candidate-grid" });
-          for (const candidate of group.candidates) {
-            const picked = group.action === "existing" && group.targetBookKey === candidate.bookKey;
-            const candidateBtn = grid.createEl("button", {
-              cls: `zz-imp-candidate-card${picked ? " is-picked" : ""}`,
-              attr: { type: "button" }
-            });
-            candidateBtn.createSpan({ cls: "zz-imp-radio-dot" });
-            const textCol = candidateBtn.createSpan({ cls: "zz-imp-candidate-text" });
-            textCol.createEl("strong", { text: `《${candidate.name}》` });
-            textCol.createSpan({
-              text: `${candidate.author.join(" / ") || "未知作者"} · 已有 ${candidate.excerptCount ?? this.bookByKey(candidate.bookKey)?.excerptCount ?? 0} 条摘抄`
-            });
-            candidateBtn.addEventListener("click", () => {
-              this.updateGroup(group.sourceBookId, (draft) => ({
-                ...draft,
-                action: "existing",
-                targetBookKey: candidate.bookKey,
-                conflictReason: draft.conflictReason
-              }));
-            });
-          }
-        }
-        const selectRow = box.createDiv({ cls: "zz-imp-match-select-row" });
-        selectRow.createSpan({ cls: "zz-imp-match-select-label", text: "匹配到已有书籍：" });
-        const select = selectRow.createEl("select", { cls: "zz-select zz-imp-select" });
-        select.createEl("option", { text: "— 请选择书架中的书籍 —", attr: { value: "" } });
-        for (const book of this.booksCache) {
-          if (!book.bookKey) continue;
-          const option = select.createEl("option", {
-            text: `《${book.name}》${book.author.length > 0 ? `（${book.author.join(" / ")}）` : ""}`,
-            attr: { value: book.bookKey }
-          });
-          if (group.targetBookKey === book.bookKey) option.selected = true;
-        }
-        select.value = group.targetBookKey;
-        select.addEventListener("change", () => {
-          this.updateGroup(group.sourceBookId, (draft) => ({
-            ...draft,
-            action: "existing",
-            targetBookKey: select.value
-          }));
-        });
-      } else if (group.action === "new") {
-        const grid = box.createDiv({ cls: "zz-imp-newbook-grid" });
-        const nameField = this.renderField(grid, "新书书名（将创建 Books/《书名》.md）", "text", group.newBookDraft.name, "输入书名", `import-new-name:${group.sourceBookId}`);
-        this.bindTextInput(nameField, (value) => {
-          this.updateGroup(group.sourceBookId, (draft) => ({
-            ...draft,
-            newBookDraft: { ...draft.newBookDraft, name: value }
-          }));
-        });
-        const authorField = this.renderField(grid, "作者（多位用逗号分隔）", "text", group.newBookDraft.author, "如：埃里克·乔根森", `import-new-author:${group.sourceBookId}`);
-        this.bindTextInput(authorField, (value) => {
-          this.updateGroup(group.sourceBookId, (draft) => ({
-            ...draft,
-            newBookDraft: { ...draft.newBookDraft, author: value }
-          }));
-        });
-        const sourceField = this.renderField(grid, "来源（沿用约定）", "text", sourceLabel, "", `import-new-source:${group.sourceBookId}`);
-        sourceField.readOnly = true;
-        const statusWrap = grid.createDiv({ cls: "zz-imp-field" });
-        statusWrap.createEl("label", { text: "默认状态" });
-        const statusSelect = statusWrap.createEl("select", { cls: "zz-select zz-imp-select" });
-        for (const status of BOOK_STATUS_OPTIONS) {
-          const option = statusSelect.createEl("option", { text: status, attr: { value: status } });
-          if (group.newBookDraft.status === status) option.selected = true;
-        }
-        statusSelect.addEventListener("change", () => {
-          this.updateGroup(group.sourceBookId, (draft) => ({
-            ...draft,
-            newBookDraft: { ...draft.newBookDraft, status: statusSelect.value }
-          }));
-        });
-        box.createDiv({
-          cls: "zz-imp-field-note",
-          text: "按现有 BookService 规则生成 32 位 book_key 与书籍 frontmatter，不新增自定义字段；绝不采用 asset_id 当 book_key。"
-        });
-      } else if (group.action === "skip") {
-        const skipRow = box.createDiv({ cls: "zz-imp-skip-row" });
-        skipRow.createSpan({
-          cls: "zz-imp-skip-text",
-          text: group.isUnknownMeta
-            ? "来源缺少有效书名或 BKLibrary 无对应书目，默认跳过（若确认归属，也可在右上角切为「匹配现有书」手动指定）；绝不创建 Unknown 书。"
-            : "本次将跳过此书的全部高亮条目，不会创建新书。"
-        });
-        if (!group.isUnknownMeta) {
-          const label = skipRow.createEl("label", { cls: "zz-imp-remember-skip" });
-          const checkbox = label.createEl("input", { attr: { type: "checkbox" } });
-          checkbox.checked = group.rememberSkip;
-          label.createSpan({ text: "记住跳过此书" });
-          checkbox.addEventListener("change", () => {
-            this.updateGroup(group.sourceBookId, (draft) => ({
-              ...draft,
-              rememberSkip: checkbox.checked
-            }));
-          });
-        }
+  private renderStep3ConfirmSection(shell: HTMLElement, groups: readonly ImportBookGroup[]): void {
+    const section = shell.createDiv({ cls: "zz-imp-step3-section zz-imp-step3-confirm" });
+    this.renderStep3SectionHead(section, { title: "需要确认", count: groups.length, format: "paren" });
+    const body = section.createDiv({ cls: "zz-imp-step3-section-body" });
+    for (const group of groups) {
+      const row = body.createDiv({ cls: "zz-imp-match-row is-confirm" });
+      const info = row.createDiv({ cls: "zz-imp-match-info" });
+      const titleLine = info.createDiv({ cls: "zz-imp-match-title" });
+      titleLine.createSpan({ cls: "zz-imp-match-source-title", text: group.sourceTitle || "（缺失书名）" });
+      const metaParts = [
+        group.sourceAuthor ? `作者：${group.sourceAuthor}` : "作者未提供",
+        `${this.groupItemCount(group)} 条摘抄`
+      ];
+      if (group.isUnknownMeta) {
+        metaParts.push(group.isOrphan ? "孤儿标注 · 默认跳过，不创建 Unknown 书" : "缺失元数据 · 默认跳过，不创建 Unknown 书");
+      } else if (group.candidates.length > 1) {
+        metaParts.push(`命中 ${group.candidates.length} 本同名/相近书目，请确认归属`);
       } else {
-        box.createDiv({
-          cls: "zz-imp-book-conflict",
-          text: "书架中未找到同名书籍。请在右上角选择「匹配现有书」「新建书籍」或「跳过此书」（绝不静默新建）。"
-        });
+        metaParts.push("请选择匹配现有书、新建或跳过");
+      }
+      info.createDiv({ cls: "zz-imp-match-meta", text: metaParts.join(" · ") });
+
+      const select = row.createEl("select", {
+        cls: "zz-select zz-imp-select zz-imp-match-select",
+        attr: { "aria-label": `处理《${group.sourceTitle || "缺失书名"}》` }
+      });
+      if (group.isUnknownMeta) {
+        if (group.action === "pending" || group.action === "new" || (group.action === "existing" && !group.targetBookKey)) {
+          select.createEl("option", { text: "请选择处理方式…", attr: { value: "" } });
+        } else {
+          const skipOption = select.createEl("option", {
+            text: "跳过（缺失元数据，不建 Unknown 书）",
+            attr: { value: "skip" }
+          });
+          if (group.action === "skip") skipOption.selected = true;
+        }
+        this.appendBookSelectOptions(select, group);
+        select.value = group.action === "skip" ? "skip" : "";
+      } else {
+        select.createEl("option", { text: "请选择处理方式…", attr: { value: "" } });
+        this.appendBookSelectOptions(select, group);
+        select.createEl("option", { text: "新建书籍", attr: { value: "new" } });
+        select.createEl("option", { text: "跳过此书", attr: { value: "skip" } });
+        if (group.action === "existing" && group.targetBookKey) select.value = `book:${group.targetBookKey}`;
+        else if (group.action === "new") select.value = "new";
+        else if (group.action === "skip") select.value = "skip";
+        else select.value = "";
+      }
+      this.bindGroupSelect(select, group);
+    }
+  }
+
+  private renderStep3NewBooksSection(
+    shell: HTMLElement,
+    groups: readonly ImportBookGroup[],
+    sourceLabel: string
+  ): void {
+    const section = shell.createDiv({ cls: "zz-imp-step3-section zz-imp-step3-new" });
+    this.renderStep3SectionHead(section, { title: "将新建书籍", count: groups.length, format: "paren" });
+    const body = section.createDiv({ cls: "zz-imp-step3-section-body" });
+    for (const group of groups) {
+      const row = body.createDiv({ cls: `zz-imp-newbook-row${isGroupPending(group) ? " is-pending" : ""}` });
+      const main = row.createDiv({ cls: "zz-imp-newbook-main" });
+      const fields = main.createDiv({ cls: "zz-imp-newbook-fields" });
+      const nameInput = fields.createEl("input", {
+        cls: "zz-imp-input zz-imp-newbook-name",
+        attr: {
+          type: "text",
+          placeholder: "书名",
+          "aria-label": "新书书名",
+          "data-zz-focus": `import-new-name:${group.sourceBookId}`
+        }
+      });
+      nameInput.value = group.newBookDraft.name;
+      this.bindTextInput(nameInput, (value) => {
+        this.updateGroup(group.sourceBookId, (draft) => ({
+          ...draft,
+          newBookDraft: { ...draft.newBookDraft, name: value }
+        }));
+      });
+      const authorInput = fields.createEl("input", {
+        cls: "zz-imp-input zz-imp-newbook-author",
+        attr: {
+          type: "text",
+          placeholder: "作者（可选，逗号分隔）",
+          "aria-label": "新书作者",
+          "data-zz-focus": `import-new-author:${group.sourceBookId}`
+        }
+      });
+      authorInput.value = group.newBookDraft.author;
+      this.bindTextInput(authorInput, (value) => {
+        this.updateGroup(group.sourceBookId, (draft) => ({
+          ...draft,
+          newBookDraft: { ...draft.newBookDraft, author: value }
+        }));
+      });
+      main.createDiv({
+        cls: "zz-imp-newbook-meta",
+        text: `来源 ${group.newBookDraft.source || sourceLabel} · 默认状态 ${group.newBookDraft.status || this.host.plugin.settings.defaultStatus} · ${this.groupItemCount(group)} 条摘抄`
+      });
+
+      const select = row.createEl("select", {
+        cls: "zz-select zz-imp-select zz-imp-match-select",
+        attr: { "aria-label": `处理《${group.sourceTitle || "未命名书籍"}》` }
+      });
+      const newOption = select.createEl("option", { text: "新建书籍", attr: { value: "new" } });
+      newOption.selected = true;
+      this.appendBookSelectOptions(select, group);
+      select.createEl("option", { text: "跳过此书", attr: { value: "skip" } });
+      select.value = "new";
+      this.bindGroupSelect(select, group);
+    }
+  }
+
+  private renderStep3AutoMatchedSection(shell: HTMLElement, groups: readonly ImportBookGroup[]): void {
+    const expanded = this.state.autoMatchedExpanded;
+    const section = shell.createDiv({ cls: "zz-imp-step3-section zz-imp-step3-auto" });
+    this.renderStep3SectionHead(section, {
+      title: "已自动匹配",
+      count: groups.length,
+      format: "plain",
+      collapsible: true,
+      expanded,
+      controlsId: "zz-imp-step3-auto-body",
+      trailing: expanded ? "收起" : "展开",
+      onToggle: () => {
+        this.state.autoMatchedExpanded = !this.state.autoMatchedExpanded;
+        this.requestRender();
+      }
+    });
+    if (!expanded) return;
+    const body = section.createDiv({ cls: "zz-imp-step3-section-body", attr: { id: "zz-imp-step3-auto-body" } });
+    for (const group of groups) {
+      const row = body.createDiv({ cls: "zz-imp-match-row" });
+      const info = row.createDiv({ cls: "zz-imp-match-info" });
+      const titleLine = info.createDiv({ cls: "zz-imp-match-title" });
+      titleLine.createSpan({ cls: "zz-imp-match-source-title", text: group.sourceTitle || "（缺失书名）" });
+      const arrow = titleLine.createSpan({ cls: "zz-imp-match-arrow" });
+      setIcon(arrow, "arrow-right");
+      titleLine.createSpan({ cls: "zz-imp-match-target-title", text: `《${this.groupTargetName(group)}》` });
+      const hint = group.authorHint || (group.matchOrigin === "ledger" ? "账本已记忆映射" : "");
+      if (hint) info.createDiv({ cls: "zz-imp-match-meta zz-imp-match-hint", text: hint });
+
+      const select = row.createEl("select", {
+        cls: "zz-select zz-imp-select zz-imp-match-select",
+        attr: { "aria-label": `更改《${group.sourceTitle || "缺失书名"}》的书目匹配`, title: "更改匹配" }
+      });
+      this.appendBookSelectOptions(select, group);
+      select.createEl("option", { text: "新建书籍", attr: { value: "new" } });
+      select.createEl("option", { text: "跳过此书", attr: { value: "skip" } });
+      if (group.targetBookKey) select.value = `book:${group.targetBookKey}`;
+      this.bindGroupSelect(select, group);
+    }
+  }
+
+  private renderStep3SkippedSection(shell: HTMLElement, groups: readonly ImportBookGroup[]): void {
+    const expanded = this.state.skippedGroupsExpanded;
+    const section = shell.createDiv({ cls: "zz-imp-step3-section zz-imp-step3-skipped" });
+    this.renderStep3SectionHead(section, {
+      title: "已跳过",
+      count: groups.length,
+      format: "plain",
+      collapsible: true,
+      expanded,
+      controlsId: "zz-imp-step3-skipped-body",
+      trailing: expanded ? "收起" : "展开",
+      onToggle: () => {
+        this.state.skippedGroupsExpanded = !this.state.skippedGroupsExpanded;
+        this.requestRender();
+      }
+    });
+    if (!expanded) return;
+    const body = section.createDiv({ cls: "zz-imp-step3-section-body", attr: { id: "zz-imp-step3-skipped-body" } });
+    for (const group of groups) {
+      const row = body.createDiv({ cls: "zz-imp-match-row" });
+      const info = row.createDiv({ cls: "zz-imp-match-info" });
+      const titleLine = info.createDiv({ cls: "zz-imp-match-title" });
+      titleLine.createSpan({ cls: "zz-imp-match-source-title", text: group.sourceTitle || "（缺失书名）" });
+      titleLine.createSpan({
+        cls: "zz-imp-match-meta",
+        text: group.matchOrigin === "remembered-skip" ? " · 已记住跳过" : " · 跳过"
+      });
+      if (group.sourceAuthor) info.createDiv({ cls: "zz-imp-match-meta", text: `作者：${group.sourceAuthor}` });
+
+      const actions = row.createDiv({ cls: "zz-imp-match-actions" });
+      const remember = actions.createEl("label", { cls: "zz-imp-remember-skip" });
+      const checkbox = remember.createEl("input", { attr: { type: "checkbox" } });
+      checkbox.checked = group.rememberSkip;
+      remember.createSpan({ text: "记住跳过" });
+      checkbox.addEventListener("change", () => {
+        this.updateGroup(group.sourceBookId, (draft) => ({
+          ...draft,
+          rememberSkip: checkbox.checked
+        }));
+      });
+      const select = actions.createEl("select", {
+        cls: "zz-select zz-imp-select zz-imp-match-select",
+        attr: { "aria-label": `更改《${group.sourceTitle || "缺失书名"}》的处理方式` }
+      });
+      const skipOption = select.createEl("option", { text: "保持跳过", attr: { value: "skip" } });
+      skipOption.selected = true;
+      this.appendBookSelectOptions(select, group);
+      select.createEl("option", { text: "新建书籍", attr: { value: "new" } });
+      select.value = "skip";
+      this.bindGroupSelect(select, group);
+    }
+  }
+
+  private renderStep3ItemsSection(shell: HTMLElement, summary: ImportPreviewSummary): void {
+    const expanded = this.state.itemsPreviewExpanded;
+    const skipTotal = summary.importedCount + summary.ignoredCount + summary.skippedCount;
+    const section = shell.createDiv({ cls: "zz-imp-step3-section zz-imp-step3-items" });
+    this.renderStep3SectionHead(section, {
+      title: "摘抄条目预览",
+      meta: `将新增 ${summary.newCount} 条 · 跳过 ${skipTotal} 条`,
+      trailing: expanded ? "收起明细" : "查看明细",
+      collapsible: true,
+      expanded,
+      controlsId: "zz-imp-step3-items-body",
+      onToggle: () => {
+        this.state.itemsPreviewExpanded = !this.state.itemsPreviewExpanded;
+        this.requestRender();
+      }
+    });
+    if (!expanded) return;
+    const body = section.createDiv({ cls: "zz-imp-step3-items-body", attr: { id: "zz-imp-step3-items-body" } });
+    this.renderStep3ItemsBody(body, summary);
+  }
+
+  private renderStep3ItemsBody(parent: HTMLElement, summary: ImportPreviewSummary): void {
+    const parseResult = this.state.parseResult;
+    if (!parseResult) return;
+    const filtersRow = parent.createDiv({ cls: "zz-imp-filter-pills" });
+    const filters: { key: ItemFilter; label: string; count: number }[] = [
+      { key: "all", label: "全部", count: this.state.classified.length + parseResult.skippedRecords.length },
+      { key: "new", label: "预计新增", count: summary.newCount },
+      { key: "imported", label: "已导入跳过", count: summary.importedCount },
+      { key: "ignored", label: "已删除忽略", count: summary.ignoredCount },
+      { key: "skipped", label: "异常/非范围跳过", count: summary.skippedCount }
+    ];
+    for (const filter of filters) {
+      const pill = filtersRow.createEl("button", {
+        cls: `zz-imp-filter-pill${this.state.itemFilter === filter.key ? " is-active" : ""}`,
+        attr: { type: "button" }
+      });
+      pill.createSpan({ text: filter.label });
+      pill.createSpan({ cls: "zz-imp-pill-count", text: String(filter.count) });
+      pill.addEventListener("click", () => {
+        this.state.itemFilter = filter.key;
+        this.requestRender();
+      });
+    }
+
+    const list = parent.createDiv({ cls: "zz-imp-item-list" });
+    const showItems = this.state.itemFilter === "all" || this.state.itemFilter !== "skipped";
+    const items = showItems
+      ? this.state.classified.filter((entry) => this.state.itemFilter === "all" || entry.bucket === this.state.itemFilter)
+      : [];
+    const showSkipped = this.state.itemFilter === "all" || this.state.itemFilter === "skipped";
+    const skippedRecords: ImportSkippedRecord[] = showSkipped ? parseResult.skippedRecords : [];
+    const skippedItems = this.state.itemFilter === "skipped"
+      ? this.state.classified.filter((entry) => entry.bucket === "skipped")
+      : [];
+
+    if (items.length === 0 && skippedRecords.length === 0 && skippedItems.length === 0) {
+      list.createDiv({ cls: "zz-imp-panel zz-imp-empty", text: "当前筛选分类下暂无记录" });
+      return;
+    }
+    for (const entry of items) this.renderItemCard(list, entry);
+    for (const entry of skippedItems) this.renderItemCard(list, entry);
+    for (const record of skippedRecords) this.renderSkippedRecordCard(list, record);
+  }
+
+  private appendBookSelectOptions(select: HTMLSelectElement, group: ImportBookGroup): void {
+    const seen = new Set<string>();
+    const addOption = (parent: HTMLElement, bookKey: string, name: string, authors: readonly string[]) => {
+      if (!bookKey || seen.has(bookKey)) return;
+      seen.add(bookKey);
+      const option = parent.createEl("option", {
+        text: `《${name}》${authors.length > 0 ? `（${authors.join(" / ")}）` : ""}`,
+        attr: { value: `book:${bookKey}` }
+      });
+      if (group.action === "existing" && group.targetBookKey === bookKey) option.selected = true;
+    };
+    if (group.candidates.length > 0) {
+      const groupEl = select.createEl("optgroup", {
+        attr: { label: group.candidates.length > 1 ? "候选书目" : "匹配现有书" }
+      });
+      for (const candidate of group.candidates) {
+        addOption(groupEl, candidate.bookKey, candidate.name, candidate.author);
       }
     }
-    // 提示当前待确认总数（用于在读屏/无障碍场景下也能感知）
-    if (summary.pendingBooks > 0) {
-      const alert = shell.createDiv({ cls: "zz-imp-notice-bar is-warn" });
-      this.icon(alert, "alert-triangle");
-      alert.createDiv({
-        text: `还有 ${summary.pendingBooks} 本书目待确认匹配，确认后方可开始导入。`
+    const others = this.booksCache.filter((book) => book.bookKey && !seen.has(book.bookKey));
+    if (others.length > 0) {
+      const groupEl = select.createEl("optgroup", {
+        attr: { label: group.candidates.length > 0 ? "其他现有书籍" : "匹配现有书" }
       });
+      for (const book of others) addOption(groupEl, book.bookKey, book.name, book.author);
+    }
+    if (group.action === "existing" && group.targetBookKey && !seen.has(group.targetBookKey)) {
+      addOption(select, group.targetBookKey, this.groupTargetName(group), []);
     }
   }
 
-  private originBadge(group: ImportBookGroup, isPending: boolean): { label: string; tone: "" | "is-ok" | "is-warn" | "is-danger" | "is-info" } {
-    if (group.matchOrigin === "ledger" && group.action === "existing") return { label: "已关联 · 账本记忆", tone: "is-ok" };
-    if (group.matchOrigin === "unique" && group.action === "existing") return { label: "唯一命中 · 已预选现有书", tone: "is-ok" };
-    if (group.matchOrigin === "conflict") {
-      return { label: isPending ? "待确认 · 多候选/元数据需确认" : "已人工确认", tone: isPending ? "is-warn" : "is-ok" };
-    }
-    if (group.matchOrigin === "unknown") return { label: "缺失书名 · 禁止建 Unknown 书", tone: "is-danger" };
-    if (group.matchOrigin === "orphan") return { label: "未匹配书目（孤儿）· 禁止建 Unknown 书", tone: "is-danger" };
-    if (group.matchOrigin === "remembered-skip" && group.action === "skip") return { label: "已记住跳过此书", tone: "is-info" };
-    if (isPending) return { label: "待确认 · 书架未命中（三选一）", tone: "is-warn" };
-    if (group.action === "new") return { label: "将新建书籍", tone: "is-info" };
-    if (group.action === "skip") return { label: "已选择跳过", tone: "is-info" };
-    return { label: "已手动匹配", tone: "is-info" };
-  }
-
-  private renderField(
-    parent: HTMLElement,
-    label: string,
-    type: string,
-    value: string,
-    placeholder: string,
-    focusKey: string
-  ): HTMLInputElement {
-    const field = parent.createDiv({ cls: "zz-imp-field" });
-    field.createEl("label", { text: label });
-    const input = field.createEl("input", {
-      cls: "zz-imp-input",
-      attr: { type, placeholder, "data-zz-focus": focusKey }
+  private bindGroupSelect(select: HTMLSelectElement, group: ImportBookGroup): void {
+    select.addEventListener("change", () => {
+      const value = select.value;
+      if (value === "skip") {
+        this.setGroupAction(group.sourceBookId, "skip");
+        return;
+      }
+      if (value === "new") {
+        this.setGroupAction(group.sourceBookId, "new");
+        return;
+      }
+      if (value.startsWith("book:")) {
+        const bookKey = value.slice(5);
+        if (!bookKey) return;
+        this.updateGroup(group.sourceBookId, (draft) => ({
+          ...draft,
+          action: "existing",
+          targetBookKey: bookKey,
+          conflictReason: undefined,
+          authorHint: undefined
+        }));
+      }
     });
-    input.value = value;
-    return input;
+  }
+
+  private groupItemCount(group: ImportBookGroup): number {
+    return this.state.classified.filter((entry) => entry.group?.sourceBookId === group.sourceBookId).length;
+  }
+
+  private groupTargetName(group: ImportBookGroup): string {
+    const candidate = group.candidates.find((entry) => entry.bookKey === group.targetBookKey);
+    return candidate?.name ?? this.bookByKey(group.targetBookKey)?.name ?? group.targetBookKey;
   }
 
   private updateGroup(
@@ -1614,72 +1725,13 @@ export class ImportWorkspace {
     });
   }
 
-  private renderItemsPreview(shell: HTMLElement, summary: ImportPreviewSummary): void {
-    const parseResult = this.state.parseResult;
-    if (!parseResult) return;
-    if (summary.pendingBooks > 0) {
-      const alert = shell.createDiv({ cls: "zz-imp-notice-bar is-warn zz-imp-pending-alert" });
-      this.icon(alert, "alert-triangle");
-      const textWrap = alert.createDiv();
-      textWrap.appendText("有 ");
-      textWrap.createEl("strong", { text: `${summary.pendingBooks} 本书目` });
-      textWrap.appendText("存在多候选或未命中书架，需确认匹配或新建方式后才能开始导入。");
-      this.button(alert, "前往书目匹配确认", {
-        icon: "arrow-right",
-        cls: "zz-btn-sm",
-        onClick: () => {
-          this.state.previewTab = "books";
-          this.requestRender();
-        }
-      });
-    }
-
-    const filtersRow = shell.createDiv({ cls: "zz-imp-filter-pills" });
-    const filters: { key: ItemFilter; label: string; count: number }[] = [
-      { key: "all", label: "全部", count: this.state.classified.length + parseResult.skippedRecords.length },
-      { key: "new", label: "预计新增", count: summary.newCount },
-      { key: "imported", label: "已导入跳过", count: summary.importedCount },
-      { key: "ignored", label: "已删除忽略", count: summary.ignoredCount },
-      { key: "skipped", label: "异常/非范围跳过", count: summary.skippedCount }
-    ];
-    for (const filter of filters) {
-      const pill = filtersRow.createEl("button", {
-        cls: `zz-imp-filter-pill${this.state.itemFilter === filter.key ? " is-active" : ""}`,
-        attr: { type: "button" }
-      });
-      pill.createSpan({ text: filter.label });
-      pill.createSpan({ cls: "zz-imp-pill-count", text: String(filter.count) });
-      pill.addEventListener("click", () => {
-        this.state.itemFilter = filter.key;
-        this.requestRender();
-      });
-    }
-
-    const list = shell.createDiv({ cls: "zz-imp-item-list" });
-    const showItems = this.state.itemFilter === "all" || this.state.itemFilter !== "skipped";
-    const items = showItems
-      ? this.state.classified.filter((entry) => this.state.itemFilter === "all" || entry.bucket === this.state.itemFilter)
-      : [];
-    const showSkipped = this.state.itemFilter === "all" || this.state.itemFilter === "skipped";
-    const skippedRecords: ImportSkippedRecord[] = showSkipped ? parseResult.skippedRecords : [];
-    const skippedItems = this.state.itemFilter === "skipped"
-      ? this.state.classified.filter((entry) => entry.bucket === "skipped")
-      : [];
-
-    if (items.length === 0 && skippedRecords.length === 0 && skippedItems.length === 0) {
-      list.createDiv({ cls: "zz-imp-panel zz-imp-empty", text: "当前筛选分类下暂无记录" });
-      return;
-    }
-    for (const entry of items) this.renderItemCard(list, entry);
-    for (const entry of skippedItems) this.renderItemCard(list, entry);
-    for (const record of skippedRecords) this.renderSkippedRecordCard(list, record);
-  }
-
   private targetBookLabel(group: ImportBookGroup | undefined): string {
     if (!group) return "未匹配书目";
     if (group.action === "existing") {
       const book = this.bookByKey(group.targetBookKey);
-      return book ? `《${book.name}》` : "请选择现有书籍";
+      const candidate = group.candidates.find((entry) => entry.bookKey === group.targetBookKey);
+      const name = book?.name ?? candidate?.name;
+      return name ? `《${name}》` : "请选择现有书籍";
     }
     if (group.action === "new") {
       const name = group.newBookDraft.name.trim() || group.sourceTitle;

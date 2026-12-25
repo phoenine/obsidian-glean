@@ -1,7 +1,9 @@
 /**
  * 高亮导入的书目匹配（纯逻辑）：
- * 优先级 = 账本映射 → 首次候选匹配（唯一命中且作者兼容才预选）→ 未命中三选一。
- * 绝不静默新建书籍、绝不创建 Unknown 书、不采用 asset_id 当 book_key。
+ * 优先级 = 账本映射 → 记住跳过 → 元数据缺失/孤儿默认跳过 → 首次候选匹配。
+ * 书名归一唯一命中即自动匹配现有书（作者写法差异/缺失仅轻量提示，不阻塞）；
+ * 多候选同名必须人工确认；未命中且书名/作者可识别默认显式列入「将新建书籍」；
+ * 绝不创建 Unknown 书、不静默新建、不采用 asset_id 当 book_key。
  */
 import type {
   ImportBookGroup,
@@ -152,26 +154,19 @@ export function buildImportBookGroups(params: BuildBookGroupsParams): ImportBook
     const { candidates } = findBookCandidates(rawBook.sourceTitle, books);
     if (candidates.length === 1) {
       const compatibility = compareAuthors(rawBook.sourceAuthor, candidates[0].author);
-      if (compatibility === "compatible") {
-        groups.push({
-          ...base,
-          matchOrigin: "unique",
-          candidates: candidates.map(toCandidate),
-          action: "existing",
-          targetBookKey: candidates[0].bookKey
-        });
-      } else {
-        groups.push({
-          ...base,
-          matchOrigin: "conflict",
-          candidates: candidates.map(toCandidate),
-          action: "pending",
-          targetBookKey: "",
-          conflictReason: compatibility === "conflict"
-            ? "作者信息与书架书目不一致，请人工确认归属"
-            : "来源或书架作者元数据缺失，请人工确认归属"
-        });
-      }
+      const authorHint = compatibility === "compatible"
+        ? undefined
+        : compatibility === "missing"
+          ? "来源或书架作者信息缺失（已按唯一书名自动匹配，可更改）"
+          : "作者写法/译名与书架不一致（已按唯一书名自动匹配，可更改）";
+      groups.push({
+        ...base,
+        matchOrigin: "unique",
+        candidates: candidates.map(toCandidate),
+        action: "existing",
+        targetBookKey: candidates[0].bookKey,
+        authorHint
+      });
       continue;
     }
     if (candidates.length >= 2) {
@@ -186,12 +181,12 @@ export function buildImportBookGroups(params: BuildBookGroupsParams): ImportBook
       continue;
     }
 
-    // 5. 未命中：必须由用户三选一，默认待确认（绝不静默新建）
+    // 5. 未命中且书名/作者可识别：显式列入「将新建书籍」（用户可改为匹配现有书/跳过）
     groups.push({
       ...base,
       matchOrigin: "unmatched",
       candidates: [],
-      action: "pending",
+      action: "new",
       targetBookKey: ""
     });
   }

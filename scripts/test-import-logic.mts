@@ -130,6 +130,9 @@ check("作者集合兼容：英文中间名缩写", authorKeys("David D. Burns")
 check("Unknown 作者视为缺失", compareAuthors("Unknown", ["David Burns"]) === "missing");
 check("书作者缺失视为缺失", compareAuthors("周岭", []) === "missing");
 check("作者冲突", compareAuthors("周岭", ["埃里克·乔根森"]) === "conflict");
+check("作者括号内容（英文原名/译名/国籍/译者）归一", normalizeAuthorName("埃里克·乔根森（Eric Jorgenson）") === normalizeAuthorName("埃里克·乔根森") && normalizeAuthorName("周岭（著）") === normalizeAuthorName("周岭"));
+check("作者兼容：英文括号/译名", compareAuthors("埃里克·乔根森 (Eric Jorgenson)", ["埃里克·乔根森"]) === "compatible" && compareAuthors("周岭 著", ["周岭"]) === "compatible");
+check("作者兼容：英文中间名/子集包含", compareAuthors("David Burns", ["David D. Burns (MD)"]) === "compatible" && compareAuthors("吉姆·洛尔", ["吉姆·洛尔", "托尼·施瓦茨"]) === "compatible");
 check("正文归一化 NFKC/空白/引号/大小写", normalizeQuoteForMatch("  “Hello”\u00A0 WORLD\n测试 ") === '"hello" world 测试');
 check("相似度：包含关系视为高相似", quoteSimilarity("这是一个很长的句子用于测试重叠合并高亮内容", "这是一个很长的句子用于测试重叠合并高亮内容并补充") === 1);
 check("包含判定", quoteContains("abc def 中文", "ABC DEF 中文补充"));
@@ -139,7 +142,7 @@ check("稳定哈希确定性", stableHash("abc") === stableHash("abc") && stable
 /* =====================================================================
    2. 书目匹配（含《纳瓦尔宝典》回归）
    ===================================================================== */
-console.log("书目匹配：账本映射 → 候选匹配 → 三选一（绝不静默新建）");
+console.log("书目匹配：账本映射 → 唯一书名自动匹配 → 多候选待确认 / 未命中显式新建");
 const navalBooks: MatchBook[] = [
   { bookKey: "naval-key", name: "纳瓦尔宝典", author: ["埃里克·乔根森"], excerptCount: 3 },
   { bookKey: "other-key", name: "精力管理", author: ["吉姆·洛尔"] }
@@ -208,7 +211,14 @@ const authorConflictGroup = buildImportBookGroups({
   ledger: emptyLedger,
   defaultStatus: "在读"
 })[0];
-check("作者冲突必须人工确认（待确认，不预选）", authorConflictGroup.action === "pending" && authorConflictGroup.matchOrigin === "conflict" && authorConflictGroup.targetBookKey === "" && /作者/.test(authorConflictGroup.conflictReason ?? ""));
+check(
+  "作者写法不一致但书名唯一命中：自动匹配现有书，仅轻量提示不阻塞",
+  authorConflictGroup.action === "existing"
+    && authorConflictGroup.matchOrigin === "unique"
+    && authorConflictGroup.targetBookKey === "fg"
+    && countPendingBooks([authorConflictGroup]) === 0
+    && Boolean(authorConflictGroup.authorHint)
+);
 
 const missingAuthorGroup = buildImportBookGroups({
   source: "kindle",
@@ -217,7 +227,29 @@ const missingAuthorGroup = buildImportBookGroups({
   ledger: emptyLedger,
   defaultStatus: "在读"
 })[0];
-check("作者元数据缺失必须人工确认", missingAuthorGroup.action === "pending" && /缺失/.test(missingAuthorGroup.conflictReason ?? ""));
+check(
+  "作者元数据缺失但书名唯一命中：自动匹配现有书，仅轻量提示不阻塞",
+  missingAuthorGroup.action === "existing"
+    && missingAuthorGroup.matchOrigin === "unique"
+    && missingAuthorGroup.targetBookKey === "fg"
+    && countPendingBooks([missingAuthorGroup]) === 0
+    && /缺失/.test(missingAuthorGroup.authorHint ?? "")
+);
+const translatedAuthorGroup = buildImportBookGroups({
+  source: "apple",
+  rawBooks: [{ sourceBookId: "kb-translated", source: "apple", sourceTitle: "Feeling Great", sourceAuthor: "大卫·伯恩斯（David D. Burns）", isUnknownMeta: false }],
+  books: [{ bookKey: "fg", name: "Feeling Great", author: ["David Burns"] }],
+  ledger: emptyLedger,
+  defaultStatus: "在读"
+})[0];
+check(
+  "作者带英文括号/译名差异仍按唯一书名自动匹配（不强制人工确认）",
+  translatedAuthorGroup.action === "existing"
+    && translatedAuthorGroup.matchOrigin === "unique"
+    && translatedAuthorGroup.targetBookKey === "fg"
+    && countPendingBooks([translatedAuthorGroup]) === 0
+    && Boolean(translatedAuthorGroup.authorHint)
+);
 
 const unmatchedGroup = buildImportBookGroups({
   source: "kindle",
@@ -226,8 +258,17 @@ const unmatchedGroup = buildImportBookGroups({
   ledger: emptyLedger,
   defaultStatus: "在读"
 })[0];
-check("未命中默认待确认，绝不静默新建", unmatchedGroup.action === "pending" && unmatchedGroup.matchOrigin === "unmatched" && unmatchedGroup.targetBookKey === "");
-check("未命中不会自动产生 action=new", buildImportBookGroups({
+check(
+  "未命中且书名/作者可识别：显式列入将新建书籍（待确认 0，非静默新建）",
+  unmatchedGroup.action === "new"
+    && unmatchedGroup.matchOrigin === "unmatched"
+    && unmatchedGroup.targetBookKey === ""
+    && countPendingBooks([unmatchedGroup]) === 0
+    && unmatchedGroup.newBookDraft.name === "不存在的书"
+    && unmatchedGroup.newBookDraft.author === "某作者"
+    && unmatchedGroup.newBookDraft.source === "Kindle"
+);
+const unmatchedGroups = buildImportBookGroups({
   source: "kindle",
   rawBooks: [
     { sourceBookId: "kb5", source: "kindle", sourceTitle: "未命中甲", sourceAuthor: "甲", isUnknownMeta: false },
@@ -236,7 +277,13 @@ check("未命中不会自动产生 action=new", buildImportBookGroups({
   books: navalBooks,
   ledger: emptyLedger,
   defaultStatus: "在读"
-}).every((group) => group.action !== "new"));
+});
+check(
+  "未命中书目全部进入将新建清单且不产生待确认阻塞",
+  unmatchedGroups.length === 2
+    && unmatchedGroups.every((group) => group.action === "new" && group.matchOrigin === "unmatched")
+    && countPendingBooks(unmatchedGroups) === 0
+);
 
 const mappedLedger: ImportState = {
   ...emptyImportState(),

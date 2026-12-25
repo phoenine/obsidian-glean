@@ -135,6 +135,8 @@ export interface ImportBookGroup {
   targetBookKey: string;
   rememberSkip: boolean;
   conflictReason?: string;
+  /** 唯一书名自动匹配时对作者写法差异/缺失的轻量提示（不阻塞确认）。 */
+  authorHint?: string;
   newBookDraft: ImportNewBookDraft;
   /** 批量执行/重试期间记录已创建或复用的新书，避免重复建书。 */
   createdBookKey?: string;

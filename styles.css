@@ -7378,6 +7378,389 @@
 }
 
 /* =====================================================================
+   P3 Step 3（简化版）：紧凑摘要 + 分区书目行 + 默认折叠已匹配/条目预览
+   ===================================================================== */
+
+.zz-imp-step3-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.zz-imp-step3-source {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--zz-muted);
+  min-width: 0;
+}
+
+.zz-imp-step3-source svg {
+  width: 14px;
+  height: 14px;
+  color: var(--zz-accent);
+  flex: 0 0 auto;
+}
+
+.zz-imp-step3-source-main {
+  color: var(--zz-accent);
+  font-weight: 650;
+}
+
+.zz-imp-step3-source-meta {
+  overflow-wrap: anywhere;
+}
+
+.zz-imp-step3-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  flex-wrap: wrap;
+  background: var(--zz-surface);
+  border: 1px solid var(--zz-border-soft);
+  border-radius: var(--zz-radius-sm);
+  padding: 10px 13px;
+}
+
+.zz-imp-step3-stats {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  color: var(--zz-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.zz-imp-step3-stat strong {
+  color: var(--zz-text);
+  font-size: 13.5px;
+  font-weight: 700;
+}
+
+.zz-imp-step3-stat.is-accent strong {
+  color: var(--zz-accent);
+}
+
+.zz-imp-step3-stat.is-muted strong {
+  color: var(--zz-muted);
+}
+
+.zz-imp-step3-sep {
+  color: var(--zz-muted);
+}
+
+.zz-imp-step3-breakdown {
+  font-size: 11.5px;
+  color: var(--zz-muted);
+}
+
+.zz-imp-step3-breakdown summary {
+  cursor: pointer;
+  color: var(--zz-text-secondary);
+  font-weight: 550;
+  user-select: none;
+}
+
+.zz-imp-step3-breakdown-body {
+  display: flex;
+  gap: 6px 12px;
+  flex-wrap: wrap;
+  padding-top: 6px;
+  line-height: 1.5;
+}
+
+.zz-imp-step3-section {
+  background: var(--zz-surface);
+  border: 1px solid var(--zz-border-soft);
+  border-radius: var(--zz-radius-sm);
+  overflow: hidden;
+}
+
+.zz-imp-step3-confirm {
+  border-color: var(--zz-warn-border);
+  background: color-mix(in srgb, var(--zz-warn-softer) 60%, var(--zz-surface));
+}
+
+.zz-imp-step3-confirm .zz-imp-step3-section-title {
+  color: var(--zz-warn);
+}
+
+.zz-imp-step3-section-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 13px;
+  min-width: 0;
+}
+
+.zz-workspace .zz-imp-step3-section-head.is-toggle {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  color: var(--zz-text);
+  cursor: pointer;
+  display: flex;
+  gap: 7px;
+  height: auto;
+  padding: 9px 13px;
+  text-align: left;
+  width: 100%;
+}
+
+.zz-workspace .zz-imp-step3-section-head.is-toggle:hover {
+  background: var(--zz-surface-card);
+  color: var(--zz-text);
+}
+
+.zz-imp-step3-section-chevron {
+  display: inline-flex;
+  align-items: center;
+  color: var(--zz-muted);
+  flex: 0 0 auto;
+}
+
+.zz-imp-step3-section-chevron svg {
+  width: 14px;
+  height: 14px;
+}
+
+.zz-imp-step3-section-title {
+  color: var(--zz-text);
+  font-size: 12.5px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.zz-imp-step3-section-meta {
+  color: var(--zz-muted);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+
+.zz-imp-step3-section-trailing {
+  color: var(--zz-accent);
+  font-size: 11.5px;
+  font-weight: 600;
+  margin-left: auto;
+  white-space: nowrap;
+}
+
+.zz-imp-step3-section-body {
+  border-top: 1px solid var(--zz-border-soft);
+  display: flex;
+  flex-direction: column;
+  padding: 2px 13px 5px;
+}
+
+.zz-imp-match-row {
+  align-items: center;
+  border-bottom: 1px dashed var(--zz-divider);
+  display: flex;
+  gap: 10px;
+  justify-content: space-between;
+  padding: 8px 0;
+  flex-wrap: wrap;
+}
+
+.zz-imp-match-row:last-child {
+  border-bottom: 0;
+}
+
+.zz-imp-match-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.zz-imp-match-title {
+  align-items: center;
+  color: var(--zz-text);
+  display: flex;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  font-weight: 600;
+  gap: 5px;
+  line-height: 1.45;
+}
+
+.zz-imp-match-source-title,
+.zz-imp-match-target-title {
+  overflow-wrap: anywhere;
+}
+
+.zz-imp-match-target-title {
+  color: var(--zz-accent);
+  font-weight: 650;
+}
+
+.zz-imp-match-arrow {
+  color: var(--zz-muted);
+  display: inline-flex;
+}
+
+.zz-imp-match-arrow svg {
+  height: 12px;
+  width: 12px;
+}
+
+.zz-imp-match-meta {
+  color: var(--zz-muted);
+  font-size: 11.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.zz-imp-match-hint {
+  color: var(--zz-text-secondary);
+}
+
+.zz-imp-match-actions {
+  align-items: center;
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.zz-imp-match-select {
+  flex: 0 0 auto;
+  font-size: 12px;
+  max-width: 260px;
+  min-width: 150px;
+}
+
+.zz-imp-remember-skip {
+  align-items: center;
+  color: var(--zz-muted);
+  cursor: pointer;
+  display: inline-flex;
+  font-size: 11.5px;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.zz-imp-newbook-row {
+  align-items: center;
+  border-bottom: 1px dashed var(--zz-divider);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 9px 0;
+}
+
+.zz-imp-newbook-row:last-child {
+  border-bottom: 0;
+}
+
+.zz-imp-newbook-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 200px;
+}
+
+.zz-imp-newbook-fields {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.zz-imp-newbook-fields .zz-imp-input {
+  flex: 1 1 150px;
+  font-size: 12.5px;
+  height: 31px;
+  min-width: 0;
+}
+
+.zz-imp-newbook-fields .zz-imp-newbook-name {
+  flex: 1.3 1 180px;
+  font-weight: 600;
+}
+
+.zz-imp-newbook-row.is-pending .zz-imp-newbook-name {
+  border-color: var(--zz-warn);
+}
+
+.zz-imp-newbook-meta {
+  color: var(--zz-muted);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.zz-imp-step3-items-body {
+  border-top: 1px solid var(--zz-border-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 13px 12px;
+}
+
+@container zz (max-width: 939px) {
+  .zz-imp-step3-breakdown {
+    margin-left: 0;
+  }
+
+  .zz-imp-match-row,
+  .zz-imp-newbook-row {
+    align-items: stretch;
+  }
+
+  .zz-imp-match-select,
+  .zz-imp-newbook-row .zz-imp-match-select {
+    flex: 1 1 100%;
+    max-width: none;
+    width: 100%;
+  }
+
+  .zz-imp-match-actions {
+    flex: 1 1 100%;
+  }
+
+  .zz-imp-match-actions .zz-imp-match-select {
+    flex: 1 1 180px;
+  }
+}
+
+@container zz (max-width: 619px) {
+  .zz-imp-step3-stats {
+    gap: 5px;
+    font-size: 12px;
+  }
+
+  .zz-imp-step3-summary {
+    padding: 9px 11px;
+  }
+
+  .zz-imp-step3-section-head,
+  .zz-workspace .zz-imp-step3-section-head.is-toggle {
+    padding: 8px 11px;
+    flex-wrap: wrap;
+  }
+
+  .zz-imp-step3-section-body {
+    padding: 2px 11px 5px;
+  }
+
+  .zz-imp-newbook-fields .zz-imp-input {
+    flex: 1 1 100%;
+  }
+
+  .zz-imp-step3-items-body {
+    padding: 9px 11px 11px;
+  }
+}
+
+/* =====================================================================
    P3 Apple Books Step 2（简化版）：模式按钮 + 单一共享校验结果
    ===================================================================== */
 

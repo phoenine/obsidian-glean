@@ -194,23 +194,21 @@ console.log("Kindle 端到端：导入 / 重试 / 本地编辑 / 删除不复活
   const navalGroup = preview1.groups.find((group) => group.sourceTitle === "纳瓦尔宝典")!;
   const newGroup = preview1.groups.find((group) => group.sourceTitle === "全新书籍")!;
   check("Kindle 现有书唯一命中预选", navalGroup.action === "existing" && navalGroup.targetBookKey === "NAVALKEY" && navalGroup.matchOrigin === "unique");
-  check("Kindle 未命中书默认待确认（不静默新建）", newGroup.action === "pending" && newGroup.matchOrigin === "unmatched");
-  eq("未解决待确认书目时待确认计数", preview1.summary.pendingBooks, 1);
-  eq("预览新增计数（未确认书目下的条目计入预计新增）", preview1.summary.newCount, 3);
-
-  // 模拟用户在 UI 选择「新建书籍」并填写书名/作者/状态
-  const groups: ImportBookGroup[] = preview1.groups.map((group) =>
-    group.sourceBookId === newGroup.sourceBookId
-      ? {
-          ...group,
-          action: "new" as const,
-          newBookDraft: { ...group.newBookDraft, name: "全新书籍", author: "新作者", source: "Kindle", status: "在读" }
-        }
-      : group
+  check(
+    "Kindle 未命中书默认显式列入将新建书籍（非待确认）",
+    newGroup.action === "new"
+      && newGroup.matchOrigin === "unmatched"
+      && newGroup.newBookDraft.name === "全新书籍"
+      && newGroup.newBookDraft.author === "新作者"
+      && newGroup.newBookDraft.source === "Kindle"
   );
+  eq("未命中书待确认计数为 0、将新建书籍 1 本", [preview1.summary.pendingBooks, preview1.summary.newBooksCount], [0, 1]);
+  eq("预览新增计数（未命中书默认新建并计入预计新增）", preview1.summary.newCount, 3);
+
+  const groups: ImportBookGroup[] = preview1.groups;
   const preview2 = env.service.buildPreviewWithGroups(parseResult, groups);
-  eq("解决书目匹配后待确认归零", preview2.summary.pendingBooks, 0);
-  eq("解决书目匹配后预计新建 1 本书、3 条摘抄", [preview2.summary.newBooksCount, preview2.summary.newCount], [1, 3]);
+  eq("默认新建清单待确认计数为 0", preview2.summary.pendingBooks, 0);
+  eq("默认新建清单预计新建 1 本书、3 条摘抄", [preview2.summary.newBooksCount, preview2.summary.newCount], [1, 3]);
   const importGate = evaluateImportConfirmation({
     summary: preview2.summary,
     classified: preview2.classified,
@@ -332,6 +330,41 @@ console.log("Kindle 端到端：导入 / 重试 / 本地编辑 / 删除不复活
   env.app.vault.removeFile(newCardTwo.path);
   const previewReconcile = await env.service.prepareImport(parseResult);
   check("显式导入对账：路径缺失的 active 移入 ignored（vault-delete）", previewReconcile.summary.ignoredCount >= 2 && env.service.getLedgerState().ignored.some((entry) => entry.bookName === "全新书籍" && entry.reason === "vault-delete"));
+}
+
+/* =====================================================================
+   1.5 作者译名差异但书名唯一命中：自动匹配现有书，不阻塞确认
+   ===================================================================== */
+console.log("书目匹配容错：作者译名差异 + 唯一书名自动匹配不阻塞");
+{
+  const env = makeEnv({
+    "Books/《Feeling Great》.md": bookNote({ name: "Feeling Great", key: "FGKEY", author: "David D. Burns" })
+  });
+  await env.service.init();
+  const text = [
+    "Feeling Great (大卫·伯恩斯)",
+    "- 您在位置 #1-2的标注 | 添加于 2024年2月1日 上午8:00:00",
+    "作者译名不同但书名唯一命中的摘抄",
+    "=========="
+  ].join("\n");
+  const parseResult = env.service.parseKindleFile("author-fault.txt", new TextEncoder().encode(text));
+  const preview = await env.service.prepareImport(parseResult);
+  const group = preview.groups[0];
+  check(
+    "作者译名差异但书名唯一命中自动匹配现有书（不强制人工确认）",
+    group.action === "existing"
+      && group.matchOrigin === "unique"
+      && group.targetBookKey === "FGKEY"
+      && preview.summary.pendingBooks === 0
+      && Boolean(group.authorHint)
+  );
+  const gate = evaluateImportConfirmation({
+    summary: preview.summary,
+    classified: preview.classified,
+    groups: preview.groups,
+    ledger: env.service.getLedgerState()
+  });
+  check("作者差异自动匹配后确认门闩可用", gate.allowed && gate.action === "import" && gate.label === "确认并开始导入（1 条）");
 }
 
 /* =====================================================================
@@ -554,12 +587,15 @@ console.log("确认门闩与账本写入（P1 回归）：baseline-only / 本地
   );
 
   // ④ 有待确认书目时门闩仍禁用，服务层仍拒绝执行
-  const pendingEnv = makeEnv({});
+  const pendingEnv = makeEnv({
+    "Books/《分心不是我的错》.md": bookNote({ name: "分心不是我的错", key: "PENDKEY1", author: "作者甲" }),
+    "Books/《分心的孩子这样教》.md": bookNote({ name: "分心的孩子这样教", key: "PENDKEY2", author: "作者乙" })
+  });
   await pendingEnv.service.init();
   const pendingText = [
-    "待确认之书 (待确认作者)",
+    "分心 (作者甲)",
     "- 您在位置 #1-2的标注 | 添加于 2024年6月3日 上午9:00:00",
-    "待确认书的摘抄",
+    "多候选待确认摘抄",
     "=========="
   ].join("\n");
   const pendingParse = pendingEnv.service.parseKindleFile("pending.txt", pendingText);
