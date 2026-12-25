@@ -82,6 +82,24 @@ function sourceTagFor(source: ImportSource): string {
   return source === "apple" ? "APPLE" : "Kindle";
 }
 
+export type ImportBookDisplayBucket = "matched" | "new" | "skipped";
+
+/** 书目在 Step 3 分区与 Step 4 数据预览中的展示分组：匹配现有书 → 新建书籍 → 跳过/未导入。 */
+export function importBookDisplayBucket(group: ImportBookGroup): ImportBookDisplayBucket {
+  if (group.action === "existing" && group.targetBookKey) return "matched";
+  if (group.action === "new" && !group.isUnknownMeta) return "new";
+  return "skipped";
+}
+
+/** 按「匹配现有书 → 新建书籍 → 跳过/未导入」排序展示，同组内保持原始稳定顺序。 */
+export function sortImportBookGroupsForDisplay(groups: readonly ImportBookGroup[]): ImportBookGroup[] {
+  const rank: Record<ImportBookDisplayBucket, number> = { matched: 0, new: 1, skipped: 2 };
+  return groups
+    .map((group, index) => ({ group, index, bucket: importBookDisplayBucket(group) }))
+    .sort((a, b) => rank[a.bucket] - rank[b.bucket] || a.index - b.index)
+    .map((entry) => entry.group);
+}
+
 /** 按已确认口径构建导入书目匹配分组（只预选，绝不静默新建或创建 Unknown）。 */
 export function buildImportBookGroups(params: BuildBookGroupsParams): ImportBookGroup[] {
   const { source, rawBooks, books, ledger, defaultStatus } = params;

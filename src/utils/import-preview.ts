@@ -16,7 +16,11 @@ import type {
   ImportState,
   MatchBook
 } from "./import-types";
-import { countPendingBooks } from "./book-match";
+import {
+  countPendingBooks,
+  importBookDisplayBucket,
+  sortImportBookGroupsForDisplay
+} from "./book-match";
 import { findBookMapping, ignoredReasonLabel } from "./import-ledger";
 import {
   formatFilenameTimestampLocal,
@@ -315,6 +319,67 @@ export interface ImportConfirmationGateInput {
   ledger: ImportState;
   previewError?: string | null;
   busy?: boolean;
+}
+
+/** Step 3 书目匹配 → Step 4 数据预览的门禁（书目确认完成前不展示数据预览）。 */
+export interface MatchingNextGate {
+  allowed: boolean;
+  pendingBooks: number;
+  label: string;
+  reason?: string;
+}
+
+export function evaluateMatchingNextGate(input: {
+  groups: readonly ImportBookGroup[];
+  summaryPendingBooks: number;
+  previewError?: string | null;
+  busy?: boolean;
+}): MatchingNextGate {
+  const pendingBooks = Math.max(input.summaryPendingBooks, countPendingBooks(input.groups));
+  const label = "下一步：预览匹配数据";
+  if (pendingBooks > 0) {
+    return { allowed: false, pendingBooks, label, reason: `还有 ${pendingBooks} 本书目待确认匹配` };
+  }
+  if (input.previewError) {
+    return { allowed: false, pendingBooks, label, reason: input.previewError };
+  }
+  if (input.busy) {
+    return { allowed: false, pendingBooks, label, reason: "正在处理中" };
+  }
+  return { allowed: true, pendingBooks, label };
+}
+
+export interface PreviewBookSection {
+  group: ImportBookGroup;
+  bucket: "matched" | "new";
+  label: string;
+  items: ClassifiedImportItem[];
+}
+
+/**
+ * Step 4 数据预览按书分组：匹配现有书在前 → 将新建书籍在后，同组内保持稳定顺序；
+ * 只返回有预计新增条目的书目，跳过/忽略/异常项由调用方折叠展示。
+ */
+export function buildPreviewBookSections(
+  groups: readonly ImportBookGroup[],
+  classified: readonly ClassifiedImportItem[]
+): PreviewBookSection[] {
+  const sections: PreviewBookSection[] = [];
+  for (const group of sortImportBookGroupsForDisplay(groups)) {
+    const bucket = importBookDisplayBucket(group);
+    if (bucket === "skipped") continue;
+    const items = classified.filter(
+      (entry) => entry.group?.sourceBookId === group.sourceBookId && entry.bucket === "new"
+    );
+    if (items.length === 0) continue;
+    sections.push({
+      group,
+      bucket,
+      label: bucket === "matched" ? "匹配现有书" : "将新建书籍",
+      items
+    });
+  }
+  return sections;
 }
 
 export interface ImportConfirmationGate {

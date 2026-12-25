@@ -27,7 +27,9 @@ import {
 import {
   buildImportBookGroups,
   countPendingBooks,
-  findBookCandidates
+  findBookCandidates,
+  importBookDisplayBucket,
+  sortImportBookGroupsForDisplay
 } from "../src/utils/book-match.ts";
 import {
   decodeTextBytes,
@@ -67,7 +69,9 @@ import {
   unlinkBookMapping
 } from "../src/utils/import-ledger.ts";
 import {
+  buildPreviewBookSections,
   buildImportPreview,
+  evaluateMatchingNextGate,
   findBaselineMatches,
   planImportFileNames
 } from "../src/utils/import-preview.ts";
@@ -284,6 +288,77 @@ check(
     && unmatchedGroups.every((group) => group.action === "new" && group.matchOrigin === "unmatched")
     && countPendingBooks(unmatchedGroups) === 0
 );
+
+// 新分步门禁与排序：Step 3 书目匹配 → Step 4 数据预览与确认
+const makeDisplayGroup = (id: string, patch: Partial<ImportBookGroup>): ImportBookGroup => ({
+  source: "kindle",
+  sourceBookId: id,
+  sourceTitle: id,
+  sourceAuthor: "作者",
+  isUnknownMeta: false,
+  matchOrigin: "unique",
+  candidates: [],
+  action: "existing",
+  targetBookKey: `BOOK-${id}`,
+  rememberSkip: false,
+  newBookDraft: { name: id, author: "作者", source: "Kindle", status: "在读" },
+  ...patch
+});
+const rememberedSkipDisplay = makeDisplayGroup("s-remembered", { matchOrigin: "remembered-skip", action: "skip", targetBookKey: "" });
+const newDisplay1 = makeDisplayGroup("n-1", { matchOrigin: "unmatched", action: "new", targetBookKey: "" });
+const newDisplay2 = makeDisplayGroup("n-2", { matchOrigin: "unmatched", action: "new", targetBookKey: "" });
+const matchedDisplay2 = makeDisplayGroup("m-2", { matchOrigin: "ledger", targetBookKey: "BOOK-m-2" });
+const matchedDisplay1 = makeDisplayGroup("m-1", { targetBookKey: "BOOK-m-1" });
+const unknownDisplay = makeDisplayGroup("u-1", { isUnknownMeta: true, matchOrigin: "unknown", action: "skip", targetBookKey: "" });
+const shuffledDisplayGroups = [rememberedSkipDisplay, newDisplay1, matchedDisplay2, unknownDisplay, newDisplay2, matchedDisplay1];
+const sortedDisplayGroups = sortImportBookGroupsForDisplay(shuffledDisplayGroups);
+eq(
+  "Step 3/4 书目展示排序：匹配现有书→新建→跳过/未导入，同组稳定",
+  sortedDisplayGroups.map((group) => group.sourceBookId),
+  ["m-2", "m-1", "n-1", "n-2", "s-remembered", "u-1"]
+);
+check(
+  "展示分组映射：matched / new / skipped",
+  importBookDisplayBucket(matchedDisplay1) === "matched"
+    && importBookDisplayBucket(newDisplay1) === "new"
+    && importBookDisplayBucket(rememberedSkipDisplay) === "skipped"
+    && importBookDisplayBucket(unknownDisplay) === "skipped"
+);
+const previewDisplayClassified: ClassifiedImportItem[] = [
+  { item: makeParsedItem("p-n1", "q-n1", "新书一", "n-1", "2021-12-19-21-14-05"), group: newDisplay1, bucket: "new", label: "将新建摘抄卡片" },
+  { item: makeParsedItem("p-m2", "q-m2", "匹配二", "m-2", "2021-12-19-21-14-06"), group: matchedDisplay2, bucket: "new", label: "将新建摘抄卡片" },
+  { item: makeParsedItem("p-m1", "q-m1", "匹配一", "m-1", "2021-12-19-21-14-07"), group: matchedDisplay1, bucket: "new", label: "将新建摘抄卡片" },
+  { item: makeParsedItem("p-skip", "q-skip", "跳过书", "s-remembered", "2021-12-19-21-14-08"), group: rememberedSkipDisplay, bucket: "skipped", label: "已跳过" }
+];
+const previewDisplaySections = buildPreviewBookSections(shuffledDisplayGroups, previewDisplayClassified);
+eq(
+  "Step 4 数据预览按书分组：匹配现有书在前→新建书籍在后，组内稳定",
+  previewDisplaySections.map((section) => `${section.bucket}:${section.group.sourceBookId}`),
+  ["matched:m-2", "matched:m-1", "new:n-1"]
+);
+check(
+  "Step 4 每本书标注匹配/新建并保留各自新增条目",
+  previewDisplaySections[0].label === "匹配现有书"
+    && previewDisplaySections[2].label === "将新建书籍"
+    && previewDisplaySections[0].items.length === 1
+    && previewDisplaySections[2].items[0].item.sourceId === "p-n1"
+);
+const pendingMatchingGate = evaluateMatchingNextGate({ groups: [multiGroup], summaryPendingBooks: 1 });
+check(
+  "Step 3→Step 4 门禁：仍有待确认书目时禁用并提示剩余数量",
+  !pendingMatchingGate.allowed
+    && pendingMatchingGate.label === "下一步：预览匹配数据"
+    && pendingMatchingGate.reason?.includes("还有 1 本书目待确认匹配") === true
+);
+const readyMatchingGate = evaluateMatchingNextGate({ groups: [navalGroup, unmatchedGroup], summaryPendingBooks: 0 });
+check(
+  "Step 3→Step 4 门禁：待确认归零后允许进入数据预览",
+  readyMatchingGate.allowed
+    && readyMatchingGate.pendingBooks === 0
+    && readyMatchingGate.label === "下一步：预览匹配数据"
+);
+const errorMatchingGate = evaluateMatchingNextGate({ groups: [navalGroup], summaryPendingBooks: 0, previewError: "预览失败" });
+check("Step 3→Step 4 门禁：预览错误阻断", !errorMatchingGate.allowed && errorMatchingGate.reason === "预览失败");
 
 const mappedLedger: ImportState = {
   ...emptyImportState(),

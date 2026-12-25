@@ -5569,7 +5569,7 @@
 /* 四步向导进度条 */
 .zz-imp-stepper {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 8px;
   background: var(--zz-surface);
   border: 1px solid var(--zz-border-soft);
@@ -7287,7 +7287,7 @@
   }
 
   .zz-imp-stepper {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
   .zz-imp-source-grid {
@@ -7757,6 +7757,74 @@
 
   .zz-imp-step3-items-body {
     padding: 9px 11px 11px;
+  }
+}
+
+.zz-imp-step3-stat.is-warn strong {
+  color: var(--zz-warn);
+}
+
+/* Step 4：按书分组的数据预览（匹配现有书在前 → 将新建书籍在后） */
+.zz-imp-step4-book {
+  background: var(--zz-surface);
+  border: 1px solid var(--zz-border-soft);
+  border-radius: var(--zz-radius-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 13px;
+}
+
+.zz-imp-step4-book-head {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 9px;
+}
+
+.zz-imp-step4-book-title {
+  align-items: center;
+  color: var(--zz-accent);
+  display: inline-flex;
+  flex-wrap: wrap;
+  font-size: 13px;
+  font-weight: 700;
+  gap: 6px;
+  line-height: 1.45;
+  min-width: 0;
+}
+
+.zz-imp-step4-book-title svg {
+  height: 14px;
+  width: 14px;
+  flex: 0 0 auto;
+}
+
+.zz-imp-step4-book-name {
+  overflow-wrap: anywhere;
+}
+
+.zz-imp-step4-book-meta {
+  color: var(--zz-muted);
+  font-size: 11.5px;
+  margin-left: auto;
+  overflow-wrap: anywhere;
+}
+
+.zz-imp-step4-item-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.zz-imp-step4-item-list .zz-imp-item-card {
+  padding: 10px 12px;
+}
+
+@container zz (max-width: 939px) {
+  .zz-imp-step4-book-meta {
+    margin-left: 0;
+    width: 100%;
   }
 }
 
