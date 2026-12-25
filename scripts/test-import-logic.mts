@@ -71,6 +71,16 @@ import {
   findBaselineMatches,
   planImportFileNames
 } from "../src/utils/import-preview.ts";
+import {
+  APPLE_PRIVACY_SETTINGS_URL,
+  APPLE_TMP_COPY_DIR,
+  buildAppleManualCopyCommand,
+  classifyAppleAccessError,
+  classifyAppleQuickCheckFailure,
+  inspectAppleCopyDirectory,
+  inspectAppleOriginalLibrary,
+  isAppleRelevantDbFile
+} from "../src/utils/apple-access.ts";
 import type {
   ImportBookGroup,
   ImportParsedItem,
@@ -819,6 +829,78 @@ eq("无冲突时首条无后缀、同秒第二条 -1", [plannedFresh["s-base"], 
 const differentTimeItems = [makeParsedItem("t1", "q1", "书", "kindle:book:t", "2021-12-19-21-14-05"), makeParsedItem("t2", "q2", "书", "kindle:book:t", "2021-12-20-21-14-05")];
 eq("不同来源时间使用各自时间戳", Object.values(planImportFileNames(differentTimeItems, [], "读书卡片")), ["读书卡片/文章摘要_2021-12-19-21-14-05.md", "读书卡片/文章摘要_2021-12-20-21-14-05.md"]);
 check("文件时间戳本地格式", formatFilenameTimestampLocal(new Date(2026, 0, 2, 3, 4, 5)) === "2026-01-02-03-04-05");
+
+/* =====================================================================
+   7. Apple Books 读取重设计：/tmp 命令、权限/缺失分类、目录发现
+   ===================================================================== */
+console.log("Apple Books 读取重设计：手动命令 / 错误分类 / 副本目录发现");
+{
+  const command = buildAppleManualCopyCommand();
+  check("默认 /tmp 目标目录常量固定", APPLE_TMP_COPY_DIR === "/tmp/zhaizhai-apple-books");
+  check("手动复制命令使用固定 /tmp 目标", command.includes("mkdir -p /tmp/zhaizhai-apple-books") && command.includes("/tmp/zhaizhai-apple-books/"));
+  check(
+    "手动复制命令包含正确的 AEAnnotation 与 BKLibrary 源路径及通配符",
+    command.includes('"$HOME/Library/Containers/com.apple.iBooksX/Data/Documents/AEAnnotation/"AEAnnotation*.sqlite*')
+      && command.includes('"$HOME/Library/Containers/com.apple.iBooksX/Data/Documents/BKLibrary/"BKLibrary*.sqlite*')
+  );
+  check("手动复制命令使用 set -e 使错误可见并引用 $HOME 路径", command.startsWith("set -e;") && command.includes("-v "));
+  const spacedCommand = buildAppleManualCopyCommand("/tmp/my copies/apple'books");
+  check(
+    "自定义目标目录含空格/单引号时安全转义",
+    spacedCommand.includes("'/tmp/my copies/apple'\\''books'")
+  );
+  check("隐私设置 URL 指向完全磁盘访问权限页", APPLE_PRIVACY_SETTINGS_URL.includes("Privacy_AllFiles"));
+
+  const copyDir = inspectAppleCopyDirectory("/tmp/zhaizhai-apple-books/", [
+    "AEAnnotation_v1.sqlite",
+    "AEAnnotation_v1.sqlite-wal",
+    "AEAnnotation_v1.sqlite-shm",
+    "BKLibrary-1.sqlite",
+    "notes.txt"
+  ]);
+  check(
+    "默认 /tmp 副本发现：识别 AEAnnotation/BKLibrary 与伴随文件",
+    copyDir.complete
+      && copyDir.annotationName === "AEAnnotation_v1.sqlite"
+      && copyDir.libraryName === "BKLibrary-1.sqlite"
+      && copyDir.annotationPath === "/tmp/zhaizhai-apple-books/AEAnnotation_v1.sqlite"
+      && copyDir.libraryPath === "/tmp/zhaizhai-apple-books/BKLibrary-1.sqlite"
+  );
+  check("默认 /tmp 副本伴随文件检测", copyDir.hasAnnotationWal && copyDir.hasAnnotationShm && !copyDir.hasLibraryWal && !copyDir.hasLibraryShm);
+  const copyMissing = inspectAppleCopyDirectory("/tmp/zhaizhai-apple-books", ["AEAnnotation_v1.sqlite", "readme.md"]);
+  check("副本缺库时标记不完整并列出缺失项", !copyMissing.complete && copyMissing.missing.includes("BKLibrary*.sqlite"));
+  const copyEmpty = inspectAppleCopyDirectory("/tmp/zhaizhai-apple-books", ["foo.txt", "BKLibrary-1.sqlite"]);
+  check("副本缺标注库时标记缺失", !copyEmpty.complete && copyEmpty.missing.includes("AEAnnotation*.sqlite"));
+
+  const original = inspectAppleOriginalLibrary(
+    "/Users/me/Library/Containers/com.apple.iBooksX/Data/Documents/AEAnnotation",
+    "/Users/me/Library/Containers/com.apple.iBooksX/Data/Documents/BKLibrary",
+    ["AEAnnotation_v10312011_1727_local.sqlite", "AEAnnotation_v10312011_1727_local.sqlite-wal"],
+    ["BKLibrary-1-091020131601.sqlite"]
+  );
+  check(
+    "自动读取原库发现：分开的 AEAnnotation/BKLibrary 目录路径正确",
+    original.complete
+      && original.annotationPath?.endsWith("/AEAnnotation/AEAnnotation_v10312011_1727_local.sqlite") === true
+      && original.libraryPath?.endsWith("/BKLibrary/BKLibrary-1-091020131601.sqlite") === true
+      && original.hasAnnotationWal
+      && !original.hasLibraryWal
+  );
+  check("相关文件名过滤只匹配 AEAnnotation/BKLibrary sqlite 及伴随文件", isAppleRelevantDbFile("AEAnnotation_x.sqlite-wal") && isAppleRelevantDbFile("BKLibrary-1.sqlite-shm") && !isAppleRelevantDbFile("notes.sqlite") && !isAppleRelevantDbFile("AEAnnotation.sqlite.bak"));
+
+  check("权限错误 EACCES → permission", classifyAppleAccessError(Object.assign(new Error("EACCES: permission denied, scandir '/x'"), { code: "EACCES" })) === "permission");
+  check("权限错误 EPERM → permission", classifyAppleAccessError(Object.assign(new Error("operation not permitted"), { code: "EPERM" })) === "permission");
+  check("sqlite unable to open database file → permission（不误报缺失/损坏）", classifyAppleAccessError(new Error("Error: unable to open database file")) === "permission");
+  check("缺失错误 ENOENT → missing", classifyAppleAccessError(Object.assign(new Error("ENOENT: no such file or directory, scandir '/x'"), { code: "ENOENT" })) === "missing");
+  check("损坏错误 malformed → corrupt", classifyAppleAccessError(new Error("database disk image is malformed")) === "corrupt");
+  check("损坏错误 not a database → corrupt", classifyAppleAccessError(new Error("file is not a database")) === "corrupt");
+  check("数据库锁占用 → books-running", classifyAppleAccessError(new Error("database is locked")) === "books-running");
+  check("未知错误 → other", classifyAppleAccessError(new Error("something else")) === "other");
+  check("quick_check 成功不当失败处理", classifyAppleQuickCheckFailure("ok", true) === "other");
+  check("quick_check 失败且 Books 运行中 → books-running", classifyAppleQuickCheckFailure("*** in database main *** malformed", true) === "books-running");
+  check("quick_check 失败且 Books 未运行 → corrupt", classifyAppleQuickCheckFailure("*** in database main *** malformed", false) === "corrupt");
+  check("quick_check unable to open → permission（优先于 Books 运行）", classifyAppleQuickCheckFailure("unable to open database file", true) === "permission");
+}
 
 /* =====================================================================
    辅助

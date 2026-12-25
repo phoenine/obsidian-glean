@@ -15,8 +15,25 @@ import {
   type AppleBooksSqliteReader,
   type SelectedLocalFile
 } from "./apple-books-reader";
+import {
+  buildApplePermissionErrorResult,
+  createNodeAppleAccessFs,
+  defaultIsAppleBooksRunning,
+  inspectAppleAccessStatus as inspectAppleAccessStatusWith,
+  openApplePrivacySettings,
+  readAppleBooksAutomatically,
+  readAppleTmpCopy,
+  resolveDefaultAppleDocumentsRoot,
+  resolveDefaultAppleTempRoot,
+  type AppleAccessFs
+} from "./apple-books-access";
 import { ImportStateStore, type ImportStateStorageAdapter } from "./import-state-store";
 import { buildAppleErrorResult } from "../utils/apple-import";
+import {
+  APPLE_TMP_COPY_DIR,
+  classifyAppleAccessError,
+  type AppleAccessStatus
+} from "../utils/apple-access";
 import { buildImportBookGroups, countPendingBooks } from "../utils/book-match";
 import { parseKindleClippings } from "../utils/kindle-import";
 import {
@@ -75,6 +92,13 @@ export interface ImportServiceOptions {
   reader?: AppleBooksSqliteReader;
   now?: () => Date;
   platform?: { isMacOS: boolean; isDesktop: boolean };
+  /** Apple Books 自动读取/手动 /tmp 读取的可注入依赖（测试用）。 */
+  appleDocumentsRoot?: string;
+  appleTempRoot?: string;
+  appleTmpCopyDir?: string;
+  appleAccessFs?: AppleAccessFs;
+  isAppleBooksRunning?: () => Promise<boolean>;
+  openAppleSettings?: () => Promise<void>;
 }
 
 interface ResolvedBook {
@@ -125,6 +149,12 @@ export class ImportService {
   private reader: AppleBooksSqliteReader;
   private nowFn: () => Date;
   private platform: { isMacOS: boolean; isDesktop: boolean };
+  private appleFs: AppleAccessFs;
+  private appleDocumentsRootOption?: string;
+  private appleTempRootOption?: string;
+  private appleTmpCopyDir: string;
+  private isBooksRunningFn: () => Promise<boolean>;
+  private openSettingsFn: () => Promise<void>;
   private mutationChain: Promise<unknown> = Promise.resolve();
   private inPluginDeletePaths = new Set<string>();
 
@@ -138,6 +168,12 @@ export class ImportService {
     this.nowFn = options.now ?? (() => new Date());
     this.reader = options.reader ?? new SystemSqliteReader(APPLE_SQLITE_BINARY);
     this.platform = options.platform ?? { isMacOS: Platform.isMacOS, isDesktop: Platform.isDesktop };
+    this.appleFs = options.appleAccessFs ?? createNodeAppleAccessFs();
+    this.appleDocumentsRootOption = options.appleDocumentsRoot;
+    this.appleTempRootOption = options.appleTempRoot;
+    this.appleTmpCopyDir = options.appleTmpCopyDir ?? APPLE_TMP_COPY_DIR;
+    this.isBooksRunningFn = options.isAppleBooksRunning ?? defaultIsAppleBooksRunning;
+    this.openSettingsFn = options.openAppleSettings ?? (() => openApplePrivacySettings());
     if (options.store) {
       this.store = options.store;
     } else {
@@ -254,6 +290,10 @@ export class ImportService {
       });
     } catch (error) {
       const message = errorMessage(error);
+      const accessKind = classifyAppleAccessError(error);
+      if (accessKind === "permission") {
+        return buildApplePermissionErrorResult(message);
+      }
       const checks = [
         { status: "error" as const, title: "Apple Books 副本读取失败", desc: message },
         {
@@ -266,6 +306,87 @@ export class ImportService {
     } finally {
       if (staged) await staged.cleanup();
     }
+  }
+
+  private getAppleDocumentsRoot(): string {
+    return this.appleDocumentsRootOption ?? resolveDefaultAppleDocumentsRoot();
+  }
+
+  private getAppleTempRoot(): string {
+    return this.appleTempRootOption ?? resolveDefaultAppleTempRoot();
+  }
+
+  private buildApplePlatformErrorResult(action: string): ImportParseResult {
+    const result = buildAppleErrorResult({
+      fileName: "Apple Books",
+      checks: [
+        {
+          status: "error",
+          title: `当前平台不支持 Apple Books ${action}`,
+          desc: "Apple Books 自动读取与 /tmp 副本读取仅支持 macOS 桌面端 Obsidian；当前平台不可用，插件不会访问系统原库或申请 FDA 权限。"
+        }
+      ],
+      validationError: "Apple Books 导入仅支持 macOS 桌面端；请改用 Kindle My Clippings.txt 或切换到 macOS 桌面端。"
+    });
+    return result;
+  }
+
+  /** 自动授权读取 Apple Books 原库（复制含 -wal/-shm 临时副本后只读校验，用后清理）。 */
+  async loadAppleAuto(): Promise<ImportParseResult> {
+    await this.ensureInitialized();
+    if (!this.isAppleImportSupported()) return this.buildApplePlatformErrorResult("自动读取");
+    return readAppleBooksAutomatically({
+      fs: this.appleFs,
+      reader: this.reader,
+      now: this.nowFn(),
+      documentsRoot: this.getAppleDocumentsRoot(),
+      tempRoot: this.getAppleTempRoot(),
+      isBooksRunning: this.isBooksRunningFn
+    });
+  }
+
+  /** 读取默认 /tmp/zhaizhai-apple-books/ 中的手动副本（扫描后复用只读校验流程）。 */
+  async loadAppleTmpCopy(): Promise<ImportParseResult> {
+    await this.ensureInitialized();
+    if (!this.isAppleImportSupported()) return this.buildApplePlatformErrorResult("/tmp 副本读取");
+    return readAppleTmpCopy({
+      fs: this.appleFs,
+      reader: this.reader,
+      now: this.nowFn(),
+      tmpCopyDir: this.appleTmpCopyDir,
+      tempRoot: this.getAppleTempRoot(),
+      isBooksRunning: this.isBooksRunningFn
+    });
+  }
+
+  /** 检测系统授权/原库可读性、Books 运行状态与 /tmp 副本是否就绪。 */
+  async inspectAppleAccessStatus(): Promise<AppleAccessStatus> {
+    await this.ensureInitialized();
+    if (!this.isAppleImportSupported()) {
+      return {
+        supported: false,
+        booksRunning: false,
+        sourceStatus: "missing",
+        sourceDetail: "Apple Books 自动读取仅支持 macOS 桌面端 Obsidian；当前平台不可用。",
+        tmpCopyDir: this.appleTmpCopyDir,
+        tmpCopyReady: false,
+        tmpCopyDetail: "仅支持 macOS 桌面端"
+      };
+    }
+    return inspectAppleAccessStatusWith({
+      fs: this.appleFs,
+      documentsRoot: this.getAppleDocumentsRoot(),
+      tmpCopyDir: this.appleTmpCopyDir,
+      isBooksRunning: this.isBooksRunningFn
+    });
+  }
+
+  /** 打开 macOS 系统设置对应隐私页（失败时回退 open 命令/打开系统设置）。 */
+  async openApplePrivacySettings(): Promise<void> {
+    if (!this.isAppleImportSupported()) {
+      throw new Error("打开系统设置配置 Apple Books 权限仅支持 macOS 桌面端 Obsidian。");
+    }
+    await this.openSettingsFn();
   }
 
   /* ============================ 预览准备 ============================ */

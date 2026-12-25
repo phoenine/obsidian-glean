@@ -7376,3 +7376,140 @@
     display: none;
   }
 }
+
+/* =====================================================================
+   P3 Apple Books Step 2 重设计：自动读取（需授权）+ 手动 /tmp 兜底
+   ===================================================================== */
+
+.zz-imp-apple-lead {
+  color: var(--zz-text-secondary);
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+
+.zz-imp-apple-steps {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.zz-imp-apple-status-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 9px;
+}
+
+.zz-imp-apple-status-card {
+  background: var(--zz-surface-card);
+  border: 1px solid var(--zz-border-soft);
+  border-radius: var(--zz-radius-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  padding: 10px 12px;
+}
+
+.zz-imp-apple-status-card.is-ok {
+  border-color: var(--zz-border);
+  background: var(--zz-accent-softer);
+}
+
+.zz-imp-apple-status-card.is-warn {
+  border-color: var(--zz-warn-border);
+  background: var(--zz-warn-softer);
+}
+
+.zz-imp-apple-status-card.is-danger {
+  border-color: var(--zz-danger-border);
+  background: var(--zz-danger-softer);
+}
+
+.zz-imp-apple-status-label {
+  color: var(--zz-muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.zz-imp-apple-status-value {
+  color: var(--zz-text);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.zz-imp-apple-status-card.is-ok .zz-imp-apple-status-value {
+  color: var(--zz-accent);
+}
+
+.zz-imp-apple-status-card.is-warn .zz-imp-apple-status-value {
+  color: var(--zz-warn);
+}
+
+.zz-imp-apple-status-card.is-danger .zz-imp-apple-status-value {
+  color: var(--zz-danger);
+}
+
+.zz-imp-apple-status-detail {
+  color: var(--zz-muted);
+  font-size: 11.5px;
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+.zz-imp-apple-actions {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.zz-imp-command-box {
+  background: var(--zz-bg);
+  border: 1px solid var(--zz-border-soft);
+  border-radius: var(--zz-radius-sm);
+  max-width: 100%;
+  overflow-x: auto;
+  padding: 10px 12px;
+}
+
+.zz-imp-command-box code {
+  color: var(--zz-text);
+  font-family: var(--font-zz-mono);
+  font-size: 11px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.zz-imp-apple-file-details {
+  padding: 9px 13px;
+}
+
+.zz-imp-apple-file-details .zz-imp-apple-file-panel {
+  border: 0;
+  margin-top: 8px;
+  padding: 6px 0 0;
+}
+
+.zz-imp-apple-file-details .zz-imp-dropzone {
+  padding: 14px 12px;
+}
+
+@container zz (max-width: 939px) {
+  .zz-imp-apple-steps {
+    grid-template-columns: 1fr;
+  }
+
+  .zz-imp-apple-status-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@container zz (max-width: 619px) {
+  .zz-imp-apple-actions {
+    align-items: stretch;
+  }
+
+  .zz-imp-apple-actions .zz-btn {
+    flex: 1 1 auto;
+  }
+}

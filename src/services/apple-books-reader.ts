@@ -24,7 +24,7 @@ export const APPLE_SQLITE_BINARY = "/usr/bin/sqlite3";
  * 延迟加载 Node 内置模块：避免移动端 / 非桌面环境在插件加载阶段就 require 不存在模块，
  * 保证 manifest `isDesktopOnly: false` 时插件其余能力照常工作（Apple 导入按平台禁用）。
  */
-function loadNodeModule<T>(moduleName: string): T {
+export function loadNodeModule<T>(moduleName: string): T {
   if (typeof require !== "function") {
     throw new Error(`当前环境不支持本地文件 / SQLite 读取（缺少 Node 运行时模块：${moduleName}）`);
   }

@@ -85,6 +85,8 @@ export interface ImportParseResult {
   skippedRecords: ImportSkippedRecord[];
   summary: ImportParseSummary;
   validationError: string | null;
+  /** Apple Books 读取错误分类（权限未授予 / 缺失 / 损坏 / Books 运行中 / 其他）。 */
+  appleAccessError?: "permission" | "missing" | "corrupt" | "books-running" | "other";
 }
 
 export interface MatchBook {

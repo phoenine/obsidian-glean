@@ -15,14 +15,21 @@ import * as path from "node:path";
 import { BookService } from "../src/services/book-service.ts";
 import { ExcerptService } from "../src/services/excerpt-service.ts";
 import { ImportService } from "../src/services/import-service.ts";
+import type { ImportServiceOptions } from "../src/services/import-service.ts";
 import {
   SystemSqliteReader,
   readAppleBooksCopy,
-  stageAppleBooksCopy
+  stageAppleBooksCopy,
+  type AppleBooksSqliteReader
 } from "../src/services/apple-books-reader.ts";
+import {
+  openApplePrivacySettings,
+  type AppleAccessFs
+} from "../src/services/apple-books-access.ts";
 import { buildAppleAnnotationQuery, buildAppleLibraryQuery } from "../src/utils/apple-import.ts";
 import { formatFilenameTimestampLocal } from "../src/utils/import-normalize.ts";
 import { describeImportLedgerWork, evaluateImportConfirmation } from "../src/utils/import-preview.ts";
+import { APPLE_PRIVACY_SETTINGS_URL, APPLE_TMP_COPY_DIR } from "../src/utils/apple-access.ts";
 import type { ImportBookGroup, ImportExecutionProgress, ImportParseResult } from "../src/utils/import-types.ts";
 import type { ZhaiZhaiSettings } from "../src/types.ts";
 
@@ -112,7 +119,11 @@ interface Env {
   service: ImportService;
 }
 
-function makeEnv(initialFiles: Record<string, string>, settingsOverrides: Partial<ZhaiZhaiSettings> = {}): Env {
+function makeEnv(
+  initialFiles: Record<string, string>,
+  settingsOverrides: Partial<ZhaiZhaiSettings> = {},
+  serviceOptions: Partial<ImportServiceOptions> = {}
+): Env {
   const app = new App(initialFiles);
   const settings = makeSettings(settingsOverrides);
   const books = new BookService(app as unknown as ConstructorParameters<typeof BookService>[0], () => settings);
@@ -122,7 +133,7 @@ function makeEnv(initialFiles: Record<string, string>, settingsOverrides: Partia
     () => settings,
     books,
     excerpts,
-    { pluginId: "zhaizhai", now: () => FIXED_NOW }
+    { pluginId: "zhaizhai", now: () => FIXED_NOW, ...serviceOptions }
   );
   return { app, settings, books, excerpts, service };
 }
@@ -670,6 +681,391 @@ console.log("账本持久化：写入失败可读错误 / 损坏文件不被覆�
 }
 
 /* =====================================================================
+   5.5 Apple Books 重设计：自动读取（注入 FS/Reader）/ 权限分类 / /tmp 副本 / 状态 / 系统设置
+   ===================================================================== */
+console.log("Apple Books 重设计：自动读取 / 权限分类 / /tmp 副本 / 状态检测 / 系统设置");
+{
+  const fixture = appleDocsFixture();
+  const autoFake = createFakeAppleFs({
+    files: fixture.files,
+    tempDir: "/tmp/fake-temp/zhaizhai-apple-auto-abc123"
+  });
+  const autoReader = createFakeAppleReader();
+  const autoEnv = makeEnv({}, {}, {
+    reader: autoReader,
+    appleAccessFs: autoFake.fs,
+    appleDocumentsRoot: fixture.root,
+    appleTempRoot: "/tmp/fake-temp",
+    isAppleBooksRunning: async () => false
+  });
+  await autoEnv.service.init();
+  const autoResult = await autoEnv.service.loadAppleAuto();
+  check("自动读取成功（无阻断错误）", autoResult.validationError === null, autoResult.validationError ?? "");
+  check(
+    "自动读取解析 EPUB 划线/笔记并保持稳定 ID",
+    autoResult.items.length === 1
+      && autoResult.items[0].quote === "自动读取的划线"
+      && autoResult.items[0].insight === "自动笔记"
+      && autoResult.items[0].sourceId === "apple:annotation:U-AUTO"
+  );
+  check("自动读取校验清单标注只读临时副本", autoResult.checks.some((c) => c.status === "ok" && c.title.includes("已自动读取 Apple Books 数据")));
+  check(
+    "自动读取复制 .sqlite 与 -wal/-shm 到系统临时目录",
+    autoFake.state.copied.some((c) => c.to === "/tmp/fake-temp/zhaizhai-apple-auto-abc123/AEAnnotation_v1.sqlite")
+      && autoFake.state.copied.some((c) => c.to.endsWith("/AEAnnotation_v1.sqlite-wal"))
+      && autoFake.state.copied.some((c) => c.to.endsWith("/AEAnnotation_v1.sqlite-shm"))
+      && autoFake.state.copied.some((c) => c.to.endsWith("/BKLibrary-1.sqlite-wal"))
+  );
+  check("自动读取原库路径未被写入", autoFake.state.copied.every((c) => !c.to.startsWith(fixture.root)));
+  check(
+    "自动读取使用系统临时目录前缀并在结束后清理",
+    autoFake.state.mkdtempPrefixes[0] === "/tmp/fake-temp/zhaizhai-apple-auto-"
+      && autoFake.state.removed.includes("/tmp/fake-temp/zhaizhai-apple-auto-abc123")
+      && ![...autoFake.files.keys()].some((p) => p.startsWith("/tmp/fake-temp/zhaizhai-apple-auto-abc123/"))
+  );
+  check("自动读取临时副本含 -wal 校验提示", autoResult.checks.some((c) => c.title.includes("标注库副本校验") && c.desc.includes("-wal")));
+
+  // Books 运行中：成功时给 warn 提示；quick_check 失败时明确提示退出 Books 后重试
+  const runningFake = createFakeAppleFs({ files: fixture.files, tempDir: "/tmp/fake-temp/zhaizhai-apple-auto-run" });
+  const runningEnv = makeEnv({}, {}, {
+    reader: createFakeAppleReader(),
+    appleAccessFs: runningFake.fs,
+    appleDocumentsRoot: fixture.root,
+    appleTempRoot: "/tmp/fake-temp",
+    isAppleBooksRunning: async () => true
+  });
+  await runningEnv.service.init();
+  const runningResult = await runningEnv.service.loadAppleAuto();
+  check(
+    "Books 运行中且读取成功：给出退出建议且临时副本已清理",
+    runningResult.validationError === null
+      && runningResult.checks.some((c) => c.status === "warn" && c.title.includes("检测到 Apple Books 正在运行"))
+      && runningFake.state.removed.includes("/tmp/fake-temp/zhaizhai-apple-auto-run")
+  );
+
+  const lockedFake = createFakeAppleFs({ files: fixture.files, tempDir: "/tmp/fake-temp/zhaizhai-apple-auto-locked" });
+  const lockedEnv = makeEnv({}, {}, {
+    reader: createFakeAppleReader({
+      quickCheck: (dbPath) => dbPath.includes("AEAnnotation") ? "*** in database main *** malformed" : "ok"
+    }),
+    appleAccessFs: lockedFake.fs,
+    appleDocumentsRoot: fixture.root,
+    appleTempRoot: "/tmp/fake-temp",
+    isAppleBooksRunning: async () => true
+  });
+  await lockedEnv.service.init();
+  const lockedResult = await lockedEnv.service.loadAppleAuto();
+  check(
+    "Books 运行中且 quick_check 失败：提示退出 Books 后重试并标记 books-running",
+    lockedResult.appleAccessError === "books-running"
+      && lockedResult.validationError?.includes("检测到 Apple Books 仍在运行") === true
+      && lockedResult.validationError?.includes("退出 Apple Books 后重试") === true
+      && lockedResult.checks.some((c) => c.title.includes("检测到 Apple Books 正在运行"))
+      && lockedFake.state.removed.includes("/tmp/fake-temp/zhaizhai-apple-auto-locked")
+  );
+
+  // 权限被拒：EACCES / sqlite unable to open → 权限未授予，不误报缺失/损坏
+  const permissionFake = createFakeAppleFs({
+    dirErrors: {
+      [fixture.annotationDir]: Object.assign(new Error("EACCES: permission denied, scandir"), { code: "EACCES" })
+    }
+  });
+  const permissionEnv = makeEnv({}, {}, {
+    reader: createFakeAppleReader(),
+    appleAccessFs: permissionFake.fs,
+    appleDocumentsRoot: fixture.root,
+    appleTempRoot: "/tmp/fake-temp",
+    isAppleBooksRunning: async () => false
+  });
+  await permissionEnv.service.init();
+  const permissionResult = await permissionEnv.service.loadAppleAuto();
+  check(
+    "权限错误 EACCES 识别为权限未授予（不误报缺失/损坏）",
+    permissionResult.appleAccessError === "permission"
+      && permissionResult.validationError?.includes("权限未授予") === true
+      && !permissionResult.validationError?.includes("未找到 Apple Books 数据")
+      && permissionResult.checks.some((c) => c.title.includes("权限未授予"))
+      && permissionFake.state.mkdtempPrefixes.length === 0
+  );
+  // 数据缺失：ENOENT → 未找到 Apple Books 数据（与权限错误区分）
+  const missingFake = createFakeAppleFs();
+  const missingEnv = makeEnv({}, {}, {
+    reader: createFakeAppleReader(),
+    appleAccessFs: missingFake.fs,
+    appleDocumentsRoot: fixture.root,
+    appleTempRoot: "/tmp/fake-temp",
+    isAppleBooksRunning: async () => false
+  });
+  await missingEnv.service.init();
+  const missingResult = await missingEnv.service.loadAppleAuto();
+  check(
+    "数据缺失 ENOENT 识别为未找到 Apple Books 数据（非权限错误）",
+    missingResult.appleAccessError === "missing"
+      && missingResult.validationError?.includes("未找到 Apple Books 数据") === true
+      && !missingResult.validationError?.includes("权限未授予")
+      && missingResult.checks.some((c) => c.title === "未找到 Apple Books 数据")
+  );
+  // sqlite unable to open database file → 权限未授予，清理临时副本
+  const unableFake = createFakeAppleFs({ files: fixture.files, tempDir: "/tmp/fake-temp/zhaizhai-apple-auto-unable" });
+  const unableEnv = makeEnv({}, {}, {
+    reader: createFakeAppleReader({
+      quickCheck: () => {
+        throw new Error("Error: unable to open database file");
+      }
+    }),
+    appleAccessFs: unableFake.fs,
+    appleDocumentsRoot: fixture.root,
+    appleTempRoot: "/tmp/fake-temp",
+    isAppleBooksRunning: async () => false
+  });
+  await unableEnv.service.init();
+  const unableResult = await unableEnv.service.loadAppleAuto();
+  check(
+    "sqlite unable to open 识别为权限未授予并清理临时副本",
+    unableResult.appleAccessError === "permission"
+      && unableResult.validationError?.includes("权限未授予") === true
+      && unableFake.state.removed.includes("/tmp/fake-temp/zhaizhai-apple-auto-unable")
+  );
+  const unableStringFake = createFakeAppleFs({ files: fixture.files, tempDir: "/tmp/fake-temp/zhaizhai-apple-auto-unable-str" });
+  const unableStringEnv = makeEnv({}, {}, {
+    reader: createFakeAppleReader({
+      quickCheck: (dbPath) => dbPath.includes("AEAnnotation") ? "unable to open database file" : "ok"
+    }),
+    appleAccessFs: unableStringFake.fs,
+    appleDocumentsRoot: fixture.root,
+    appleTempRoot: "/tmp/fake-temp",
+    isAppleBooksRunning: async () => false
+  });
+  await unableStringEnv.service.init();
+  const unableStringResult = await unableStringEnv.service.loadAppleAuto();
+  check(
+    "sqlite quick_check 返回 unable to open database file 也识别为权限未授予",
+    unableStringResult.appleAccessError === "permission"
+      && unableStringResult.validationError?.includes("权限未授予") === true
+      && unableStringFake.state.removed.includes("/tmp/fake-temp/zhaizhai-apple-auto-unable-str")
+  );
+  // 复制源文件权限被拒时也走权限分类并清理
+  const copyPermissionFake = createFakeAppleFs({
+    files: fixture.files,
+    copyErrors: {
+      [`${fixture.annotationDir}/AEAnnotation_v1.sqlite`]: Object.assign(new Error("EACCES: permission denied, copyfile"), { code: "EACCES" })
+    },
+    tempDir: "/tmp/fake-temp/zhaizhai-apple-auto-copy-perm"
+  });
+  const copyPermissionEnv = makeEnv({}, {}, {
+    reader: createFakeAppleReader(),
+    appleAccessFs: copyPermissionFake.fs,
+    appleDocumentsRoot: fixture.root,
+    appleTempRoot: "/tmp/fake-temp",
+    isAppleBooksRunning: async () => false
+  });
+  await copyPermissionEnv.service.init();
+  const copyPermissionResult = await copyPermissionEnv.service.loadAppleAuto();
+  check(
+    "自动复制阶段 EACCES 同样识别为权限未授予并清理临时目录",
+    copyPermissionResult.appleAccessError === "permission"
+      && copyPermissionResult.validationError?.includes("权限未授予") === true
+      && copyPermissionFake.state.removed.includes("/tmp/fake-temp/zhaizhai-apple-auto-copy-perm")
+  );
+
+  // /tmp 手动副本读取（默认目录发现/校验可注入）
+  const tmpFake = createFakeAppleFs({
+    files: {
+      "/tmp/zhaizhai-apple-books/AEAnnotation_v1.sqlite": "copy-ann",
+      "/tmp/zhaizhai-apple-books/AEAnnotation_v1.sqlite-wal": "copy-ann-wal",
+      "/tmp/zhaizhai-apple-books/BKLibrary-1.sqlite": "copy-lib"
+    },
+    tempDir: "/tmp/fake-temp/zhaizhai-apple-auto-tmp"
+  });
+  const tmpEnv = makeEnv({}, {}, {
+    reader: createFakeAppleReader(),
+    appleAccessFs: tmpFake.fs,
+    appleDocumentsRoot: fixture.root,
+    appleTempRoot: "/tmp/fake-temp",
+    isAppleBooksRunning: async () => false
+  });
+  await tmpEnv.service.init();
+  const tmpResult = await tmpEnv.service.loadAppleTmpCopy();
+  check(
+    "读取 /tmp 中的数据库副本成功并复用只读校验",
+    tmpResult.validationError === null
+      && tmpResult.items.length === 1
+      && tmpResult.items[0].quote === "自动读取的划线"
+      && tmpResult.checks.some((c) => c.title.includes("已读取 /tmp 中的手动副本"))
+  );
+  check(
+    "读取 /tmp 副本复制含 -wal 且仅清理临时副本（不删 /tmp 原副本）",
+    tmpFake.state.copied.some((c) => c.to.endsWith("/AEAnnotation_v1.sqlite-wal"))
+      && tmpFake.state.removed.includes("/tmp/fake-temp/zhaizhai-apple-auto-tmp")
+      && tmpFake.files.has("/tmp/zhaizhai-apple-books/AEAnnotation_v1.sqlite")
+  );
+  const tmpMissingEnv = makeEnv({}, {}, {
+    reader: createFakeAppleReader(),
+    appleAccessFs: createFakeAppleFs().fs,
+    appleDocumentsRoot: fixture.root,
+    appleTempRoot: "/tmp/fake-temp",
+    isAppleBooksRunning: async () => false
+  });
+  await tmpMissingEnv.service.init();
+  const tmpMissingResult = await tmpMissingEnv.service.loadAppleTmpCopy();
+  check(
+    "缺失 /tmp 副本时明确提示目录路径并标记 missing",
+    tmpMissingResult.appleAccessError === "missing"
+      && tmpMissingResult.validationError?.includes("/tmp/zhaizhai-apple-books/") === true
+      && tmpMissingResult.checks.some((c) => c.title === "未找到 /tmp 中的数据库副本")
+  );
+  const tmpIncompleteEnv = makeEnv({}, {}, {
+    reader: createFakeAppleReader(),
+    appleAccessFs: createFakeAppleFs({
+      files: { "/tmp/zhaizhai-apple-books/AEAnnotation_v1.sqlite": "copy-ann" },
+      tempDir: "/tmp/fake-temp/zhaizhai-apple-auto-incomplete"
+    }).fs,
+    appleDocumentsRoot: fixture.root,
+    appleTempRoot: "/tmp/fake-temp",
+    isAppleBooksRunning: async () => false
+  });
+  await tmpIncompleteEnv.service.init();
+  const tmpIncompleteResult = await tmpIncompleteEnv.service.loadAppleTmpCopy();
+  check(
+    "/tmp 副本缺 BKLibrary 时明确提示缺失项",
+    tmpIncompleteResult.appleAccessError === "missing"
+      && tmpIncompleteResult.validationError?.includes("BKLibrary") === true
+      && tmpIncompleteResult.checks.some((c) => c.desc.includes("BKLibrary"))
+  );
+
+  // 状态检测：权限/缺失/Books 运行中/默认 /tmp 副本快捷读取均注入可测
+  const statusFake = createFakeAppleFs({
+    files: {
+      ...fixture.files,
+      "/tmp/zhaizhai-apple-books/AEAnnotation_v1.sqlite": "copy-ann",
+      "/tmp/zhaizhai-apple-books/BKLibrary-1.sqlite": "copy-lib"
+    }
+  });
+  const statusEnv = makeEnv({}, {}, {
+    reader: createFakeAppleReader(),
+    appleAccessFs: statusFake.fs,
+    appleDocumentsRoot: fixture.root,
+    appleTempRoot: "/tmp/fake-temp",
+    isAppleBooksRunning: async () => true
+  });
+  await statusEnv.service.init();
+  const status = await statusEnv.service.inspectAppleAccessStatus();
+  check(
+    "状态检测：可读原库 + Books 运行中 + /tmp 副本就绪（注入检测）",
+    status.supported
+      && status.booksRunning === true
+      && status.sourceStatus === "ok"
+      && status.sourceDetail.includes("AEAnnotation_v1.sqlite")
+      && status.sourceDetail.includes("-wal")
+      && status.tmpCopyDir === APPLE_TMP_COPY_DIR
+      && status.tmpCopyReady === true
+      && status.tmpCopyDetail.includes("已发现")
+  );
+  const statusPermissionEnv = makeEnv({}, {}, {
+    reader: createFakeAppleReader(),
+    appleAccessFs: createFakeAppleFs({
+      dirErrors: {
+        [fixture.annotationDir]: Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" })
+      }
+    }).fs,
+    appleDocumentsRoot: fixture.root,
+    appleTempRoot: "/tmp/fake-temp",
+    isAppleBooksRunning: async () => false
+  });
+  await statusPermissionEnv.service.init();
+  const statusPermission = await statusPermissionEnv.service.inspectAppleAccessStatus();
+  check("状态检测：权限未授予状态可区分", statusPermission.sourceStatus === "permission" && statusPermission.sourceDetail.includes("权限未授予") && statusPermission.tmpCopyReady === false);
+  const statusMissingEnv = makeEnv({}, {}, {
+    reader: createFakeAppleReader(),
+    appleAccessFs: createFakeAppleFs().fs,
+    appleDocumentsRoot: fixture.root,
+    appleTempRoot: "/tmp/fake-temp",
+    isAppleBooksRunning: async () => false
+  });
+  await statusMissingEnv.service.init();
+  const statusMissing = await statusMissingEnv.service.inspectAppleAccessStatus();
+  check("状态检测：未找到数据状态可区分且 /tmp 提示未发现", statusMissing.sourceStatus === "missing" && statusMissing.booksRunning === false && statusMissing.tmpCopyReady === false && statusMissing.tmpCopyDetail.includes("未在"));
+
+  // 打开系统设置：优先 Electron，失败回退 open 命令/系统设置 App；全部失败可读错误
+  const openCalls: string[][] = [];
+  await openApplePrivacySettings({
+    openExternal: async () => false,
+    runOpen: async (args) => {
+      openCalls.push(args);
+      if (openCalls.length === 1) throw new Error("open url failed");
+    }
+  });
+  check(
+    "打开系统设置：Electron 失败后回退 open 命令并尝试隐私页",
+    openCalls.length === 2
+      && openCalls[0][0] === APPLE_PRIVACY_SETTINGS_URL
+      && openCalls[1][0] === "x-apple.systempreferences:com.apple.preference.security"
+  );
+  let electronOpenedUrl = "";
+  await openApplePrivacySettings({
+    openExternal: async (url) => {
+      electronOpenedUrl = url;
+      return true;
+    },
+    runOpen: async () => {
+      throw new Error("should not be called");
+    }
+  });
+  check("打开系统设置：优先 Electron shell.openExternal", electronOpenedUrl === APPLE_PRIVACY_SETTINGS_URL);
+  let openError = "";
+  try {
+    await openApplePrivacySettings({
+      openExternal: async () => false,
+      runOpen: async () => {
+        throw new Error("open failed");
+      }
+    });
+  } catch (error) {
+    openError = error instanceof Error ? error.message : String(error);
+  }
+  check("打开系统设置全部失败时给出可读错误与手动指引", openError.includes("无法打开系统设置") && openError.includes("完全磁盘访问权限"));
+  let settingsOpened = 0;
+  const settingsEnv = makeEnv({}, {}, {
+    reader: createFakeAppleReader(),
+    appleAccessFs: createFakeAppleFs().fs,
+    appleDocumentsRoot: fixture.root,
+    appleTempRoot: "/tmp/fake-temp",
+    openAppleSettings: async () => {
+      settingsOpened += 1;
+    }
+  });
+  await settingsEnv.service.init();
+  await settingsEnv.service.openApplePrivacySettings();
+  check("服务层打开系统设置调用注入实现", settingsOpened === 1);
+
+  // 非 macOS / 移动端安全禁用
+  const nonMacEnv = makeEnv({}, {}, {
+    reader: createFakeAppleReader(),
+    appleAccessFs: createFakeAppleFs().fs,
+    appleDocumentsRoot: fixture.root,
+    appleTempRoot: "/tmp/fake-temp",
+    platform: { isMacOS: false, isDesktop: true }
+  });
+  await nonMacEnv.service.init();
+  const nonMacStatus = await nonMacEnv.service.inspectAppleAccessStatus();
+  const nonMacAuto = await nonMacEnv.service.loadAppleAuto();
+  const nonMacTmp = await nonMacEnv.service.loadAppleTmpCopy();
+  let nonMacOpenError = "";
+  try {
+    await nonMacEnv.service.openApplePrivacySettings();
+  } catch (error) {
+    nonMacOpenError = error instanceof Error ? error.message : String(error);
+  }
+  check(
+    "非 macOS 平台禁用自动读取 / /tmp 读取 / 状态检测 / 打开系统设置",
+    nonMacStatus.supported === false
+      && nonMacAuto.validationError?.includes("macOS") === true
+      && nonMacTmp.validationError?.includes("macOS") === true
+      && nonMacOpenError.includes("macOS")
+  );
+}
+
+/* =====================================================================
    6. Apple Books 端到端（真实 sqlite3 临时小库）
    ===================================================================== */
 console.log("Apple Books：真实 sqlite3 临时库校验 / 过滤 / 导入");
@@ -904,6 +1300,200 @@ function formatAppleCreated(iso: string): string {
   const date = new Date(iso);
   const pad = (value: number) => value.toString().padStart(2, "0");
   return `${date.getFullYear()}/${pad(date.getMonth() + 1)}/${pad(date.getDate())}`;
+}
+
+function appleDocsFixture(): {
+  root: string;
+  annotationDir: string;
+  libraryDir: string;
+  files: Record<string, string>;
+} {
+  const root = "/Users/test/Library/Containers/com.apple.iBooksX/Data/Documents";
+  const annotationDir = `${root}/AEAnnotation`;
+  const libraryDir = `${root}/BKLibrary`;
+  return {
+    root,
+    annotationDir,
+    libraryDir,
+    files: {
+      [`${annotationDir}/AEAnnotation_v1.sqlite`]: "ann-main",
+      [`${annotationDir}/AEAnnotation_v1.sqlite-wal`]: "ann-wal",
+      [`${annotationDir}/AEAnnotation_v1.sqlite-shm`]: "ann-shm",
+      [`${libraryDir}/BKLibrary-1.sqlite`]: "lib-main",
+      [`${libraryDir}/BKLibrary-1.sqlite-wal`]: "lib-wal"
+    }
+  };
+}
+
+function createFakeAppleFs(options: {
+  files?: Record<string, string>;
+  dirs?: string[];
+  dirErrors?: Record<string, NodeJS.ErrnoException>;
+  copyErrors?: Record<string, NodeJS.ErrnoException>;
+  tempDir?: string;
+} = {}): {
+  fs: AppleAccessFs;
+  state: {
+    copied: { from: string; to: string }[];
+    removed: string[];
+    mkdtempPrefixes: string[];
+    mkdirCalls: string[];
+    tempDirs: string[];
+  };
+  files: Map<string, string>;
+  dirs: Set<string>;
+} {
+  const normalize = (value: string): string => value.replace(/\\/g, "/").replace(/\/+/g, "/").replace(/\/+$/g, "");
+  const files = new Map<string, string>();
+  const dirs = new Set<string>();
+  const addDir = (dir: string): void => {
+    let current = normalize(dir);
+    while (current && current !== "/") {
+      dirs.add(current);
+      const index = current.lastIndexOf("/");
+      current = index > 0 ? current.slice(0, index) : "";
+    }
+  };
+  const addAncestors = (filePath: string): void => {
+    const index = filePath.lastIndexOf("/");
+    if (index > 0) addDir(filePath.slice(0, index));
+  };
+  for (const [filePath, content] of Object.entries(options.files ?? {})) {
+    const normalized = normalize(filePath);
+    files.set(normalized, content);
+    addAncestors(normalized);
+  }
+  for (const dir of options.dirs ?? []) addDir(dir);
+  const dirErrors = new Map(Object.entries(options.dirErrors ?? {}).map(([key, value]) => [normalize(key), value]));
+  const copyErrors = new Map(Object.entries(options.copyErrors ?? {}).map(([key, value]) => [normalize(key), value]));
+  const state = {
+    copied: [] as { from: string; to: string }[],
+    removed: [] as string[],
+    mkdtempPrefixes: [] as string[],
+    mkdirCalls: [] as string[],
+    tempDirs: [] as string[]
+  };
+  const enoent = (target: string): NodeJS.ErrnoException =>
+    Object.assign(new Error(`ENOENT: no such file or directory, scandir '${target}'`), { code: "ENOENT" });
+  const fs: AppleAccessFs = {
+    async readdir(dir) {
+      const normalized = normalize(dir);
+      const error = dirErrors.get(normalized);
+      if (error) throw error;
+      if (!dirs.has(normalized)) throw enoent(normalized);
+      const children = new Set<string>();
+      for (const file of files.keys()) {
+        if (!file.startsWith(`${normalized}/`)) continue;
+        const rest = file.slice(normalized.length + 1);
+        if (rest && !rest.includes("/")) children.add(rest);
+      }
+      for (const entry of dirs) {
+        if (!entry.startsWith(`${normalized}/`)) continue;
+        const rest = entry.slice(normalized.length + 1);
+        if (rest && !rest.includes("/")) children.add(rest);
+      }
+      return [...children].sort();
+    },
+    async access(target) {
+      const normalized = normalize(target);
+      const error = dirErrors.get(normalized);
+      if (error) throw error;
+      return files.has(normalized) || dirs.has(normalized);
+    },
+    async copyFile(source, destination) {
+      const from = normalize(source);
+      const to = normalize(destination);
+      const error = copyErrors.get(from);
+      if (error) throw error;
+      if (!files.has(from)) throw enoent(from);
+      state.copied.push({ from, to });
+      files.set(to, files.get(from) ?? "");
+      addAncestors(to);
+    },
+    async mkdir(dir) {
+      const normalized = normalize(dir);
+      state.mkdirCalls.push(normalized);
+      addDir(normalized);
+    },
+    async mkdtemp(prefix) {
+      const normalized = normalize(prefix);
+      state.mkdtempPrefixes.push(normalized);
+      const created = options.tempDir ? normalize(options.tempDir) : `${normalized}abc123`;
+      state.tempDirs.push(created);
+      addDir(created);
+      return created;
+    },
+    async rm(target) {
+      const normalized = normalize(target);
+      state.removed.push(normalized);
+      for (const key of [...files.keys()]) {
+        if (key === normalized || key.startsWith(`${normalized}/`)) files.delete(key);
+      }
+      for (const entry of [...dirs]) {
+        if (entry === normalized || entry.startsWith(`${normalized}/`)) dirs.delete(entry);
+      }
+    }
+  };
+  return { fs, state, files, dirs };
+}
+
+function createFakeAppleReader(options: {
+  quickCheck?: (dbPath: string) => Promise<string> | string;
+  annotationRows?: Record<string, unknown>[];
+  libraryRows?: Record<string, unknown>[];
+} = {}): AppleBooksSqliteReader {
+  const annotationColumns = [
+    "Z_PK",
+    "ZANNOTATIONTYPE",
+    "ZANNOTATIONASSETID",
+    "ZANNOTATIONSELECTEDTEXT",
+    "ZREPRESENTATIVETEXT",
+    "ZANNOTATIONNOTE",
+    "ZANNOTATIONCREATIONDATE",
+    "ZANNOTATIONDELETED",
+    "ZANNOTATIONUUID",
+    "ZANNOTATIONLOCATION"
+  ];
+  const libraryColumns = ["ZASSETID", "ZTITLE", "ZAUTHOR", "ZCONTENTTYPE", "ZSTATE", "ZPATH"];
+  const cocoaSeconds = Date.parse("2024-01-02T03:04:05.000Z") / 1000 - 978307200;
+  const annotationRows = options.annotationRows ?? [
+    {
+      pk: 1,
+      uuid: "U-AUTO",
+      type: 2,
+      asset_id: "A-AUTO",
+      selected_text: "自动读取的划线",
+      representative_text: "",
+      note: "自动笔记",
+      creation_date: cocoaSeconds,
+      deleted: 0,
+      location: "epubcfi(/6/2)"
+    }
+  ];
+  const libraryRows = options.libraryRows ?? [
+    {
+      asset_id: "A-AUTO",
+      title: "自动读取之书",
+      author: "自动作者",
+      content_type: 1,
+      state: 3,
+      path: "/auto.epub"
+    }
+  ];
+  return {
+    async quickCheck(dbPath) {
+      if (options.quickCheck) return options.quickCheck(dbPath);
+      return "ok";
+    },
+    async tableColumns(_dbPath, table) {
+      return table === "ZAEANNOTATION" ? [...annotationColumns] : [...libraryColumns];
+    },
+    async queryRows(_dbPath, sql) {
+      return sql.includes('FROM "ZAEANNOTATION"')
+        ? annotationRows.map((row) => ({ ...row }))
+        : libraryRows.map((row) => ({ ...row }));
+    }
+  };
 }
 
 console.log("");
