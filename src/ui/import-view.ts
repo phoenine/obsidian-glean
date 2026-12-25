@@ -25,6 +25,7 @@ import {
 import { buildAuthorHintFor, countPendingBooks, newBookNameError, presentCandidateButtons } from "../utils/book-match";
 import type {
   ClassifiedImportItem,
+  ImportBookCandidate,
   ImportBookGroup,
   ImportCheck,
   ImportExecutionProgress,
@@ -1215,7 +1216,7 @@ export class ImportWorkspace {
       busy: this.state.busy
     });
     const newBookIssue = buckets.newBooks
-      .map((group) => newBookNameError(group, this.booksCache))
+      .map((group) => newBookNameError(group, this.booksCache, this.state.groups))
       .find((reason): reason is string => Boolean(reason));
     if (gate.pendingBooks > 0) {
       const warn = status.createSpan({ cls: "zz-imp-warn-text" });
@@ -1337,7 +1338,7 @@ export class ImportWorkspace {
 
       const controls = main.createDiv({ cls: "zz-imp-brow-controls" });
       if (group.candidates.length > 0) {
-        const presentation = presentCandidateButtons(group.candidates);
+        const presentation = presentCandidateButtons(group.candidates, this.shelfBookCandidates());
         for (const chipMeta of presentation.chips) {
           const chip = controls.createEl("button", {
             cls: "zz-imp-cand-chip",
@@ -1380,7 +1381,7 @@ export class ImportWorkspace {
     const list = section.createDiv({ cls: "zz-imp-brow-list" });
     for (const group of groups) {
       const isEditing = this.state.editingNewBookId === group.sourceBookId;
-      const nameError = newBookNameError(group, this.booksCache);
+      const nameError = newBookNameError(group, this.booksCache, this.state.groups);
       const row = list.createDiv({ cls: `zz-imp-brow${nameError ? " is-pending" : ""}` });
       const main = row.createDiv({ cls: "zz-imp-brow-main" });
       const info = main.createDiv({ cls: "zz-imp-brow-info" });
@@ -1593,32 +1594,52 @@ export class ImportWorkspace {
     if (curVal === "__skip__") skipOpt.selected = true;
 
     const seen = new Set<string>();
-    const addBookOption = (parentEl: HTMLElement, bookKey: string, name: string, authors: readonly string[]) => {
+    const presentation = presentCandidateButtons(group.candidates, this.shelfBookCandidates());
+    const optionByKey = new Map(presentation.selectOptions.map((option) => [option.bookKey, option]));
+    const addBookOption = (parentEl: HTMLElement, bookKey: string, fallbackLabel: string) => {
       if (!bookKey || seen.has(bookKey)) return;
       seen.add(bookKey);
+      const presented = optionByKey.get(bookKey);
+      const text = presented?.label ?? fallbackLabel;
       const option = parentEl.createEl("option", {
-        text: `《${name}》${authors.length > 0 ? `（${authors.join(" / ")}）` : ""}`,
-        attr: { value: `book:${bookKey}` }
+        text,
+        attr: {
+          value: `book:${bookKey}`,
+          title: presented?.title ?? text,
+          "aria-label": presented?.ariaLabel ?? text
+        }
       });
       if (curVal === `book:${bookKey}`) option.selected = true;
     };
     if (group.candidates.length > 0) {
       const optgroup = select.createEl("optgroup", { attr: { label: "推荐候选书目" } });
-      const presentation = presentCandidateButtons(group.candidates);
-      const labelByKey = new Map(presentation.selectOptions.map((option) => [option.bookKey, option.label]));
       for (const candidate of group.candidates) {
-        addBookOption(optgroup, candidate.bookKey, labelByKey.get(candidate.bookKey) ?? `《${candidate.name}》`, []);
+        addBookOption(
+          optgroup,
+          candidate.bookKey,
+          `《${candidate.name}》${candidate.author.length > 0 ? `（${candidate.author.join(" / ")}）` : ""}`
+        );
       }
     }
     const others = this.booksCache.filter((book) => book.bookKey && !seen.has(book.bookKey));
     if (others.length > 0) {
       const optgroup = select.createEl("optgroup", { attr: { label: "匹配到书架现有书" } });
-      for (const book of others) addBookOption(optgroup, book.bookKey, book.name, book.author);
+      for (const book of others) {
+        addBookOption(
+          optgroup,
+          book.bookKey,
+          `《${book.name}》${book.author.length > 0 ? `（${book.author.join(" / ")}）` : ""}`
+        );
+      }
     }
     if (group.action === "existing" && group.targetBookKey && !seen.has(group.targetBookKey)) {
       const optgroup = select.createEl("optgroup", { attr: { label: "当前匹配" } });
       const candidate = group.candidates.find((entry) => entry.bookKey === group.targetBookKey);
-      addBookOption(optgroup, group.targetBookKey, candidate?.name ?? group.targetBookKey, candidate?.author ?? []);
+      addBookOption(
+        optgroup,
+        group.targetBookKey,
+        `《${candidate?.name ?? group.targetBookKey}》${candidate?.author.length ? `（${candidate.author.join(" / ")}）` : ""}`
+      );
     }
     select.value = curVal;
     select.addEventListener("change", () => {
@@ -2041,6 +2062,18 @@ export class ImportWorkspace {
     return candidate?.name ?? this.bookByKey(group.targetBookKey)?.name ?? group.targetBookKey;
   }
 
+  private shelfBookCandidates(): ImportBookCandidate[] {
+    return this.booksCache
+      .filter((book) => Boolean(book.bookKey))
+      .map((book) => ({
+        bookKey: book.bookKey,
+        name: book.name,
+        author: book.author,
+        excerptCount: book.excerptCount,
+        path: book.path
+      }));
+  }
+
   private updateGroup(
     sourceBookId: string,
     updater: (draft: ImportBookGroup) => ImportBookGroup
@@ -2052,7 +2085,23 @@ export class ImportWorkspace {
         candidates: group.candidates.map((candidate) => ({ ...candidate })),
         newBookDraft: { ...group.newBookDraft }
       };
-      return updater(draft);
+      const next = updater(draft);
+      if (group.createdBookKey) {
+        const decisionChanged = next.action !== "new"
+          || next.action !== group.action
+          || next.newBookDraft.name.trim() !== group.newBookDraft.name.trim()
+          || next.newBookDraft.author.trim() !== group.newBookDraft.author.trim()
+          || next.newBookDraft.status !== group.newBookDraft.status
+          || next.targetBookKey !== group.targetBookKey;
+        if (decisionChanged) {
+          const copy = { ...next };
+          delete copy.createdBookKey;
+          delete copy.createdBookName;
+          delete copy.createdBookBasename;
+          return copy;
+        }
+      }
+      return next;
     });
     this.state.groups = groups;
     this.recomputePreview();

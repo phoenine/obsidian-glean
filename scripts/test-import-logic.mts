@@ -29,6 +29,7 @@ import {
 import {
   buildAuthorHintFor,
   buildImportBookGroups,
+  canReuseCreatedBook,
   countPendingBooks,
   findBookCandidates,
   forbiddenNewBookNameReason,
@@ -279,7 +280,11 @@ const weakTitlePairs = [
   ["人生", "人生海海"],
   ["活着", "活着为了讲述"],
   ["三体（第一部）", "三体（第二部）"],
-  ["三体：黑暗森林", "三体：死神永生"]
+  ["三体：黑暗森林", "三体：死神永生"],
+  ["甲书——成长", "乙书——成长"],
+  ["三体（1）", "三体（2）"],
+  ["三体（黑暗森林）", "三体（死神永生）"],
+  ["三体（第十一部）", "三体（第101部）"]
 ];
 for (const [index, [sourceTitle, shelfTitle]] of weakTitlePairs.entries()) {
   check(`弱书名匹配反例 ${index + 1}：${sourceTitle} ↔ ${shelfTitle} 匹配强度降级`, matchTitleStrength(sourceTitle, shelfTitle) === 1);
@@ -299,6 +304,11 @@ for (const [index, [sourceTitle, shelfTitle]] of weakTitlePairs.entries()) {
       && countPendingBooks([weakGroup]) === 1
   );
 }
+check(
+  "中文卷号按数值解析：第十一部与第11部视为同卷强等价，第101部不误配",
+  matchTitleStrength("三体（第十一部）", "三体（第11部）") === 2
+    && matchTitleStrength("三体（第十一部）", "三体（第101部）") === 1
+);
 const strongSubtitleGroup = buildImportBookGroups({
   source: "kindle",
   rawBooks: [{ sourceBookId: "strong-subtitle", source: "kindle", sourceTitle: "纳瓦尔宝典：财富与幸福指南", sourceAuthor: "张译", isUnknownMeta: false }],
@@ -492,6 +502,55 @@ check(
   cappedCandidates.chips.length === 3
     && cappedCandidates.hiddenCount === 5
     && cappedCandidates.selectOptions.length === 8
+);
+const crossGroupSharedCandidates = presentCandidateButtons(
+  [{ bookKey: "book-0", name: "分心", author: ["作者0"], path: "Books/0.md" }],
+  [
+    { bookKey: "book-0", name: "分心", author: ["作者0"], path: "Books/0.md" },
+    { bookKey: "book-1", name: "分心", author: ["作者0"], path: "Books/1.md" }
+  ]
+);
+check(
+  "推荐候选与其他书架选项共用消歧逻辑（同作者不同路径可区分且 aria/title 同步）",
+  crossGroupSharedCandidates.selectOptions.length === 2
+    && crossGroupSharedCandidates.chips.length === 1
+    && crossGroupSharedCandidates.chips[0].label.includes("Books/0.md")
+    && crossGroupSharedCandidates.selectOptions[0].label.includes("0.md")
+    && crossGroupSharedCandidates.selectOptions[1].label.includes("1.md")
+    && crossGroupSharedCandidates.selectOptions[0].label !== crossGroupSharedCandidates.selectOptions[1].label
+    && crossGroupSharedCandidates.selectOptions[0].ariaLabel !== crossGroupSharedCandidates.selectOptions[1].ariaLabel
+    && crossGroupSharedCandidates.selectOptions[0].title !== crossGroupSharedCandidates.selectOptions[1].title
+);
+const newBatchA = makeDisplayGroup("batch-a", {
+  matchOrigin: "unmatched",
+  action: "new",
+  targetBookKey: "",
+  sourceTitle: "双生",
+  sourceAuthor: "张译",
+  newBookDraft: { name: "双生", author: "张译", source: "Kindle", status: "在读" }
+});
+const newBatchB = makeDisplayGroup("batch-b", {
+  matchOrigin: "unmatched",
+  action: "new",
+  targetBookKey: "",
+  sourceTitle: "双生",
+  sourceAuthor: "李明",
+  newBookDraft: { name: "双生", author: "李明", source: "Kindle", status: "在读" }
+});
+check(
+  "同批新建书名冲突：两本均前置标出并计入待确认，改名后解除",
+  newBookNameError(newBatchA, [], [newBatchA, newBatchB])?.includes("另一本新书") === true
+    && newBookNameError(newBatchB, [], [newBatchA, newBatchB])?.includes("另一本新书") === true
+    && countPendingBooks([newBatchA, newBatchB], []) === 2
+    && !evaluateMatchingNextGate({ groups: [newBatchA, newBatchB], summaryPendingBooks: 2, books: [] }).allowed
+    && newBookNameError({ ...newBatchB, newBookDraft: { ...newBatchB.newBookDraft, name: "双生 李明" } }, [], [newBatchA, { ...newBatchB, newBookDraft: { ...newBatchB.newBookDraft, name: "双生 李明" } }]) === null
+);
+const staleCreated = { ...newBatchA, createdBookKey: "CREATED-KEY", createdBookName: "旧已建书名" };
+check(
+  "已建书记录仅当前决定一致时可复用，改名/改选即失效",
+  canReuseCreatedBook({ ...newBatchA, createdBookKey: "CREATED-KEY", createdBookName: "双生" }) === true
+    && canReuseCreatedBook(staleCreated) === false
+    && canReuseCreatedBook({ ...newBatchA, action: "existing", createdBookKey: "CREATED-KEY", createdBookName: "双生" }) === false
 );
 const importCss = readFileSync("styles.css", "utf8");
 check(

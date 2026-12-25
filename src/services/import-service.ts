@@ -34,7 +34,14 @@ import {
   classifyAppleAccessError,
   type AppleAccessStatus
 } from "../utils/apple-access";
-import { buildImportBookGroups, countPendingBooks, newBookNameError } from "../utils/book-match";
+import {
+  buildImportBookGroups,
+  canReuseCreatedBook,
+  countPendingBooks,
+  findBookCandidates,
+  newBookNameError,
+  toCandidate
+} from "../utils/book-match";
 import { parseKindleClippings } from "../utils/kindle-import";
 import {
   applyCardDeleted,
@@ -449,7 +456,34 @@ export class ImportService {
   async refreshPreviewWithGroups(parseResult: ImportParseResult, groups: ImportBookGroup[]): Promise<ImportPreview> {
     await this.ensureReady();
     await this.reconcileLedger();
-    return this.buildPreviewWithGroups(parseResult, groups);
+    const { match } = this.listMatchBooks();
+    const bookKeys = new Set(match.map((book) => book.bookKey));
+    let changed = false;
+    const validated = groups.map((group) => {
+      if (group.action === "existing" && group.targetBookKey) {
+        if (bookKeys.has(group.targetBookKey)) return group;
+        changed = true;
+        const candidates = findBookCandidates(group.sourceTitle, match).candidates.map(toCandidate);
+        return {
+          ...group,
+          action: "pending" as const,
+          targetBookKey: "",
+          candidates,
+          conflictReason: "原匹配书籍已不存在，请重新选择归属",
+          authorHint: undefined
+        };
+      }
+      if (group.action === "new" && group.createdBookKey && (!bookKeys.has(group.createdBookKey) || !canReuseCreatedBook(group))) {
+        changed = true;
+        const copy = { ...group };
+        delete copy.createdBookKey;
+        delete copy.createdBookName;
+        delete copy.createdBookBasename;
+        return copy;
+      }
+      return group;
+    });
+    return this.buildPreviewWithGroups(parseResult, changed ? validated : groups);
   }
 
   /** 用户调整书目匹配/新建书草稿/记住跳过后，同步重算预览与 5 桶统计。 */
@@ -635,7 +669,7 @@ export class ImportService {
         if (group.isUnknownMeta) {
           throw new Error("元数据缺失或未匹配书目禁止新建 Unknown 书，请匹配现有书或跳过。");
         }
-        const nameError = newBookNameError(group, fullBooks);
+        const nameError = newBookNameError(group, fullBooks, groups);
         if (nameError) {
           throw new Error(`新书书名校验失败：${nameError}`);
         }
@@ -762,7 +796,7 @@ export class ImportService {
           bookByKey,
           settings,
           nowIso: input.nowIso,
-          isRetry: retryMode,
+          groupsForValidation: input.groups,
           updateDraft: (next) => {
             draft = next;
           },
@@ -889,7 +923,7 @@ export class ImportService {
     bookByKey: Map<string, ResolvedBook>;
     settings: ZhaiZhaiSettings;
     nowIso: string;
-    isRetry: boolean;
+    groupsForValidation?: readonly ImportBookGroup[];
     updateDraft: (next: ImportState) => void;
     onBookCreated: () => void;
   }): Promise<ResolvedBook> {
@@ -912,68 +946,43 @@ export class ImportService {
       author: [] as string[],
       path: book.path
     }));
-    const nameError = newBookNameError(group, booksForValidation);
+    const nameError = newBookNameError(group, booksForValidation, input.groupsForValidation ?? [group]);
     if (nameError) {
       throw new Error(`新书书名校验失败：${nameError}`);
     }
 
-    // 1. 已有创建记录（重试 / 同批次已建）
+    // 1. 仅复用「本轮已成功创建且与当前决定一致」的 book key（改名/改选后旧记录失效）
     if (group.createdBookKey) {
-      const existing = bookByKey.get(group.createdBookKey);
-      if (existing) {
-        group.createdBookName = existing.name;
-        group.createdBookBasename = existing.basename;
-        return existing;
-      }
-      // 尝试刷新书架
-      const refreshed = this.books.listBooks().find((book) => book.bookKey === group.createdBookKey);
-      if (refreshed) {
-        const resolved: ResolvedBook = {
-          bookKey: refreshed.bookKey,
-          name: refreshed.name,
-          basename: refreshed.file?.basename ?? refreshed.name,
-          path: refreshed.path
-        };
-        bookByKey.set(resolved.bookKey, resolved);
-        group.createdBookName = resolved.name;
-        group.createdBookBasename = resolved.basename;
-        return resolved;
-      }
-    }
-
-    const normalizedDraftName = normalizeTitleBase(draftName);
-    // 2/3. 仅失败重试时允许按旧映射/同名已建书恢复幂等；用户主动新建首跑绝不取旧书或同名书
-    if (input.isRetry) {
-      const mapping = findBookMapping(input.draft, group.source, group.sourceBookId);
-      if (mapping) {
-        const existing = bookByKey.get(mapping.bookKey);
-        if (existing) {
-          group.createdBookKey = existing.bookKey;
+      if (!canReuseCreatedBook(group)) {
+        delete group.createdBookKey;
+        delete group.createdBookName;
+        delete group.createdBookBasename;
+      } else {
+        let existing = bookByKey.get(group.createdBookKey);
+        if (!existing) {
+          const refreshed = this.books.listBooks().find((book) => book.bookKey === group.createdBookKey);
+          if (refreshed) {
+            existing = {
+              bookKey: refreshed.bookKey,
+              name: refreshed.name,
+              basename: refreshed.file?.basename ?? refreshed.name,
+              path: refreshed.path
+            };
+            bookByKey.set(existing.bookKey, existing);
+          }
+        }
+        if (existing && normalizeTitleBase(existing.name) === normalizeTitleBase(draftName)) {
           group.createdBookName = existing.name;
           group.createdBookBasename = existing.basename;
           return existing;
         }
-      }
-      const sameName = [...bookByKey.values()].find((book) => normalizeTitleBase(book.name) === normalizedDraftName);
-      if (sameName) {
-        group.createdBookKey = sameName.bookKey;
-        group.createdBookName = sameName.name;
-        group.createdBookBasename = sameName.basename;
-        const linked = linkBookMapping(input.draft, {
-          source: group.source,
-          sourceBookId: group.sourceBookId,
-          sourceTitle: group.sourceTitle,
-          sourceAuthor: group.sourceAuthor,
-          bookKey: sameName.bookKey,
-          updatedAt: nowIso
-        });
-        input.updateDraft(linked);
-        await this.commitState(linked);
-        return sameName;
+        delete group.createdBookKey;
+        delete group.createdBookName;
+        delete group.createdBookBasename;
       }
     }
 
-    // 4. 统一走 BookService 规则创建新书（32hex 随机 book_key / 来源标记 / 默认状态）
+    // 2. 统一走 BookService 规则创建新书（显式新建首跑与建书前失败重试都继续新建，不退回旧映射/同名旧书）
     const sourceTag = sourceTagFor(group.source);
     const created = await this.books.createBook({
       name: draftName,
@@ -987,36 +996,8 @@ export class ImportService {
       cover: "",
       bookKey: ""
     });
-    let bookFile: TFile | null = created;
+    const bookFile: TFile | null = created;
     if (!bookFile) {
-      // 仅失败重试时允许恢复同名已建书；用户明确新建遇到同名冲突必须报错，禁止任取第一本
-      if (input.isRetry) {
-        const refreshed = this.books
-          .listBooks()
-          .find((book) => normalizeTitleBase(book.name) === normalizedDraftName);
-        if (refreshed) {
-          const resolved: ResolvedBook = {
-            bookKey: refreshed.bookKey,
-            name: refreshed.name,
-            basename: refreshed.file?.basename ?? refreshed.name
-          };
-          bookByKey.set(resolved.bookKey, resolved);
-          group.createdBookKey = resolved.bookKey;
-          group.createdBookName = resolved.name;
-          group.createdBookBasename = resolved.basename;
-          const linked = linkBookMapping(input.draft, {
-            source: group.source,
-            sourceBookId: group.sourceBookId,
-            sourceTitle: group.sourceTitle,
-            sourceAuthor: group.sourceAuthor,
-            bookKey: resolved.bookKey,
-            updatedAt: nowIso
-          });
-          input.updateDraft(linked);
-          await this.commitState(linked);
-          return resolved;
-        }
-      }
       throw new Error(`创建书籍失败：《${draftName}》同名文件冲突，请修改书名或选择匹配现有书`);
     }
 

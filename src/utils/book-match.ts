@@ -239,7 +239,7 @@ export function buildImportBookGroups(params: BuildBookGroupsParams): ImportBook
   return groups;
 }
 
-function toCandidate(book: MatchBook): ImportBookGroup["candidates"][number] {
+export function toCandidate(book: MatchBook): ImportBookGroup["candidates"][number] {
   return {
     bookKey: book.bookKey,
     name: book.name,
@@ -263,33 +263,63 @@ export function forbiddenNewBookNameReason(name: string): string | null {
   return null;
 }
 
-/** 校验 action=new 的书目：空书名/Unknown/同名冲突均返回可读原因，null 表示可新建。 */
-export function newBookNameError(group: ImportBookGroup, books: readonly MatchBook[]): string | null {
+/** 仅当 createdBookKey 仍对应当前显式新建决定（同 action=new 且书名未改）时才允许复用。 */
+export function canReuseCreatedBook(group: ImportBookGroup): boolean {
+  if (group.action !== "new" || !group.createdBookKey) return false;
+  const draftName = group.newBookDraft.name.trim();
+  if (!draftName || forbiddenNewBookNameReason(draftName) !== null) return false;
+  if (group.createdBookName && normalizeTitleBase(group.createdBookName) !== normalizeTitleBase(draftName)) {
+    return false;
+  }
+  return true;
+}
+
+/** 校验 action=new 的书目：空书名/Unknown/书架同名/本批同名冲突均返回可读原因。 */
+export function newBookNameError(
+  group: ImportBookGroup,
+  books: readonly MatchBook[],
+  groups: readonly ImportBookGroup[] = []
+): string | null {
   if (group.action !== "new" || group.isUnknownMeta) return null;
   const name = group.newBookDraft.name.trim();
   const basicReason = forbiddenNewBookNameReason(name);
   if (basicReason) return basicReason;
-  if (group.createdBookKey) return null;
   const normalized = normalizeTitleBase(name);
+  const reusableKey = canReuseCreatedBook(group) ? group.createdBookKey : "";
   const sameName = books.find(
-    (book) => book.bookKey !== group.createdBookKey && normalizeTitleBase(book.name) === normalized
+    (book) => book.bookKey !== reusableKey && normalizeTitleBase(book.name) === normalized
   );
   if (sameName) {
     return `书架已存在同名书籍《${sameName.name}》：请修改书名或选择匹配现有书（不自动复用）`;
+  }
+  const batchDuplicate = groups.find(
+    (other) => other !== group
+      && other.sourceBookId !== group.sourceBookId
+      && other.action === "new"
+      && !other.isUnknownMeta
+      && normalizeTitleBase(other.newBookDraft.name) === normalized
+  );
+  if (batchDuplicate) {
+    const otherName = batchDuplicate.newBookDraft.name.trim() || batchDuplicate.sourceTitle;
+    return `与本次另一本新书《${otherName}》同名：请修改书名或选择匹配现有书`;
   }
   return null;
 }
 
 /** 书目分组是否需要人工确认（决定「确认并开始导入」是否禁用）。 */
-export function isBookGroupPending(group: ImportBookGroup, books: readonly MatchBook[] = []): boolean {
+export function isBookGroupPending(
+  group: ImportBookGroup,
+  books: readonly MatchBook[] = [],
+  groups: readonly ImportBookGroup[] = [group]
+): boolean {
   if (group.action === "pending") return true;
   if (group.action === "existing" && !group.targetBookKey.trim()) return true;
-  if (group.action === "new" && newBookNameError(group, books) !== null) return true;
+  if (group.action === "new" && newBookNameError(group, books, groups) !== null) return true;
   return false;
 }
 
 export function countPendingBooks(groups: readonly ImportBookGroup[], books: readonly MatchBook[] = []): number {
-  return groups.filter((group) => isBookGroupPending(group, books)).length;
+  return groups.filter((group) => isBookGroupPending(group, books, groups)).length;
 }
 
 export interface QuickCandidatePresentation {
@@ -337,16 +367,31 @@ function presentCandidates(candidates: readonly ImportBookCandidate[]): QuickCan
   });
 }
 
-/** 待确认候选按钮：重名显示作者、仍重名加路径/版本；快捷按钮限制数量，下拉保留全量选项。 */
+/**
+ * 待确认候选按钮与下拉共用同一套消歧：
+ * 推荐候选取前 maxQuick 个做快捷按钮（可传 allBooks 让重名消歧覆盖全部书架选项），下拉保留全量选项。
+ */
 export function presentCandidateButtons(
   candidates: readonly ImportBookCandidate[],
+  allBooks: readonly ImportBookCandidate[] = [],
   maxQuick: number = MAX_QUICK_CANDIDATES
 ): CandidateButtonPresentation {
-  const selectOptions = presentCandidates(candidates);
-  const chips = selectOptions.slice(0, Math.max(0, maxQuick));
+  const combined: ImportBookCandidate[] = [];
+  const seen = new Set<string>();
+  for (const entry of [...candidates, ...allBooks]) {
+    if (!entry.bookKey || seen.has(entry.bookKey)) continue;
+    seen.add(entry.bookKey);
+    combined.push(entry);
+  }
+  const selectOptions = presentCandidates(combined);
+  const byKey = new Map(selectOptions.map((option) => [option.bookKey, option]));
+  const recommended = candidates
+    .map((candidate) => byKey.get(candidate.bookKey))
+    .filter((option): option is QuickCandidatePresentation => Boolean(option));
+  const chips = recommended.slice(0, Math.max(0, maxQuick));
   return {
     chips,
-    hiddenCount: Math.max(0, selectOptions.length - chips.length),
+    hiddenCount: Math.max(0, recommended.length - chips.length),
     selectOptions
   };
 }

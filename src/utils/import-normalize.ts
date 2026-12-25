@@ -211,25 +211,67 @@ function isMostlyCjk(text: string): boolean {
   return /[\u3400-\u9FFF\uF900-\uFAFF]/u.test(text);
 }
 
-const CN_VOLUME_DIGITS: Record<string, string> = {
-  零: "0", 一: "1", 二: "2", 三: "3", 四: "4",
-  五: "5", 六: "6", 七: "7", 八: "8", 九: "9", 十: "10"
+const CN_NUMERAL_DIGITS: Record<string, number> = {
+  零: 0,
+  〇: 0,
+  一: 1,
+  二: 2,
+  两: 2,
+  三: 3,
+  四: 4,
+  五: 5,
+  六: 6,
+  七: 7,
+  八: 8,
+  九: 9
 };
 
-function normalizeVolumeDigits(value: string): string {
-  return value.replace(/[零一二三四五六七八九十]/g, (ch) => CN_VOLUME_DIGITS[ch] ?? ch);
+function parseVolumeNumber(value: string): number | null {
+  const text = value.trim();
+  if (!text) return null;
+  if (/^[0-9]+$/.test(text)) return Number(text);
+  if (!/^[零〇一二两三四五六七八九十百千]+$/u.test(text)) return null;
+  let total = 0;
+  let current = 0;
+  for (const ch of text) {
+    if (ch in CN_NUMERAL_DIGITS) {
+      current = CN_NUMERAL_DIGITS[ch];
+      continue;
+    }
+    const unit = ch === "十" ? 10 : ch === "百" ? 100 : ch === "千" ? 1000 : 0;
+    if (!unit) return null;
+    if (current === 0) current = 1;
+    total += current * unit;
+    current = 0;
+  }
+  return total + current;
 }
 
-/** 提取互斥卷号（第X部/卷/册/集、卷X、上中下/上中下册等），用于排除跨卷误配。 */
+function stripTrailingBracketGroups(text: string): string {
+  let current = text.trim();
+  for (;;) {
+    const match = /[（(\[【][^（）()\[\]【】]*[）)\]】]\s*$/u.exec(current);
+    if (!match) return current;
+    current = current.slice(0, match.index).trim();
+  }
+}
+
+/** 提取互斥卷号（第X部/卷/册/集、卷X、上中下/上中下册、括号数字卷号等）。 */
 export function extractTitleVolumeKeys(title: unknown): string[] {
   const raw = cleanText(title).normalize("NFKC");
   if (!raw) return [];
   const keys = new Set<string>();
-  for (const match of raw.matchAll(/第\s*([0-9零一二三四五六七八九十百]+)\s*([部卷册集])/gu)) {
-    keys.add(`第${normalizeVolumeDigits(match[1])}${match[2]}`);
+  for (const match of raw.matchAll(/第\s*([0-9零〇一二两三四五六七八九十百千]+)\s*([部卷册集])/gu)) {
+    const parsed = parseVolumeNumber(match[1]);
+    keys.add(parsed !== null ? `第${parsed}${match[2]}` : `第${match[1]}${match[2]}`);
   }
-  for (const match of raw.matchAll(/(?:卷|册)\s*([0-9零一二三四五六七八九十百]+)/gu)) {
-    keys.add(`卷${normalizeVolumeDigits(match[1])}`);
+  for (const match of raw.matchAll(/(?:卷|册)\s*([0-9零〇一二两三四五六七八九十百千]+)/gu)) {
+    const parsed = parseVolumeNumber(match[1]);
+    keys.add(parsed !== null ? `卷${parsed}` : `卷${match[1]}`);
+  }
+  for (const match of raw.matchAll(/[（(\[【]\s*([0-9]+|[零〇一二两三四五六七八九十百千]+)\s*(?:[部卷册集])?\s*[）)\]】]/gu)) {
+    const parsed = parseVolumeNumber(match[1]);
+    keys.add(parsed !== null ? `#${parsed}` : `#${match[1]}`);
   }
   for (const match of raw.matchAll(/[（(\[【]\s*([上中下])\s*(?:[册卷部集])?\s*[）)\]】]/gu)) {
     keys.add(match[1]);
@@ -246,24 +288,79 @@ export function extractTitleVolumeKeys(title: unknown): string[] {
   return [...keys].sort();
 }
 
+function titleMainKey(title: unknown): string {
+  const base = cleanText(title).normalize("NFKC").trim();
+  if (!base) return "";
+  const withoutBrackets = stripTrailingBracketGroups(stripBookBrackets(base));
+  const separator = /[:：]|(?:——|—|–|--|\s-\s)/u.exec(withoutBrackets);
+  const main = separator && separator.index > 0 ? withoutBrackets.slice(0, separator.index) : withoutBrackets;
+  return normalizeTitleBase(main);
+}
+
 function titleSubtitleKey(title: unknown): string {
   const raw = stripBookBrackets(title).normalize("NFKC").trim();
   if (!raw) return "";
   const separator = /[:：]|(?:——|—|–|--|\s-\s)/u.exec(raw);
   if (!separator || separator.index <= 0) return "";
   const tail = raw.slice(separator.index + separator[0].length);
-  return normalizeTitleBase(tail);
+  return normalizeTitleBase(stripTrailingBracketGroups(tail));
+}
+
+function normalizeBracketContent(content: string): string {
+  const trimmed = content.normalize("NFKC").trim();
+  const numbered = /^第\s*([0-9零〇一二两三四五六七八九十百千]+)\s*([部卷册集])$/u.exec(trimmed);
+  if (numbered) {
+    const parsed = parseVolumeNumber(numbered[1]);
+    return parsed !== null ? `第${parsed}${numbered[2]}` : normalizeTitleBase(trimmed);
+  }
+  if (/^[0-9]+$/.test(trimmed) || /^[零〇一二两三四五六七八九十百千]+$/u.test(trimmed)) {
+    const parsed = parseVolumeNumber(trimmed);
+    return parsed !== null ? `#${parsed}` : normalizeTitleBase(trimmed);
+  }
+  return normalizeTitleBase(trimmed);
+}
+
+function trailingBracketContents(title: unknown): string[] {
+  let current = stripBookBrackets(title).normalize("NFKC").trim();
+  const contents: string[] = [];
+  for (;;) {
+    const match = /[（(\[【]([^（）()\[\]【】]*)[）)\]】]\s*$/u.exec(current);
+    if (!match) break;
+    const content = normalizeBracketContent(match[1]);
+    if (content) contents.unshift(content);
+    current = current.slice(0, match.index).trim();
+  }
+  return contents;
+}
+
+function isVolumeLikeBracketContent(content: string): boolean {
+  return /^[0-9]+$/.test(content)
+    || /^[零〇一二两三四五六七八九十百千]+$/u.test(content)
+    || /第\s*[0-9零〇一二两三四五六七八九十百千]+\s*[部卷册集]/u.test(content)
+    || /(?:上|中|下)(?:册|卷|部|集)?/u.test(content)
+    || /(?:卷|册)\s*[0-9零〇一二两三四五六七八九十百千]+/u.test(content);
 }
 
 function titlesStronglyEquivalent(a: unknown, b: unknown): boolean {
+  const mainA = titleMainKey(a);
+  const mainB = titleMainKey(b);
+  if (!mainA || !mainB || mainA !== mainB) return false;
   const va = extractTitleVolumeKeys(a);
   const vb = extractTitleVolumeKeys(b);
   if (va.length === 0 && vb.length === 0) {
-    // 无卷号：继续检查副标题
+    // 无卷号：继续检查括注/副标题
   } else if (va.length === 0 || vb.length === 0) {
     return false;
   } else if (va.join("|") !== vb.join("|")) {
     return false;
+  }
+  const ba = trailingBracketContents(a);
+  const bb = trailingBracketContents(b);
+  if (ba.length > 0 && bb.length > 0) {
+    if (ba.join("|") !== bb.join("|")) return false;
+  } else if (ba.length !== bb.length) {
+    const only = ba.length > 0 ? ba : bb;
+    if (only.some(isVolumeLikeBracketContent)) return false;
   }
   const sa = titleSubtitleKey(a);
   const sb = titleSubtitleKey(b);
