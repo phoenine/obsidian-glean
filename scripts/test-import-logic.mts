@@ -131,7 +131,11 @@ console.log("归一化：书名 / 作者 / 正文");
 check("书名去《》与全半角/标点归一", normalizeTitleBase("《纳瓦尔宝典》：财富与幸福指南！") === "纳瓦尔宝典财富与幸福指南");
 check("titleVariants 支持冒号副标题", titleVariants("纳瓦尔宝典：财富与幸福指南").includes("纳瓦尔宝典"));
 check("titleVariants 支持破折号副标题", titleVariants("人类简史—从动物到上帝").includes("人类简史"));
-check("titleVariants 支持括号丛书/后缀", titleVariants("认知觉醒（套装共2册）").includes("认知觉醒"));
+check(
+  "titleVariants 支持括号丛书/后缀且普通括号数字后缀保持强匹配",
+  titleVariants("认知觉醒（套装共2册）").includes("认知觉醒")
+    && matchTitleStrength("认知觉醒（套装共2册）", "认知觉醒") === 2
+);
 check("副标题全名 ↔ 主书名 匹配强度为变体命中", matchTitleStrength("纳瓦尔宝典：财富与幸福指南", "《纳瓦尔宝典》") === 2);
 check("完整标题相等为 3", matchTitleStrength("分心的孩子这样教", "分心的孩子这样教") === 3);
 check("前缀匹配", matchTitleStrength("分心", "分心的孩子这样教") === 1);
@@ -412,6 +416,69 @@ const shelfAmbiguousGroup = buildImportBookGroups({
   ledger: emptyLedger,
   defaultStatus: "在读"
 })[0];
+const ordinaryBracketPositivePairs: Array<[string, string]> = [
+  ["认知觉醒（2024年修订版）", "认知觉醒"],
+  ["纳瓦尔宝典（第2版）", "纳瓦尔宝典"],
+  ["纳瓦尔宝典（十周年纪念版）", "纳瓦尔宝典"],
+  ["纳瓦尔宝典（豆瓣年度十大好书）", "纳瓦尔宝典"],
+  ["纳瓦尔宝典", "纳瓦尔宝典（十周年纪念版）"],
+  ["认知觉醒（套装共2册）", "认知觉醒"],
+  ["纳瓦尔宝典（修订版）", "纳瓦尔宝典"],
+  ["认知觉醒（套装）", "认知觉醒"]
+];
+check(
+  "普通非卷号括号后缀（年份/版次/周年/榜单/套装/修订版）正反向均保持强匹配 2",
+  ordinaryBracketPositivePairs.every(([sourceTitle, shelfTitle]) => matchTitleStrength(sourceTitle, shelfTitle) === 2)
+);
+const ordinaryPreviewGroups = ordinaryBracketPositivePairs.map(([sourceTitle, shelfTitle], index) =>
+  buildImportBookGroups({
+    source: "kindle",
+    rawBooks: [{
+      sourceBookId: `ordinary-suffix-${index}`,
+      source: "kindle",
+      sourceTitle,
+      sourceAuthor: "张译",
+      isUnknownMeta: false
+    }],
+    books: [{ bookKey: `ORDKEY${index}`, name: shelfTitle, author: ["余华"] }],
+    ledger: emptyLedger,
+    defaultStatus: "在读"
+  })[0]
+);
+check(
+  "普通括号后缀预览：唯一候选自动匹配且待确认 0",
+  ordinaryPreviewGroups.every((group, index) =>
+    group.action === "existing"
+      && group.matchOrigin === "unique"
+      && group.targetBookKey === `ORDKEY${index}`
+      && countPendingBooks([group]) === 0
+  )
+);
+const ambiguousFragmentForms = [
+  "1百卷",
+  "第一亿卷",
+  "第一兆卷",
+  "一亿卷",
+  "1十卷",
+  "一百01卷",
+  "一百一",
+  "一千二",
+  "十十",
+  "一百百",
+  "一〇十一",
+  "二十百",
+  "一万"
+];
+check(
+  "上轮分卷单位冲突与全部歧义/混写/未支持单位片段继续降级拦截",
+  matchTitleStrength("认知觉醒（第一部）", "认知觉醒（第一卷）") === 1
+    && ambiguousFragmentForms.every((form) =>
+      matchTitleStrength(`认知觉醒（${form}）`, `认知觉醒（${form}）`) === 1
+        && matchTitleStrength(`认知觉醒（${form}）`, "认知觉醒") === 1
+    )
+    && matchTitleStrength("认知觉醒（第一卷）", "认知觉醒") === 1
+    && matchTitleStrength("认知觉醒", "认知觉醒（第一卷）") === 1
+);
 check(
   "混写卷号与书架侧歧义卷号：唯一候选也进入待确认，不自动绑定",
   mixedSourceGroup.action === "pending"

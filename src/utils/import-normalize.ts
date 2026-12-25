@@ -435,14 +435,6 @@ function trailingBracketContents(title: unknown): string[] {
   return contents;
 }
 
-function isVolumeLikeBracketContent(content: string): boolean {
-  return /^[0-9]+$/.test(content)
-    || /^[零〇一二两三四五六七八九十百千万亿兆廿卅卌]+$/u.test(content)
-    || /第?\s*[0-9零〇一二两三四五六七八九十百千万亿兆廿卅卌]+\s*[部卷册集]?/u.test(content)
-    || /(?:上|中|下)(?:册|卷|部|集)?/u.test(content)
-    || /(?:卷|册)\s*[0-9零〇一二两三四五六七八九十百千万亿兆廿卅卌]+/u.test(content);
-}
-
 function hasAmbiguousTitleVolume(title: unknown): boolean {
   return analyzeTitleVolumes(title).ambiguous;
 }
@@ -463,12 +455,9 @@ function titlesStronglyEquivalent(a: unknown, b: unknown): boolean {
   }
   const ba = trailingBracketContents(a);
   const bb = trailingBracketContents(b);
-  if (ba.length > 0 && bb.length > 0) {
-    if (ba.join("|") !== bb.join("|")) return false;
-  } else if (ba.length !== bb.length) {
-    const only = ba.length > 0 ? ba : bb;
-    if (only.some(isVolumeLikeBracketContent)) return false;
-  }
+  // 单侧普通括号后缀（年份/版次/周年/榜单/套装/修订版等）不触发冲突；
+  // 明确分卷单位/歧义已由 analyzeTitleVolumes 在卷号键与 ambiguous 中处理。
+  if (ba.length > 0 && bb.length > 0 && ba.join("|") !== bb.join("|")) return false;
   const sa = titleSubtitleKey(a);
   const sb = titleSubtitleKey(b);
   if (sa && sb && sa !== sb) return false;

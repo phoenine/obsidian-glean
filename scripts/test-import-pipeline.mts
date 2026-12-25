@@ -27,7 +27,7 @@ import {
   type AppleAccessFs
 } from "../src/services/apple-books-access.ts";
 import { buildAppleAnnotationQuery, buildAppleLibraryQuery } from "../src/utils/apple-import.ts";
-import { formatFilenameTimestampLocal } from "../src/utils/import-normalize.ts";
+import { formatFilenameTimestampLocal, matchTitleStrength } from "../src/utils/import-normalize.ts";
 import { kindleBookId } from "../src/utils/kindle-import.ts";
 import {
   describeImportLedgerWork,
@@ -2655,6 +2655,139 @@ console.log("四轮复核回归：分卷单位冲突与混写/未支持单位歧
         && group.matchOrigin === "conflict"
         && group.targetBookKey === ""
         && group.candidates.length === 1
+        && preview.summary.pendingBooks === 1
+        && !matchingGate.allowed
+        && !confirmGate.allowed
+        && confirmGate.action === "blocked"
+        && rejected.length > 0
+        && countFiles(env, "读书卡片/") === 0
+        && env.service.getLedgerState().bookMappings.length === 0
+        && Object.keys(env.service.getLedgerState().items).length === 0
+        && bookList(env).length === 1
+    );
+  }
+}
+
+/* =====================================================================
+   11. 五轮窄范围复核：普通括号数字后缀不误杀 / 歧义卷号继续拦截
+   ===================================================================== */
+console.log("五轮复核回归：普通括号后缀强匹配与歧义卷号保留拦截");
+{
+  const ordinarySuffixCases: Array<[string, string]> = [
+    ["认知觉醒（2024年修订版）", "认知觉醒"],
+    ["纳瓦尔宝典（第2版）", "纳瓦尔宝典"],
+    ["纳瓦尔宝典（十周年纪念版）", "纳瓦尔宝典"],
+    ["纳瓦尔宝典（豆瓣年度十大好书）", "纳瓦尔宝典"],
+    ["纳瓦尔宝典", "纳瓦尔宝典（十周年纪念版）"],
+    ["认知觉醒（套装共2册）", "认知觉醒"],
+    ["纳瓦尔宝典（修订版）", "纳瓦尔宝典"],
+    ["认知觉醒（套装）", "认知觉醒"]
+  ];
+  for (const [index, [sourceTitle, shelfName]] of ordinarySuffixCases.entries()) {
+    const bookKey = `ORDKEY${index}`;
+    const env = makeEnv({
+      [`Books/《${shelfName}》.md`]: bookNote({ name: shelfName, key: bookKey, author: "余华" })
+    });
+    await env.service.init();
+    const text = [
+      `${sourceTitle} (张译)`,
+      "- 您在位置 #1-2的标注 | 添加于 2024年10月1日 上午9:00:00",
+      `普通括号后缀 ${index} 摘抄`,
+      "=========="
+    ].join("\n");
+    const parse = env.service.parseKindleFile(`ordinary-suffix-${index}.txt`, new TextEncoder().encode(text));
+    const preview = await env.service.prepareImport(parse);
+    const group = preview.groups[0];
+    const exec = await env.service.executeImport({ parseResult: parse, groups: preview.groups });
+    const card = excerptList(env).find((excerpt) => excerpt.quote === `普通括号后缀 ${index} 摘抄`);
+    const row = exec.perBook.find((entry) => entry.sourceBookId === group.sourceBookId);
+    const ledger = env.service.getLedgerState();
+    const activeRecord = Object.values(ledger.items).find((record) => record.sourceId === parse.items[0].sourceId);
+    const persistedLedger = JSON.parse(env.app.vault.adapter.files.get(ledgerFilePath()) ?? "{}") as {
+      bookMappings?: Array<{ sourceBookId: string; bookKey: string }>;
+      items?: Record<string, { sourceId?: string; bookKey?: string }>;
+    };
+    check(
+      `普通括号后缀 ${sourceTitle} ↔ ${shelfName}：强匹配自动归属并正确写入卡片/账本`,
+      matchTitleStrength(sourceTitle, shelfName) === 2
+        && group.action === "existing"
+        && group.matchOrigin === "unique"
+        && group.targetBookKey === bookKey
+        && preview.summary.pendingBooks === 0
+        && exec.createdCount === 1
+        && exec.createdBooksCount === 0
+        && bookList(env).length === 1
+        && countFiles(env, "读书卡片/") === 1
+        && card?.bookKey === bookKey
+        && row?.bookKey === bookKey
+        && row?.title === shelfName
+        && row?.isNewBook === false
+        && activeRecord?.bookKey === bookKey
+        && ledger.bookMappings.find((mapping) => mapping.sourceBookId === group.sourceBookId)?.bookKey === bookKey
+        && persistedLedger.bookMappings?.find((mapping) => mapping.sourceBookId === group.sourceBookId)?.bookKey === bookKey
+        && Object.values(persistedLedger.items ?? {}).some(
+          (record) => record.sourceId === parse.items[0].sourceId && record.bookKey === bookKey
+        )
+    );
+  }
+}
+{
+  // 上轮所有歧义/混写/未支持单位片段继续拦截，强制拒写零新增
+  const extraAmbiguousForms = [
+    "1百卷",
+    "第一亿卷",
+    "第一兆卷",
+    "一亿卷",
+    "1十卷",
+    "一百01卷",
+    "一百一",
+    "一千二",
+    "十十",
+    "一百百",
+    "一〇十一",
+    "二十百",
+    "一万"
+  ];
+  for (const [index, form] of extraAmbiguousForms.entries()) {
+    const shelfName = `认知觉醒（${form}）`;
+    const bookKey = `FORMKEY${index}`;
+    const env = makeEnv({
+      [`Books/《${shelfName}》.md`]: bookNote({ name: shelfName, key: bookKey, author: "余华" })
+    });
+    await env.service.init();
+    const text = [
+      `${shelfName} (张译)`,
+      "- 您在位置 #1-2的标注 | 添加于 2024年10月2日 上午9:00:00",
+      `歧义片段 ${form} 摘抄`,
+      "=========="
+    ].join("\n");
+    const parse = env.service.parseKindleFile(`ambiguous-form-${index}.txt`, new TextEncoder().encode(text));
+    const preview = await env.service.prepareImport(parse);
+    const group = preview.groups[0];
+    const liveBooks = env.books.listBooks();
+    const matchingGate = evaluateMatchingNextGate({
+      groups: preview.groups,
+      summaryPendingBooks: preview.summary.pendingBooks,
+      books: liveBooks
+    });
+    const confirmGate = evaluateImportConfirmation({
+      summary: preview.summary,
+      classified: preview.classified,
+      groups: preview.groups,
+      ledger: env.service.getLedgerState(),
+      books: liveBooks
+    });
+    let rejected = "";
+    try {
+      await env.service.executeImport({ parseResult: parse, groups: preview.groups });
+    } catch (error) {
+      rejected = error instanceof Error ? error.message : String(error);
+    }
+    check(
+      `歧义/混写片段 ${form}：继续待确认、两门禁拦截、强执被拒且零写入`,
+      group.action === "pending"
+        && group.matchOrigin === "conflict"
+        && group.targetBookKey === ""
         && preview.summary.pendingBooks === 1
         && !matchingGate.allowed
         && !confirmGate.allowed
