@@ -25,9 +25,6 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Validate release metadata
-        run: npm run release:check
-
       - name: Run typecheck
         run: npm run typecheck
 
@@ -37,8 +34,14 @@ jobs:
       - name: Run production build
         run: npm run build
 
+      - name: Validate release metadata and bundled yaml license
+        run: npm run release:check
+
       - name: Package installable plugin
         run: zip zhaizhai-ci.zip main.js manifest.json styles.css
+
+      - name: Verify packaged plugin license
+        run: npm run release:check -- --zip zhaizhai-ci.zip
 
       - name: Upload installable artifact
         uses: actions/upload-artifact@v4

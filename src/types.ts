@@ -51,6 +51,8 @@ export interface Excerpt {
   page?: number;
   tags?: string[];
   mood?: string;
+  /** 编辑会话用的原始可编辑字段快照（解析前值，用于保留旧值与并发冲突检测）。 */
+  rawEditSnapshot?: ExcerptEditSnapshot;
 }
 
 /** 新建摘抄的表单输入。 */
@@ -60,6 +62,29 @@ export interface ExcerptInput {
   chapter: string;
   page: string;
   insight: string;
+  tags: string[];
+  mood: string;
+}
+
+/**
+ * 编辑摘抄时可写回的字段。只修改更新对象中出现的字段，其余字段保持不变；
+ * chapter/page 为空字符串、null 或 undefined 时清空，tags 为空数组时清空，mood 为空字符串时清空。
+ */
+export interface ExcerptFieldUpdates {
+  quote?: string;
+  insight?: string;
+  chapter?: number | string | null;
+  page?: number | string | null;
+  tags?: readonly unknown[] | string | null;
+  mood?: string | null;
+}
+
+/** 摘抄可编辑字段的原始 frontmatter 值快照（用于草稿基线、旧值保留与冲突检测）。 */
+export interface ExcerptEditSnapshot {
+  quote: string;
+  insight: string;
+  chapter: string;
+  page: string;
   tags: string[];
   mood: string;
 }

@@ -76,18 +76,18 @@
   --mood-警醒-bg: color-mix(in srgb, #ff7a7a 10%, #ffffff);
   --mood-警醒-border: color-mix(in srgb, #ff7a7a 28%, #d9e8d5);
   --mood-警醒-text: #c2413b;
-  --mood-成长-dot: #53c270;
-  --mood-成长-bg: color-mix(in srgb, #7cd992 10%, #ffffff);
-  --mood-成长-border: color-mix(in srgb, #7cd992 32%, #d9e8d5);
-  --mood-成长-text: #2e7a44;
+  --mood-成长-dot: #8fbc3f;
+  --mood-成长-bg: color-mix(in srgb, #a7cf4d 15%, #ffffff);
+  --mood-成长-border: color-mix(in srgb, #a7cf4d 38%, #d9e8d5);
+  --mood-成长-text: #557a18;
   --mood-认知-dot: #f2a246;
   --mood-认知-bg: color-mix(in srgb, #ffb86b 11%, #ffffff);
   --mood-认知-border: color-mix(in srgb, #ffb86b 32%, #d9e8d5);
   --mood-认知-text: #b86614;
-  --mood-治愈-dot: #65ab95;
-  --mood-治愈-bg: color-mix(in srgb, #94c3b1 11%, #ffffff);
-  --mood-治愈-border: color-mix(in srgb, #94c3b1 32%, #d9e8d5);
-  --mood-治愈-text: #2e7564;
+  --mood-治愈-dot: #3fa89f;
+  --mood-治愈-bg: color-mix(in srgb, #57bdb3 12%, #ffffff);
+  --mood-治愈-border: color-mix(in srgb, #57bdb3 34%, #d9e8d5);
+  --mood-治愈-text: #1f6f67;
 
   /* 阅读状态徽标 */
   --st-在读-bg: rgba(62, 127, 52, 0.13);
@@ -185,18 +185,18 @@
   --mood-警醒-bg: color-mix(in srgb, #ff7a7a 11%, #222923);
   --mood-警醒-border: color-mix(in srgb, #ff7a7a 28%, #314033);
   --mood-警醒-text: #ff9a94;
-  --mood-成长-dot: #7cd992;
-  --mood-成长-bg: color-mix(in srgb, #7cd992 11%, #222923);
-  --mood-成长-border: color-mix(in srgb, #7cd992 28%, #314033);
-  --mood-成长-text: #89dc9c;
+  --mood-成长-dot: #c2df70;
+  --mood-成长-bg: color-mix(in srgb, #b5d95a 13%, #222923);
+  --mood-成长-border: color-mix(in srgb, #b5d95a 30%, #314033);
+  --mood-成长-text: #d2e789;
   --mood-认知-dot: #f5b971;
   --mood-认知-bg: color-mix(in srgb, #ffb86b 12%, #222923);
   --mood-认知-border: color-mix(in srgb, #ffb86b 28%, #314033);
   --mood-认知-text: #f5bd79;
-  --mood-治愈-dot: #87cdb8;
-  --mood-治愈-bg: color-mix(in srgb, #94c3b1 12%, #222923);
-  --mood-治愈-border: color-mix(in srgb, #94c3b1 28%, #314033);
-  --mood-治愈-text: #90d1be;
+  --mood-治愈-dot: #6fd4ca;
+  --mood-治愈-bg: color-mix(in srgb, #4fc0b5 13%, #222923);
+  --mood-治愈-border: color-mix(in srgb, #4fc0b5 30%, #314033);
+  --mood-治愈-text: #93e5dc;
 
   --st-在读-bg: rgba(139, 198, 129, 0.16);
   --st-在读-text: #8bc681;
@@ -1607,6 +1607,44 @@
   display: flex;
   gap: 8px;
   justify-content: flex-end;
+}
+
+.zz-excerpt-meta-grid {
+  display: grid;
+  gap: 8px 10px;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+}
+
+.zz-workspace .zz-excerpt-meta-grid .zz-inline-input {
+  background: var(--zz-surface);
+  border: 1px solid var(--zz-border-soft);
+  border-radius: var(--zz-radius-sm);
+  box-shadow: none;
+  box-sizing: border-box;
+  color: var(--zz-text);
+  font-family: inherit;
+  font-size: 12.5px;
+  height: 32px;
+  line-height: 1.4;
+  min-width: 0;
+  padding: 5px 8px;
+  width: 100%;
+}
+
+.zz-workspace .zz-excerpt-meta-grid .zz-inline-input:focus {
+  border-color: var(--zz-accent);
+  box-shadow: 0 0 0 2px var(--zz-accent-soft);
+  outline: none;
+}
+
+.zz-workspace .zz-excerpt-meta-grid input[inputmode="numeric"] {
+  font-variant-numeric: tabular-nums;
+}
+
+.zz-excerpt-legacy-hint {
+  color: color-mix(in srgb, var(--zz-score) 78%, var(--zz-text));
+  font-size: 11px;
+  line-height: 1.5;
 }
 
 /* ===== 视图三：全部摘抄（宽屏 Master-Detail） ===== */
@@ -3035,13 +3073,16 @@
   width: 100%;
 }
 
-.zz-form-inline > input[type="number"] {
+.zz-form-inline > input[type="number"],
+.zz-form-inline > input[inputmode="numeric"] {
   appearance: textfield;
   font-variant-numeric: tabular-nums;
 }
 
 .zz-form-inline > input[type="number"]::-webkit-inner-spin-button,
-.zz-form-inline > input[type="number"]::-webkit-outer-spin-button {
+.zz-form-inline > input[type="number"]::-webkit-outer-spin-button,
+.zz-form-inline > input[inputmode="numeric"]::-webkit-inner-spin-button,
+.zz-form-inline > input[inputmode="numeric"]::-webkit-outer-spin-button {
   appearance: none;
 }
 

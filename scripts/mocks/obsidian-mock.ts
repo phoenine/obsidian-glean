@@ -2,6 +2,7 @@
  * Obsidian API 的最小 mock（仅覆盖插件服务用到的部分），
  * 供 node 集成测试使用。通过 esbuild alias 把 "obsidian" 指到这里。
  */
+import { isMap, isScalar, parseDocument } from "yaml";
 
 export class Notice {
   message: string;
@@ -190,55 +191,26 @@ export class App {
 
 /** 解析插件自身序列化格式的 frontmatter（够用即可，不需要完整 YAML）。 */
 function parseFrontmatter(content: string): Record<string, unknown> {
-  const lines = content.split("\n");
-  if (lines.length === 0 || lines[0].trim() !== "---") return {};
-  const result: Record<string, unknown> = {};
-  let currentKey: string | null = null;
-  const currentList: string[] = [];
-  let inList = false;
-
+  const lines = content.split("\n").map((line) => (line.endsWith("\r") ? line.slice(0, -1) : line));
+  if (lines.length === 0 || lines[0] !== "---") return {};
+  let closingIndex = -1;
   for (let i = 1; i < lines.length; i++) {
-    const line = lines[i];
-    if (line.trim() === "---") break;
-    if (/^\s+- /.test(line)) {
-      if (!inList && currentKey !== null) {
-        result[currentKey] = currentList;
-        currentList.length = 0;
-      }
-      inList = true;
-      currentList.push(parseScalar(line.trim().slice(2)));
-      continue;
-    }
-    const match = /^([A-Za-z0-9_]+):\s*(.*)$/.exec(line);
-    if (!match) continue;
-    if (inList && currentKey !== null) {
-      result[currentKey] = [...currentList];
-      currentList.length = 0;
-      inList = false;
-    }
-    currentKey = match[1];
-    const raw = match[2].trim();
-    if (raw === "") {
-      result[currentKey] = undefined;
-    } else {
-      result[currentKey] = parseScalar(raw);
+    if (lines[i] === "---") {
+      closingIndex = i;
+      break;
     }
   }
-  if (inList && currentKey !== null) {
-    result[currentKey] = [...currentList];
+  if (closingIndex === -1) return {};
+  const innerText = lines.slice(1, closingIndex).join("\n");
+  const doc = parseDocument(innerText, { uniqueKeys: true, prettyErrors: false, strict: true });
+  if (doc.errors.length > 0 || doc.warnings.length > 0) return {};
+  const contents = doc.contents;
+  if (!contents || !isMap(contents) || (contents as { flow?: boolean }).flow === true) return {};
+  const result: Record<string, unknown> = {};
+  for (const pair of contents.items) {
+    if (!isScalar(pair.key) || typeof pair.key.value !== "string") continue;
+    const node = pair.value as { toJS?: (document: unknown) => unknown } | null;
+    result[pair.key.value] = node && typeof node.toJS === "function" ? node.toJS(doc) : null;
   }
   return result;
-}
-
-function parseScalar(raw: string): string | number | boolean {
-  if (raw.startsWith('"') && raw.endsWith('"')) {
-    return JSON.parse(raw);
-  }
-  if (raw === "true") return true;
-  if (raw === "false") return false;
-  const num = Number(raw);
-  if (raw.trim() !== "" && Number.isFinite(num) && /^-?\d+(\.\d+)?$/.test(raw)) {
-    return num;
-  }
-  return raw;
 }

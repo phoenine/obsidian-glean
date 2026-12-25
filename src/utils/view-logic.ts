@@ -265,6 +265,19 @@ export function collectMoodOptions(configured: readonly string[], excerpts: read
   return result;
 }
 
+/**
+ * 校正全部摘抄页的心情筛选：当所选自定义心情已无任何摘抄（例如刚被清空）时回退为全部，
+ * 必须在计算筛选结果与渲染前调用，避免下拉显示「全部心情」但本轮仍按旧条件显示 0 条。
+ */
+export function resolveExcerptMoodFilter(
+  currentFilter: string,
+  configuredMoods: readonly string[],
+  excerpts: readonly Pick<Excerpt, "mood">[]
+): string {
+  if (!currentFilter || currentFilter === "all") return "all";
+  return collectMoodOptions(configuredMoods, excerpts).includes(currentFilter) ? currentFilter : "all";
+}
+
 /** 思考卡片是否填写过任意字段（用于卡片指示与空态判断）。 */
 export function hasThinkingContent(card: Pick<ThinkingCard, "topic" | "initial" | "kid" | "gap" | "analogy" | "final"> | null | undefined): boolean {
   if (!card) return false;
