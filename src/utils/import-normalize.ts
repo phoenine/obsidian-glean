@@ -231,6 +231,16 @@ function parseVolumeNumber(value: string): number | null {
   if (!text) return null;
   if (/^[0-9]+$/.test(text)) return Number(text);
   if (!/^[零〇一二两三四五六七八九十百千]+$/u.test(text)) return null;
+  // 无单位连续数字按位转换（一〇一=101、一零一=101），避免逐位覆盖只剩末位
+  if (!/[十百千]/.test(text)) {
+    let digits = "";
+    for (const ch of text) {
+      if (!(ch in CN_NUMERAL_DIGITS)) return null;
+      digits += String(CN_NUMERAL_DIGITS[ch]);
+    }
+    return digits.length > 0 ? Number(digits) : null;
+  }
+  // 含十/百/千：按位权累加（十一=11、一百零一=101、一百一十一=111、一千零一=1001）
   let total = 0;
   let current = 0;
   for (const ch of text) {

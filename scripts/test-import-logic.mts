@@ -80,6 +80,7 @@ import {
   buildPreviewBookSections,
   buildImportPreview,
   defaultExpandedPreviewBookIds,
+  evaluateImportConfirmation,
   evaluateMatchingNextGate,
   findBaselineMatches,
   planImportFileNames,
@@ -284,7 +285,8 @@ const weakTitlePairs = [
   ["甲书——成长", "乙书——成长"],
   ["三体（1）", "三体（2）"],
   ["三体（黑暗森林）", "三体（死神永生）"],
-  ["三体（第十一部）", "三体（第101部）"]
+  ["三体（第十一部）", "三体（第101部）"],
+  ["长篇连载（第一〇一卷）", "长篇连载（第一卷）"]
 ];
 for (const [index, [sourceTitle, shelfTitle]] of weakTitlePairs.entries()) {
   check(`弱书名匹配反例 ${index + 1}：${sourceTitle} ↔ ${shelfTitle} 匹配强度降级`, matchTitleStrength(sourceTitle, shelfTitle) === 1);
@@ -308,6 +310,50 @@ check(
   "中文卷号按数值解析：第十一部与第11部视为同卷强等价，第101部不误配",
   matchTitleStrength("三体（第十一部）", "三体（第11部）") === 2
     && matchTitleStrength("三体（第十一部）", "三体（第101部）") === 1
+);
+check(
+  "中文逐位卷号按位转换：第一〇一卷=第101卷，与第一卷不等价，第十一卷=第11卷",
+  matchTitleStrength("长篇连载（第一〇一卷）", "长篇连载（第101卷）") === 2
+    && matchTitleStrength("长篇连载（第一〇一卷）", "长篇连载（第一卷）") === 1
+    && matchTitleStrength("长篇连载（第十一卷）", "长篇连载（第11卷）") === 2
+    && matchTitleStrength("长篇连载（第一百零一卷）", "长篇连载（第101卷）") === 2
+);
+const volumeCorrectGroup = buildImportBookGroups({
+  source: "kindle",
+  rawBooks: [{
+    sourceBookId: "vol-101-source",
+    source: "kindle",
+    sourceTitle: "长篇连载（第一〇一卷）",
+    sourceAuthor: "张译",
+    isUnknownMeta: false
+  }],
+  books: [{ bookKey: "VOL101KEY", name: "长篇连载（第101卷）", author: ["余华"] }],
+  ledger: emptyLedger,
+  defaultStatus: "在读"
+})[0];
+const volumeWrongGroup = buildImportBookGroups({
+  source: "kindle",
+  rawBooks: [{
+    sourceBookId: "vol-101-source",
+    source: "kindle",
+    sourceTitle: "长篇连载（第一〇一卷）",
+    sourceAuthor: "张译",
+    isUnknownMeta: false
+  }],
+  books: [{ bookKey: "VOL1KEY", name: "长篇连载（第一卷）", author: ["余华"] }],
+  ledger: emptyLedger,
+  defaultStatus: "在读"
+})[0];
+check(
+  "卷号匹配正反例：第一〇一卷自动匹配第101卷，不误配第一卷",
+  volumeCorrectGroup.action === "existing"
+    && volumeCorrectGroup.matchOrigin === "unique"
+    && volumeCorrectGroup.targetBookKey === "VOL101KEY"
+    && countPendingBooks([volumeCorrectGroup]) === 0
+    && volumeWrongGroup.action === "pending"
+    && volumeWrongGroup.matchOrigin === "conflict"
+    && volumeWrongGroup.targetBookKey === ""
+    && countPendingBooks([volumeWrongGroup]) === 1
 );
 const strongSubtitleGroup = buildImportBookGroups({
   source: "kindle",
@@ -576,6 +622,30 @@ check(
 );
 const errorMatchingGate = evaluateMatchingNextGate({ groups: [navalGroup], summaryPendingBooks: 0, previewError: "预览失败" });
 check("Step 3→Step 4 门禁：预览错误阻断", !errorMatchingGate.allowed && errorMatchingGate.reason === "预览失败");
+const staleTargetGroup = { ...matchedDisplay1, targetBookKey: "DELETED-KEY" };
+const missingTargetMatchingGate = evaluateMatchingNextGate({
+  groups: [staleTargetGroup],
+  summaryPendingBooks: 0,
+  books: [{ bookKey: "BOOK-m-2", name: "匹配二", author: [] }]
+});
+check(
+  "Step 3→Step 4 门禁：目标 book key 不在最新书架快照时阻断",
+  !missingTargetMatchingGate.allowed
+    && missingTargetMatchingGate.reason?.includes("目标书籍已不存在") === true
+);
+const missingTargetConfirmGate = evaluateImportConfirmation({
+  summary: { newCount: 1, importedCount: 0, ignoredCount: 0, skippedCount: 0, pendingBooks: 0, newBooksCount: 0 },
+  classified: [{ item: makeParsedItem("stale-target", "stale quote", "书", staleTargetGroup.sourceBookId, "2021-12-19-21-14-05"), group: staleTargetGroup, bucket: "new", label: "将新建摘抄卡片" }],
+  groups: [staleTargetGroup],
+  ledger: emptyImportState(),
+  books: [{ bookKey: "BOOK-m-2", name: "匹配二", author: [] }]
+});
+check(
+  "确认门禁：目标 book key 已不存在时阻断且不得 allowed",
+  !missingTargetConfirmGate.allowed
+    && missingTargetConfirmGate.action === "blocked"
+    && missingTargetConfirmGate.reason?.includes("目标书籍已不存在") === true
+);
 const perBookSortFixture = [
   { sourceBookId: "s", title: "跳过", bookKey: "", isNewBook: false, isSkippedBook: true, created: 0, skippedImported: 0, skippedIgnored: 0, skippedInvalid: 1, failed: 0 },
   { sourceBookId: "n1", title: "新书一", bookKey: "", isNewBook: true, isSkippedBook: false, created: 1, skippedImported: 0, skippedIgnored: 0, skippedInvalid: 0, failed: 0 },

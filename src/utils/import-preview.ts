@@ -339,8 +339,19 @@ export function evaluateMatchingNextGate(input: {
   previewError?: string | null;
   busy?: boolean;
 }): MatchingNextGate {
-  const pendingBooks = Math.max(input.summaryPendingBooks, countPendingBooks(input.groups, input.books));
+  const liveBookKeys = input.books ? new Set(input.books.map((book) => book.bookKey)) : null;
+  const missingTargets = liveBookKeys
+    ? input.groups.filter((group) => group.action === "existing" && group.targetBookKey && !liveBookKeys.has(group.targetBookKey))
+    : [];
+  const pendingBooks = Math.max(
+    input.summaryPendingBooks,
+    countPendingBooks(input.groups, input.books),
+    missingTargets.length
+  );
   const label = "下一步：数据预览与确认";
+  if (missingTargets.length > 0) {
+    return { allowed: false, pendingBooks, label, reason: "目标书籍已不存在，请重新选择归属" };
+  }
   if (pendingBooks > 0) {
     return { allowed: false, pendingBooks, label, reason: `还有 ${pendingBooks} 本书需要确认` };
   }
@@ -505,6 +516,10 @@ export function evaluateImportConfirmation(input: ImportConfirmationGateInput): 
   const ledgerWorkCount = baselineCount + mappingChangeCount + skipChangeCount;
   const pendingBooks = Math.max(input.summary.pendingBooks, countPendingBooks(input.groups, input.books));
   const baseLabel = newItemCount > 0 ? `确认并开始导入（${newItemCount} 条）` : "确认并写入账本";
+  const liveBookKeys = input.books ? new Set(input.books.map((book) => book.bookKey)) : null;
+  const missingTargets = liveBookKeys
+    ? input.groups.filter((group) => group.action === "existing" && group.targetBookKey && !liveBookKeys.has(group.targetBookKey))
+    : [];
 
   if (pendingBooks > 0) {
     return {
@@ -512,6 +527,19 @@ export function evaluateImportConfirmation(input: ImportConfirmationGateInput): 
       action: "blocked",
       label: baseLabel,
       reason: `还有 ${pendingBooks} 本书目待确认匹配`,
+      newItemCount,
+      baselineCount,
+      mappingChangeCount,
+      skipChangeCount,
+      ledgerWorkCount
+    };
+  }
+  if (missingTargets.length > 0) {
+    return {
+      allowed: false,
+      action: "blocked",
+      label: baseLabel,
+      reason: `目标书籍已不存在（${missingTargets.length} 本），请返回上一步重新选择`,
       newItemCount,
       baselineCount,
       mappingChangeCount,

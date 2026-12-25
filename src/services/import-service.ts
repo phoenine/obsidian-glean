@@ -458,32 +458,32 @@ export class ImportService {
     await this.reconcileLedger();
     const { match } = this.listMatchBooks();
     const bookKeys = new Set(match.map((book) => book.bookKey));
-    let changed = false;
     const validated = groups.map((group) => {
+      // 所有组都按最新书架重建候选，避免共享候选列表残留已删除书
+      const freshCandidates = findBookCandidates(group.sourceTitle, match).candidates.map(toCandidate);
       if (group.action === "existing" && group.targetBookKey) {
-        if (bookKeys.has(group.targetBookKey)) return group;
-        changed = true;
-        const candidates = findBookCandidates(group.sourceTitle, match).candidates.map(toCandidate);
-        return {
-          ...group,
-          action: "pending" as const,
-          targetBookKey: "",
-          candidates,
-          conflictReason: "原匹配书籍已不存在，请重新选择归属",
-          authorHint: undefined
-        };
+        if (!bookKeys.has(group.targetBookKey)) {
+          return {
+            ...group,
+            action: "pending" as const,
+            targetBookKey: "",
+            candidates: freshCandidates,
+            conflictReason: "原匹配书籍已不存在，请重新选择归属",
+            authorHint: undefined
+          };
+        }
+        return { ...group, candidates: freshCandidates };
       }
       if (group.action === "new" && group.createdBookKey && (!bookKeys.has(group.createdBookKey) || !canReuseCreatedBook(group))) {
-        changed = true;
-        const copy = { ...group };
+        const copy = { ...group, candidates: freshCandidates };
         delete copy.createdBookKey;
         delete copy.createdBookName;
         delete copy.createdBookBasename;
         return copy;
       }
-      return group;
+      return { ...group, candidates: freshCandidates };
     });
-    return this.buildPreviewWithGroups(parseResult, changed ? validated : groups);
+    return this.buildPreviewWithGroups(parseResult, validated);
   }
 
   /** 用户调整书目匹配/新建书草稿/记住跳过后，同步重算预览与 5 桶统计。 */

@@ -29,7 +29,11 @@ import {
 import { buildAppleAnnotationQuery, buildAppleLibraryQuery } from "../src/utils/apple-import.ts";
 import { formatFilenameTimestampLocal } from "../src/utils/import-normalize.ts";
 import { kindleBookId } from "../src/utils/kindle-import.ts";
-import { describeImportLedgerWork, evaluateImportConfirmation } from "../src/utils/import-preview.ts";
+import {
+  describeImportLedgerWork,
+  evaluateImportConfirmation,
+  evaluateMatchingNextGate
+} from "../src/utils/import-preview.ts";
 import { APPLE_PRIVACY_SETTINGS_URL, APPLE_TMP_COPY_DIR } from "../src/utils/apple-access.ts";
 import type { ImportBookGroup, ImportExecutionProgress, ImportParseResult } from "../src/utils/import-types.ts";
 import type { ZhaiZhaiSettings } from "../src/types.ts";
@@ -2297,6 +2301,170 @@ console.log("L2 复核二轮回归：建书重试、回退改名、同批同名�
   check(
     "删除目标书刷新后待确认阻止进入执行",
     deletedTargetRejected.includes("待确认") && countFiles(env, "读书卡片/") === 0
+  );
+}
+
+/* =====================================================================
+   9. 三轮复核回归：中文逐位卷号 / 共享候选删除后门禁与刷新
+   ===================================================================== */
+console.log("三轮复核回归：中文卷号匹配与共享候选失效校验");
+{
+  // P1 中文逐位卷号：第一〇一卷 = 第101卷，不得误配第一卷；最终书籍/卡片/账本一致
+  const env = makeEnv({
+    "Books/《长篇连载（第101卷）》.md": bookNote({ name: "长篇连载（第101卷）", key: "VOL101KEY", author: "余华" })
+  });
+  await env.service.init();
+  const text = [
+    "长篇连载（第一〇一卷） (张译)",
+    "- 您在位置 #1-2的标注 | 添加于 2024年8月1日 上午9:00:00",
+    "卷号一致性摘抄正文",
+    "=========="
+  ].join("\n");
+  const parse = env.service.parseKindleFile("volume-101.txt", new TextEncoder().encode(text));
+  const preview = await env.service.prepareImport(parse);
+  const group = preview.groups[0];
+  check(
+    "第一〇一卷对第101卷：强等价自动匹配且待确认 0",
+    group.action === "existing"
+      && group.matchOrigin === "unique"
+      && group.targetBookKey === "VOL101KEY"
+      && preview.summary.pendingBooks === 0
+  );
+  const exec = await env.service.executeImport({ parseResult: parse, groups: preview.groups });
+  const card = excerptList(env).find((excerpt) => excerpt.quote === "卷号一致性摘抄正文");
+  const row = exec.perBook.find((entry) => entry.sourceBookId === group.sourceBookId);
+  const ledger = env.service.getLedgerState();
+  const activeRecord = Object.values(ledger.items).find((record) => record.sourceId === parse.items[0].sourceId);
+  check(
+    "第一〇一卷最终书籍/卡片/结果/账本一致指向第101卷",
+    exec.createdCount === 1
+      && exec.createdBooksCount === 0
+      && Boolean(card)
+      && card?.bookKey === "VOL101KEY"
+      && (env.app.vault.contents.get(card?.path ?? "") ?? "").includes("book_key: VOL101KEY")
+      && row?.bookKey === "VOL101KEY"
+      && row?.title === "长篇连载（第101卷）"
+      && row?.isNewBook === false
+      && activeRecord?.bookKey === "VOL101KEY"
+      && ledger.bookMappings.find((mapping) => mapping.sourceBookId === group.sourceBookId)?.bookKey === "VOL101KEY"
+      && Boolean(env.app.vault.contents.get("Books/《长篇连载（第101卷）》.md"))
+  );
+}
+{
+  const env = makeEnv({
+    "Books/《长篇连载（第一卷）》.md": bookNote({ name: "长篇连载（第一卷）", key: "VOL1KEY", author: "余华" })
+  });
+  await env.service.init();
+  const text = [
+    "长篇连载（第一〇一卷） (张译)",
+    "- 您在位置 #1-2的标注 | 添加于 2024年8月1日 上午9:00:00",
+    "卷号不误配摘抄正文",
+    "=========="
+  ].join("\n");
+  const parse = env.service.parseKindleFile("volume-1-wrong.txt", new TextEncoder().encode(text));
+  const preview = await env.service.prepareImport(parse);
+  const group = preview.groups[0];
+  check(
+    "第一〇一卷对第一卷：弱匹配进入待确认不自动归属",
+    group.action === "pending"
+      && group.matchOrigin === "conflict"
+      && group.targetBookKey === ""
+      && group.candidates.length === 1
+      && preview.summary.pendingBooks === 1
+  );
+}
+{
+  // P2 多组共享候选：删除 A 后所有组候选都过滤 A；失效 key 被门禁/执行拒绝
+  const env = makeEnv({
+    "Books/《目标甲》.md": bookNote({ name: "目标甲", key: "KEYA", author: "张译" }),
+    "Books/《目标乙》.md": bookNote({ name: "目标乙", key: "KEYB", author: "李明" })
+  });
+  await env.service.init();
+  const text = [
+    "目标 (张译)",
+    "- 您在位置 #1-2的标注 | 添加于 2024年8月2日 上午9:00:00",
+    "目标甲来源摘抄",
+    "==========",
+    "目标 (李明)",
+    "- 您在位置 #3-4的标注 | 添加于 2024年8月2日 上午9:00:01",
+    "目标乙来源摘抄",
+    "=========="
+  ].join("\n");
+  const parse = env.service.parseKindleFile("shared-candidates.txt", new TextEncoder().encode(text));
+  const preview = await env.service.prepareImport(parse);
+  const group1 = preview.groups.find((entry) => entry.sourceAuthor === "张译")!;
+  const group2 = preview.groups.find((entry) => entry.sourceAuthor === "李明")!;
+  check(
+    "共享候选前置：两组均待确认并同时含 A/B 候选",
+    preview.groups.length === 2
+      && group1.action === "pending"
+      && group2.action === "pending"
+      && group1.candidates.length === 2
+      && group2.candidates.length === 2
+      && group1.candidates.some((c) => c.bookKey === "KEYA")
+      && group2.candidates.some((c) => c.bookKey === "KEYA")
+  );
+  const manualGroups: ImportBookGroup[] = preview.groups.map((entry) =>
+    entry.sourceAuthor === "张译"
+      ? { ...entry, action: "existing" as const, targetBookKey: "KEYA" }
+      : { ...entry, action: "existing" as const, targetBookKey: "KEYB" }
+  );
+  env.app.vault.removeFile("Books/《目标甲》.md");
+  const refreshed = await env.service.refreshPreviewWithGroups(parse, manualGroups);
+  const refreshed1 = refreshed.groups.find((entry) => entry.sourceAuthor === "张译")!;
+  const refreshed2 = refreshed.groups.find((entry) => entry.sourceAuthor === "李明")!;
+  check(
+    "删除共享候选 A 后刷新：两组候选均不含 A，失效当前选择转待确认，有效 B 保留",
+    refreshed.summary.pendingBooks === 1
+      && refreshed1.action === "pending"
+      && refreshed1.targetBookKey === ""
+      && refreshed1.candidates.every((c) => c.bookKey !== "KEYA")
+      && refreshed1.candidates.some((c) => c.bookKey === "KEYB")
+      && refreshed2.action === "existing"
+      && refreshed2.targetBookKey === "KEYB"
+      && refreshed2.candidates.every((c) => c.bookKey !== "KEYA")
+      && refreshed2.candidates.some((c) => c.bookKey === "KEYB")
+  );
+  const staleSelectionGroups: ImportBookGroup[] = refreshed.groups.map((entry) =>
+    entry.sourceAuthor === "张译"
+      ? { ...entry, action: "skip" as const, targetBookKey: "", conflictReason: undefined }
+      : { ...entry, action: "existing" as const, targetBookKey: "KEYA" }
+  );
+  const stalePreview = env.service.buildPreviewWithGroups(parse, staleSelectionGroups);
+  const liveBooks = env.books.listBooks();
+  const staleMatchingGate = evaluateMatchingNextGate({
+    groups: staleSelectionGroups,
+    summaryPendingBooks: stalePreview.summary.pendingBooks,
+    books: liveBooks
+  });
+  const staleConfirmGate = evaluateImportConfirmation({
+    summary: stalePreview.summary,
+    classified: stalePreview.classified,
+    groups: staleSelectionGroups,
+    ledger: env.service.getLedgerState(),
+    books: liveBooks
+  });
+  check(
+    "已删除候选无法通过门禁：匹配门禁/确认门禁按最新书架阻断且 allowed=false",
+    stalePreview.summary.pendingBooks === 0
+      && !staleMatchingGate.allowed
+      && staleMatchingGate.reason?.includes("目标书籍已不存在") === true
+      && !staleConfirmGate.allowed
+      && staleConfirmGate.action === "blocked"
+      && staleConfirmGate.reason?.includes("目标书籍已不存在") === true
+  );
+  let staleExecError = "";
+  try {
+    await env.service.executeImport({ parseResult: parse, groups: staleSelectionGroups });
+  } catch (error) {
+    staleExecError = error instanceof Error ? error.message : String(error);
+  }
+  check(
+    "已删除候选执行前核验阻断，不写卡片/不写错数据",
+    staleExecError.includes("不存在")
+      && countFiles(env, "读书卡片/") === 0
+      && bookList(env).length === 1
+      && Object.keys(env.service.getLedgerState().items).length === 0
   );
 }
 
