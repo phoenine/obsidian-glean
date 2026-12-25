@@ -286,7 +286,11 @@ const weakTitlePairs = [
   ["三体（1）", "三体（2）"],
   ["三体（黑暗森林）", "三体（死神永生）"],
   ["三体（第十一部）", "三体（第101部）"],
-  ["长篇连载（第一〇一卷）", "长篇连载（第一卷）"]
+  ["长篇连载（第一〇一卷）", "长篇连载（第一卷）"],
+  ["长篇连载（第一部）", "长篇连载（第一卷）"],
+  ["长篇连载（第十一册）", "长篇连载（第11集）"],
+  ["长篇连载（1百卷）", "长篇连载（第100卷）"],
+  ["长篇连载（第一亿卷）", "长篇连载（第100000000卷）"]
 ];
 for (const [index, [sourceTitle, shelfTitle]] of weakTitlePairs.entries()) {
   check(`弱书名匹配反例 ${index + 1}：${sourceTitle} ↔ ${shelfTitle} 匹配强度降级`, matchTitleStrength(sourceTitle, shelfTitle) === 1);
@@ -359,6 +363,65 @@ const standardUnitVolumes: Array<[string, string]> = [
 check(
   "结构明确的中文卷号（含逐位数字）按数值等价匹配",
   standardUnitVolumes.every(([cn, num]) => matchTitleStrength(`长篇连载（第${cn}卷）`, `长篇连载（第${num}卷）`) === 2)
+);
+check(
+  "不同分卷单位（部/卷、册/集）保留单位层级，不自动强等价",
+  matchTitleStrength("长篇连载（第一部）", "长篇连载（第一卷）") === 1
+    && matchTitleStrength("长篇连载（第十一册）", "长篇连载（第11集）") === 1
+    && matchTitleStrength("长篇连载（第十一部）", "长篇连载（第11部）") === 2
+    && matchTitleStrength("长篇连载（第一部）", "长篇连载（第二部）") === 1
+);
+const mixedAmbiguousPairs: Array<[string, string]> = [
+  ["长篇连载（1百卷）", "长篇连载（1百卷）"],
+  ["长篇连载（第一亿卷）", "长篇连载（第一亿卷）"],
+  ["长篇连载（1百卷）", "长篇连载（第一亿卷）"],
+  ["长篇连载（第一亿卷）", "长篇连载（1百卷）"],
+  ["长篇连载（1百卷）", "长篇连载"],
+  ["长篇连载", "长篇连载（1百卷）"],
+  ["长篇连载（第一亿卷）", "长篇连载"],
+  ["长篇连载", "长篇连载（第一亿卷）"],
+  ["长篇连载（第一兆卷）", "长篇连载（第一兆卷）"]
+];
+check(
+  "疑似卷号混写/未支持单位（1百卷、第一亿卷等）同串/反向/书架侧/无卷号均降级不自动匹配",
+  mixedAmbiguousPairs.every(([sourceTitle, shelfTitle]) => matchTitleStrength(sourceTitle, shelfTitle) === 1)
+);
+const mixedSourceGroup = buildImportBookGroups({
+  source: "kindle",
+  rawBooks: [{
+    sourceBookId: "mixed-volume-source",
+    source: "kindle",
+    sourceTitle: "长篇连载（1百卷）",
+    sourceAuthor: "张译",
+    isUnknownMeta: false
+  }],
+  books: [{ bookKey: "MIXEDKEY", name: "长篇连载（1百卷）", author: ["余华"] }],
+  ledger: emptyLedger,
+  defaultStatus: "在读"
+})[0];
+const shelfAmbiguousGroup = buildImportBookGroups({
+  source: "kindle",
+  rawBooks: [{
+    sourceBookId: "plain-volume-source",
+    source: "kindle",
+    sourceTitle: "长篇连载",
+    sourceAuthor: "张译",
+    isUnknownMeta: false
+  }],
+  books: [{ bookKey: "AMBIGUOUSKEY", name: "长篇连载（第一亿卷）", author: ["余华"] }],
+  ledger: emptyLedger,
+  defaultStatus: "在读"
+})[0];
+check(
+  "混写卷号与书架侧歧义卷号：唯一候选也进入待确认，不自动绑定",
+  mixedSourceGroup.action === "pending"
+    && mixedSourceGroup.targetBookKey === ""
+    && mixedSourceGroup.candidates.length === 1
+    && countPendingBooks([mixedSourceGroup]) === 1
+    && shelfAmbiguousGroup.action === "pending"
+    && shelfAmbiguousGroup.targetBookKey === ""
+    && shelfAmbiguousGroup.candidates.length === 1
+    && countPendingBooks([shelfAmbiguousGroup]) === 1
 );
 const ambiguousVolumeTitles = [
   ["第一百一卷", "第101卷"],

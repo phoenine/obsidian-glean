@@ -324,23 +324,47 @@ function stripTrailingBracketGroups(text: string): string {
   }
 }
 
-/** 提取互斥卷号（第X部/卷/册/集、卷X、上中下/上中下册、括号数字卷号等）。 */
-export function extractTitleVolumeKeys(title: unknown): string[] {
+/**
+ * 统一分析疑似卷号片段：
+ * - 保留显式分卷单位（部/卷/册/集）与数字归一（v:101卷、v:11部）
+ * - 扩大疑似片段识别（阿拉伯数字+中文单位混写、亿/兆等未支持单位、缺位/重复/逆序等）
+ * - 任何无法严格解析的疑似卷号均标记 ambiguous，供完整标题相等/强等价判定保守拒绝
+ */
+function analyzeTitleVolumes(title: unknown): { keys: string[]; ambiguous: boolean } {
   const raw = cleanText(title).normalize("NFKC");
-  if (!raw) return [];
   const keys = new Set<string>();
-  for (const match of raw.matchAll(/第\s*([0-9零〇一二两三四五六七八九十百千万]+)\s*([部卷册集])/gu)) {
-    const parsed = parseVolumeNumber(match[1]);
-    keys.add(parsed !== null ? `v:${parsed}` : `?v:${match[1]}${match[2]}`);
+  let ambiguous = false;
+  if (!raw) return { keys: [], ambiguous: false };
+  const numeralPattern = "[0-9零〇一二两三四五六七八九十百千万亿兆廿卅卌]+";
+  const record = (numeralRaw: string, unit: string) => {
+    const parsed = parseVolumeNumber(numeralRaw);
+    if (parsed === null) {
+      ambiguous = true;
+      keys.add(`?v:${numeralRaw}${unit}`);
+      return;
+    }
+    keys.add(`v:${parsed}${unit}`);
+  };
+
+  // 第X部/卷/册/集（含混写、未支持单位等）
+  for (const match of raw.matchAll(new RegExp(`第\\s*(${numeralPattern})\\s*([部卷册集])`, "gu"))) {
+    record(match[1], match[2]);
   }
-  for (const match of raw.matchAll(/(?:卷|册)\s*([0-9零〇一二两三四五六七八九十百千万]+)/gu)) {
-    const parsed = parseVolumeNumber(match[1]);
-    keys.add(parsed !== null ? `v:${parsed}` : `?v:${match[1]}`);
+  // 卷X/册X（保留显式单位）
+  for (const match of raw.matchAll(new RegExp(`([卷册])\\s*(${numeralPattern})`, "gu"))) {
+    record(match[2], match[1]);
   }
-  for (const match of raw.matchAll(/[（(\[【]\s*([0-9]+|[零〇一二两三四五六七八九十百千万]+)\s*(?:[部卷册集])?\s*[）)\]】]/gu)) {
-    const parsed = parseVolumeNumber(match[1]);
-    keys.add(parsed !== null ? `v:${parsed}` : `?v:${match[1]}`);
+  // 括号内完整疑似卷号片段（含无「第」的 1百卷、第101卷、第一亿卷、101、一百一 等）
+  for (const match of raw.matchAll(/[（(\[【]\s*([^（）()\[\]【】]+?)\s*[）)\]】]/gu)) {
+    const content = match[1].trim();
+    if (!content) continue;
+    if (/^[上中下]\s*(?:[册卷部集])?$/u.test(content)) continue;
+    const bracketVolume = new RegExp(`^第?\\s*(${numeralPattern})\\s*([部卷册集])?$`, "u").exec(content);
+    if (bracketVolume) {
+      record(bracketVolume[1], bracketVolume[2] ?? "");
+    }
   }
+  // 上中下（无数字单位，单独保留）
   for (const match of raw.matchAll(/[（(\[【]\s*([上中下])\s*(?:[册卷部集])?\s*[）)\]】]/gu)) {
     keys.add(match[1]);
   }
@@ -350,10 +374,23 @@ export function extractTitleVolumeKeys(title: unknown): string[] {
   for (const match of raw.matchAll(/([上中下])\s*([册卷部集])/gu)) {
     keys.add(match[1]);
   }
+  // vol/part/book 英文写法
   for (const match of raw.matchAll(/\b(vol(?:ume)?|part|book)\s*\.?\s*([0-9ivx]+)\b/giu)) {
     keys.add(`${match[1].toLowerCase()}${match[2].toLowerCase()}`);
   }
-  return [...keys].sort();
+  // 任意位置「数字片段+分卷单位」若无法严格解析，同样标记歧义（不依赖问号键）
+  for (const match of raw.matchAll(new RegExp(`(${numeralPattern})\\s*([部卷册集])`, "gu"))) {
+    if (parseVolumeNumber(match[1]) === null) {
+      ambiguous = true;
+      keys.add(`?v:${match[1]}${match[2]}`);
+    }
+  }
+  return { keys: [...keys].sort(), ambiguous };
+}
+
+/** 提取互斥卷号（保留显式单位；不确定项以 ?v: 保留原串）。 */
+export function extractTitleVolumeKeys(title: unknown): string[] {
+  return analyzeTitleVolumes(title).keys;
 }
 
 function titleMainKey(title: unknown): string {
@@ -376,10 +413,10 @@ function titleSubtitleKey(title: unknown): string {
 
 function normalizeBracketContent(content: string): string {
   const trimmed = content.normalize("NFKC").trim();
-  const numbered = /^第?\s*([0-9零〇一二两三四五六七八九十百千万]+)\s*([部卷册集])?$/u.exec(trimmed);
+  const numbered = /^第?\s*([0-9零〇一二两三四五六七八九十百千万亿兆廿卅卌]+)\s*([部卷册集])?$/u.exec(trimmed);
   if (numbered) {
     const parsed = parseVolumeNumber(numbered[1]);
-    if (parsed !== null) return `v:${parsed}`;
+    if (parsed !== null) return `v:${parsed}${numbered[2] ?? ""}`;
     return `?${normalizeTitleBase(trimmed)}`;
   }
   return normalizeTitleBase(trimmed);
@@ -400,14 +437,14 @@ function trailingBracketContents(title: unknown): string[] {
 
 function isVolumeLikeBracketContent(content: string): boolean {
   return /^[0-9]+$/.test(content)
-    || /^[零〇一二两三四五六七八九十百千万]+$/u.test(content)
-    || /第\s*[0-9零〇一二两三四五六七八九十百千万]+\s*[部卷册集]/u.test(content)
+    || /^[零〇一二两三四五六七八九十百千万亿兆廿卅卌]+$/u.test(content)
+    || /第?\s*[0-9零〇一二两三四五六七八九十百千万亿兆廿卅卌]+\s*[部卷册集]?/u.test(content)
     || /(?:上|中|下)(?:册|卷|部|集)?/u.test(content)
-    || /(?:卷|册)\s*[0-9零〇一二两三四五六七八九十百千万]+/u.test(content);
+    || /(?:卷|册)\s*[0-9零〇一二两三四五六七八九十百千万亿兆廿卅卌]+/u.test(content);
 }
 
 function hasAmbiguousTitleVolume(title: unknown): boolean {
-  return extractTitleVolumeKeys(title).some((key) => key.startsWith("?"));
+  return analyzeTitleVolumes(title).ambiguous;
 }
 
 function titlesStronglyEquivalent(a: unknown, b: unknown): boolean {

@@ -2535,6 +2535,139 @@ console.log("三轮复核回归：中文卷号匹配与共享候选失效校验"
   );
 }
 
+/* =====================================================================
+   10. 四轮窄范围复核：分卷单位层级 / 混写与未支持单位歧义
+   ===================================================================== */
+console.log("四轮复核回归：分卷单位冲突与混写/未支持单位歧义卷号");
+{
+  // P1-1 不同分卷单位（部 vs 卷、册 vs 集）不得强等价自动匹配，门禁/执行均拒绝
+  const unitConflictCases: Array<[string, string]> = [
+    ["第一部", "第一卷"],
+    ["第十一册", "第11集"]
+  ];
+  for (const [index, [sourceVol, shelfVol]] of unitConflictCases.entries()) {
+    const shelfName = `长篇连载（${shelfVol}）`;
+    const env = makeEnv({
+      [`Books/《${shelfName}》.md`]: bookNote({
+        name: shelfName,
+        key: `UNITKEY${index}`,
+        author: "余华"
+      })
+    });
+    await env.service.init();
+    const text = [
+      `长篇连载（${sourceVol}） (张译)`,
+      "- 您在位置 #1-2的标注 | 添加于 2024年9月1日 上午9:00:00",
+      `单位冲突 ${sourceVol} 摘抄`,
+      "=========="
+    ].join("\n");
+    const parse = env.service.parseKindleFile(`unit-conflict-${index}.txt`, new TextEncoder().encode(text));
+    const preview = await env.service.prepareImport(parse);
+    const group = preview.groups[0];
+    const liveBooks = env.books.listBooks();
+    const matchingGate = evaluateMatchingNextGate({
+      groups: preview.groups,
+      summaryPendingBooks: preview.summary.pendingBooks,
+      books: liveBooks
+    });
+    const confirmGate = evaluateImportConfirmation({
+      summary: preview.summary,
+      classified: preview.classified,
+      groups: preview.groups,
+      ledger: env.service.getLedgerState(),
+      books: liveBooks
+    });
+    let rejected = "";
+    try {
+      await env.service.executeImport({ parseResult: parse, groups: preview.groups });
+    } catch (error) {
+      rejected = error instanceof Error ? error.message : String(error);
+    }
+    check(
+      `不同分卷单位 ${sourceVol} ↔ ${shelfVol}：待确认、两门禁拦截、强执被拒不写卡/映射/账本`,
+      group.action === "pending"
+        && group.matchOrigin === "conflict"
+        && group.targetBookKey === ""
+        && group.candidates.length === 1
+        && preview.summary.pendingBooks === 1
+        && !matchingGate.allowed
+        && !confirmGate.allowed
+        && confirmGate.action === "blocked"
+        && rejected.length > 0
+        && countFiles(env, "读书卡片/") === 0
+        && env.service.getLedgerState().bookMappings.length === 0
+        && Object.keys(env.service.getLedgerState().items).length === 0
+    );
+  }
+}
+{
+  // P1-2 混写/未支持单位卷号：同串、反向、书架侧歧义、对无卷号书均转待确认并拒绝写入
+  const mixedAmbiguousScenarios: Array<[string, string]> = [
+    ["长篇连载（1百卷）", "长篇连载（1百卷）"],
+    ["长篇连载（第一亿卷）", "长篇连载（第一亿卷）"],
+    ["长篇连载（第一亿卷）", "长篇连载（1百卷）"],
+    ["长篇连载（1百卷）", "长篇连载（第一亿卷）"],
+    ["长篇连载（1百卷）", "长篇连载"],
+    ["长篇连载（第一亿卷）", "长篇连载"],
+    ["长篇连载", "长篇连载（1百卷）"],
+    ["长篇连载", "长篇连载（第一亿卷）"]
+  ];
+  for (const [index, [sourceTitle, shelfName]] of mixedAmbiguousScenarios.entries()) {
+    const env = makeEnv({
+      [`Books/《${shelfName}》.md`]: bookNote({
+        name: shelfName,
+        key: `MIXEDKEY${index}`,
+        author: "余华"
+      })
+    });
+    await env.service.init();
+    const text = [
+      `${sourceTitle} (张译)`,
+      "- 您在位置 #1-2的标注 | 添加于 2024年9月2日 上午9:00:00",
+      `混写歧义 ${sourceTitle} 摘抄`,
+      "=========="
+    ].join("\n");
+    const parse = env.service.parseKindleFile(`mixed-ambiguous-${index}.txt`, new TextEncoder().encode(text));
+    const preview = await env.service.prepareImport(parse);
+    const group = preview.groups[0];
+    const liveBooks = env.books.listBooks();
+    const matchingGate = evaluateMatchingNextGate({
+      groups: preview.groups,
+      summaryPendingBooks: preview.summary.pendingBooks,
+      books: liveBooks
+    });
+    const confirmGate = evaluateImportConfirmation({
+      summary: preview.summary,
+      classified: preview.classified,
+      groups: preview.groups,
+      ledger: env.service.getLedgerState(),
+      books: liveBooks
+    });
+    let rejected = "";
+    try {
+      await env.service.executeImport({ parseResult: parse, groups: preview.groups });
+    } catch (error) {
+      rejected = error instanceof Error ? error.message : String(error);
+    }
+    check(
+      `混写/未支持单位 ${sourceTitle} ↔ ${shelfName}：待确认、两门禁拦截、强执被拒不写卡/映射/账本`,
+      group.action === "pending"
+        && group.matchOrigin === "conflict"
+        && group.targetBookKey === ""
+        && group.candidates.length === 1
+        && preview.summary.pendingBooks === 1
+        && !matchingGate.allowed
+        && !confirmGate.allowed
+        && confirmGate.action === "blocked"
+        && rejected.length > 0
+        && countFiles(env, "读书卡片/") === 0
+        && env.service.getLedgerState().bookMappings.length === 0
+        && Object.keys(env.service.getLedgerState().items).length === 0
+        && bookList(env).length === 1
+    );
+  }
+}
+
 console.log("");
 console.log(`共 ${assertions} 条断言`);
 if (failures > 0) {
