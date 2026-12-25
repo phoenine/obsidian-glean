@@ -1,7 +1,7 @@
 {
   "id": "zhaizhai",
   "name": "拾墨 Glean",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "minAppVersion": "1.7.0",
   "description": "读书摘抄插件：录入最近阅读的书籍与摘抄卡片，以 KnowledgeOS 格式保存到 Books/ 与 读书卡片/。",
   "author": "phoenine",
