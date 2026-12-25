@@ -473,10 +473,10 @@ await rejectsExcerptUpdate("拒绝空 quote 写回", { quote: "   " });
 console.log("旧卡旧值只改心情不丢数据（保留原始 YAML）");
 function parseFrontmatterObject(content: string): Record<string, unknown> {
   const lines = content.split("\n");
-  if (lines[0]?.trim() !== "---") return {};
+  if (lines[0] !== "---") return {};
   let closing = -1;
   for (let i = 1; i < lines.length; i++) {
-    if (lines[i].trim() === "---") {
+    if (lines[i] === "---") {
       closing = i;
       break;
     }
@@ -772,6 +772,516 @@ try {
 check(
   "缺少 frontmatter 结束分隔符拒写且保留原内容",
   missingEndRejected && (await app.vault.read(missingEndFile)) === missingEndBefore
+);
+
+// ---- L2 复核增量：多行标量 / 严格 YAML / 边界 / 旧卡类型 / 保存中状态 ----
+function makeCard(options: {
+  created: string;
+  quoteLine?: string;
+  chapterLine?: string;
+  pageLine?: string;
+  tagsLines?: string[];
+  moodLine?: string;
+  extraLines?: string[];
+  body?: string;
+}): string {
+  return [
+    "---",
+    `created: ${options.created}`,
+    "book_key: super-parenting",
+    options.quoteLine ?? "quote: 原文",
+    'book: "[[《分心的孩子这样教》]]"',
+    "insight:",
+    options.chapterLine ?? "chapter:",
+    options.pageLine ?? "page:",
+    ...(options.tagsLines ?? ["tags:"]),
+    options.moodLine ?? "mood: 冷静",
+    ...(options.extraLines ?? []),
+    "---",
+    "",
+    options.body ?? "正文",
+    ""
+  ].join("\n");
+}
+
+console.log("多行原文外部修改冲突");
+const multilineCases = [
+  {
+    name: "plain",
+    initialQuote: "quote: hello",
+    externalQuote: "quote: hello\n  external",
+    initialValue: "hello",
+    externalValue: "hello external"
+  },
+  {
+    name: "quoted",
+    initialQuote: 'quote: "hello"',
+    externalQuote: 'quote: "hello\n  external"',
+    initialValue: "hello",
+    externalValue: "hello external"
+  },
+  {
+    name: "block",
+    initialQuote: "quote: |\n  hello",
+    externalQuote: "quote: |\n  hello\n  external",
+    initialValue: "hello\n",
+    externalValue: "hello\nexternal\n"
+  }
+] as const;
+let multilineIndex = 0;
+for (const item of multilineCases) {
+  const fileName = `读书卡片/文章摘要_2026-04-16-10-00-0${multilineIndex}.md`;
+  multilineIndex += 1;
+  const initialContent = makeCard({ created: "2026/04/16", quoteLine: item.initialQuote });
+  const externalContent = makeCard({ created: "2026/04/16", quoteLine: item.externalQuote });
+  const mlFile = await app.vault.create(fileName, initialContent);
+  const baseline = await excerpts.readExcerptEditSnapshot(mlFile);
+  check(`多行 ${item.name} 初始快照`, baseline.quote === item.initialValue, JSON.stringify(baseline.quote));
+  await app.vault.process(mlFile, () => externalContent);
+  const liveSnapshot = await excerpts.readExcerptEditSnapshot(mlFile);
+  check(
+    `多行 ${item.name} 实时快照按 YAML 规则解析`,
+    liveSnapshot.quote === item.externalValue,
+    JSON.stringify(liveSnapshot.quote)
+  );
+  const mlStore = new ExcerptEditSessionStore();
+  const mlSession = mlStore.open(mlFile.path, baseline);
+  mlSession.draft.quote = "my";
+  const mlValidation = validateExcerptEditSession(mlSession);
+  mlStore.beginSave(mlSession);
+  let mlError: unknown = null;
+  try {
+    await excerpts.updateExcerptFields(
+      mlFile,
+      mlValidation.ok ? mlValidation.changes.updates : {},
+      { baseline: mlSession.rawBaseline }
+    );
+  } catch (error) {
+    mlError = error;
+  }
+  mlStore.failSave(mlSession, mlError instanceof Error ? mlError.message : String(mlError));
+  const mlAfter = await app.vault.read(mlFile);
+  check(
+    `多行 ${item.name} 外部修改拒写并保留草稿`,
+    mlError instanceof ExcerptSaveConflictError
+      && mlError.field === "quote"
+      && mlAfter === externalContent
+      && mlStore.get(mlFile.path) === mlSession
+      && mlSession.draft.quote === "my"
+      && mlSession.saving === false
+      && mlSession.error !== null,
+    mlError instanceof Error ? `${mlError.name}: ${mlError.message}` : String(mlError)
+  );
+}
+const customTagFile = await app.vault.create(
+  "读书卡片/文章摘要_2026-04-16-10-01-00.md",
+  makeCard({ created: "2026/04/16", quoteLine: "quote: !custom hello" })
+);
+const customTagBefore = await app.vault.read(customTagFile);
+let customTagRejected = false;
+try {
+  await excerpts.updateExcerptFields(customTagFile, { mood: "治愈" });
+} catch (error) {
+  customTagRejected = error instanceof Error && error.message.includes("frontmatter");
+}
+check(
+  "无法可靠识别的自定义标签节点拒写且保留原文",
+  customTagRejected && (await app.vault.read(customTagFile)) === customTagBefore
+);
+
+console.log("重复键与损坏节点拒写");
+const duplicateTarget = await app.vault.create(
+  "读书卡片/文章摘要_2026-04-16-11-00-00.md",
+  makeCard({ created: "2026/04/16" })
+);
+const duplicateBaseline = await excerpts.readExcerptEditSnapshot(duplicateTarget);
+const duplicateStore = new ExcerptEditSessionStore();
+const duplicateSession = duplicateStore.open(duplicateTarget.path, duplicateBaseline);
+duplicateSession.draft.mood = "治愈";
+const duplicateChanges = validateExcerptEditSession(duplicateSession);
+const duplicateContent = [
+  "---",
+  "quote: first",
+  "quote: hello",
+  "mood: 冷静",
+  "---",
+  "",
+  "原文正文",
+  ""
+].join("\n");
+await app.vault.process(duplicateTarget, () => duplicateContent);
+duplicateStore.beginSave(duplicateSession);
+let duplicateError: unknown = null;
+try {
+  await excerpts.updateExcerptFields(
+    duplicateTarget,
+    duplicateChanges.ok ? duplicateChanges.changes.updates : {},
+    { baseline: duplicateSession.rawBaseline }
+  );
+} catch (error) {
+  duplicateError = error;
+}
+duplicateStore.failSave(duplicateSession, duplicateError instanceof Error ? duplicateError.message : String(duplicateError));
+const duplicateAfter = await app.vault.read(duplicateTarget);
+check(
+  "重复键拒写并保持原文件与草稿",
+  duplicateError instanceof Error
+    && duplicateError.message.includes("重复键")
+    && duplicateAfter === duplicateContent
+    && duplicateStore.get(duplicateTarget.path) === duplicateSession
+    && duplicateSession.draft.mood === "治愈"
+    && duplicateSession.saving === false
+    && duplicateSession.error !== null,
+  duplicateError instanceof Error ? duplicateError.message : String(duplicateError)
+);
+
+const brokenTarget = await app.vault.create(
+  "读书卡片/文章摘要_2026-04-16-11-01-00.md",
+  makeCard({ created: "2026/04/16" })
+);
+const brokenBaseline = await excerpts.readExcerptEditSnapshot(brokenTarget);
+const brokenStore = new ExcerptEditSessionStore();
+const brokenSession = brokenStore.open(brokenTarget.path, brokenBaseline);
+brokenSession.draft.mood = "治愈";
+const brokenChanges = validateExcerptEditSession(brokenSession);
+const brokenContent = [
+  "---",
+  "quote: hi",
+  "extra: [broken",
+  "mood: 冷静",
+  "---",
+  "",
+  "损坏节点正文",
+  ""
+].join("\n");
+await app.vault.process(brokenTarget, () => brokenContent);
+brokenStore.beginSave(brokenSession);
+let brokenNodeError: unknown = null;
+try {
+  await excerpts.updateExcerptFields(
+    brokenTarget,
+    brokenChanges.ok ? brokenChanges.changes.updates : {},
+    { baseline: brokenSession.rawBaseline }
+  );
+} catch (error) {
+  brokenNodeError = error;
+}
+brokenStore.failSave(brokenSession, brokenNodeError instanceof Error ? brokenNodeError.message : String(brokenNodeError));
+const brokenAfter = await app.vault.read(brokenTarget);
+check(
+  "损坏 YAML 节点拒写并保持原文件与草稿",
+  brokenNodeError instanceof Error
+    && brokenNodeError.message.includes("frontmatter")
+    && brokenAfter === brokenContent
+    && brokenStore.get(brokenTarget.path) === brokenSession
+    && brokenSession.draft.mood === "治愈"
+    && brokenSession.saving === false,
+  brokenNodeError instanceof Error ? brokenNodeError.message : String(brokenNodeError)
+);
+
+console.log("块标量内缩进 --- 边界");
+const blockScalarFile = await app.vault.create(
+  "读书卡片/文章摘要_2026-04-17-09-00-00.md",
+  makeCard({
+    created: "2026/04/17",
+    extraLines: ["extra: |", "  a", "  ---", "  b", "status: true"],
+    body: "## 正文\n保留"
+  })
+);
+await excerpts.updateExcerptFields(blockScalarFile, { mood: "治愈" });
+const blockScalarAfter = await app.vault.read(blockScalarFile);
+const blockScalarFm = parseFrontmatterObject(blockScalarAfter);
+check(
+  "块标量内缩进 --- 更新后 extra / status / mood 均正确",
+  blockScalarFm.extra === "a\n---\nb\n"
+    && blockScalarFm.status === true
+    && blockScalarFm.mood === "治愈",
+  JSON.stringify({ extra: blockScalarFm.extra, status: blockScalarFm.status, mood: blockScalarFm.mood })
+);
+check(
+  "块标量内缩进 --- 不泄漏 b/status 到正文",
+  blockScalarAfter.endsWith("## 正文\n保留\n")
+    && blockScalarAfter.includes("\n  ---\n  b\nstatus: true\n"),
+  blockScalarAfter
+);
+
+console.log("合法旧卡：前导零 / 引号键 / 列首序列 / 布尔");
+const leadingZeroFile = await app.vault.create(
+  "读书卡片/文章摘要_2026-04-18-09-00-00.md",
+  makeCard({ created: "2026/04/18", quoteLine: "quote: 旧卡", chapterLine: "chapter: 1", pageLine: "page: 001" })
+);
+const leadingZeroExcerpt = excerpts.listExcerpts().find((item) => item.path === leadingZeroFile.path);
+const leadingZeroLive = await excerpts.readExcerptEditSnapshot(leadingZeroFile);
+check(
+  "page:001 快照与实时解析统一为 YAML 数字 1",
+  leadingZeroExcerpt?.rawEditSnapshot?.page === "1" && leadingZeroLive.page === "1",
+  JSON.stringify({ excerpt: leadingZeroExcerpt?.rawEditSnapshot, live: leadingZeroLive })
+);
+const leadingZeroStore = new ExcerptEditSessionStore();
+const leadingZeroSession = leadingZeroStore.open(
+  leadingZeroFile.path,
+  leadingZeroExcerpt?.rawEditSnapshot ?? leadingZeroLive
+);
+leadingZeroSession.draft.page = "2";
+const leadingZeroChanges = validateExcerptEditSession(leadingZeroSession);
+leadingZeroStore.beginSave(leadingZeroSession);
+await excerpts.updateExcerptFields(
+  leadingZeroFile,
+  leadingZeroChanges.ok ? leadingZeroChanges.changes.updates : {},
+  { baseline: leadingZeroSession.rawBaseline }
+);
+const leadingZeroFinish = leadingZeroStore.finishSave(
+  leadingZeroSession,
+  leadingZeroChanges.ok ? leadingZeroChanges.changes.updates : {}
+);
+check(
+  "未加引号 page:001 本地改为 2 不误报冲突",
+  leadingZeroChanges.ok
+    && leadingZeroFinish === "cleared"
+    && parseFrontmatterObject(await app.vault.read(leadingZeroFile)).page === 2,
+  JSON.stringify({ finish: leadingZeroFinish })
+);
+
+const quotedKeyFile = await app.vault.create(
+  "读书卡片/文章摘要_2026-04-18-09-01-00.md",
+  makeCard({
+    created: "2026/04/18",
+    quoteLine: "quote: 旧卡",
+    chapterLine: "chapter: 1",
+    moodLine: '"mood": old'
+  })
+);
+const quotedKeyExcerpt = excerpts.listExcerpts().find((item) => item.path === quotedKeyFile.path);
+const quotedKeyLive = await excerpts.readExcerptEditSnapshot(quotedKeyFile);
+check(
+  "带引号键 mood 快照与实时解析一致",
+  quotedKeyExcerpt?.rawEditSnapshot?.mood === "old" && quotedKeyLive.mood === "old",
+  JSON.stringify({ excerpt: quotedKeyExcerpt?.rawEditSnapshot, live: quotedKeyLive })
+);
+const quotedKeyStore = new ExcerptEditSessionStore();
+const quotedKeySession = quotedKeyStore.open(
+  quotedKeyFile.path,
+  quotedKeyExcerpt?.rawEditSnapshot ?? quotedKeyLive
+);
+quotedKeySession.draft.chapter = "2";
+const quotedKeyChanges = validateExcerptEditSession(quotedKeySession);
+quotedKeyStore.beginSave(quotedKeySession);
+await excerpts.updateExcerptFields(
+  quotedKeyFile,
+  quotedKeyChanges.ok ? quotedKeyChanges.changes.updates : {},
+  { baseline: quotedKeySession.rawBaseline }
+);
+const quotedKeyFinish = quotedKeyStore.finishSave(
+  quotedKeySession,
+  quotedKeyChanges.ok ? quotedKeyChanges.changes.updates : {}
+);
+const quotedKeyAfter = await app.vault.read(quotedKeyFile);
+check(
+  "带引号键卡仅改其他字段成功且原引号键保留",
+  quotedKeyChanges.ok
+    && quotedKeyFinish === "cleared"
+    && quotedKeyAfter.includes('"mood": old')
+    && parseFrontmatterObject(quotedKeyAfter).chapter === 2
+    && parseFrontmatterObject(quotedKeyAfter).mood === "old"
+);
+const quotedMoodStore = new ExcerptEditSessionStore();
+const quotedMoodBaseline = await excerpts.readExcerptEditSnapshot(quotedKeyFile);
+const quotedMoodSession = quotedMoodStore.open(quotedKeyFile.path, quotedMoodBaseline);
+quotedMoodSession.draft.mood = "治愈";
+const quotedMoodChanges = validateExcerptEditSession(quotedMoodSession);
+quotedMoodStore.beginSave(quotedMoodSession);
+await excerpts.updateExcerptFields(
+  quotedKeyFile,
+  quotedMoodChanges.ok ? quotedMoodChanges.changes.updates : {},
+  { baseline: quotedMoodSession.rawBaseline }
+);
+const quotedMoodFinish = quotedMoodStore.finishSave(
+  quotedMoodSession,
+  quotedMoodChanges.ok ? quotedMoodChanges.changes.updates : {}
+);
+check(
+  "带引号键 mood 本地修改不误报冲突",
+  quotedMoodChanges.ok
+    && quotedMoodFinish === "cleared"
+    && parseFrontmatterObject(await app.vault.read(quotedKeyFile)).mood === "治愈"
+);
+
+const columnTagsFile = await app.vault.create(
+  "读书卡片/文章摘要_2026-04-18-09-02-00.md",
+  makeCard({
+    created: "2026/04/18",
+    quoteLine: "quote: 旧卡",
+    tagsLines: ["tags:", "- A", "- B"]
+  })
+);
+const columnTagsExcerpt = excerpts.listExcerpts().find((item) => item.path === columnTagsFile.path);
+const columnTagsLive = await excerpts.readExcerptEditSnapshot(columnTagsFile);
+check(
+  "列首序列标签快照与实时解析一致",
+  JSON.stringify(columnTagsExcerpt?.rawEditSnapshot?.tags) === JSON.stringify(["A", "B"])
+    && JSON.stringify(columnTagsLive.tags) === JSON.stringify(["A", "B"]),
+  JSON.stringify({ excerpt: columnTagsExcerpt?.rawEditSnapshot?.tags, live: columnTagsLive.tags })
+);
+const columnTagsStore = new ExcerptEditSessionStore();
+const columnTagsSession = columnTagsStore.open(
+  columnTagsFile.path,
+  columnTagsExcerpt?.rawEditSnapshot ?? columnTagsLive
+);
+columnTagsSession.draft.mood = "治愈";
+const columnTagsChanges = validateExcerptEditSession(columnTagsSession);
+columnTagsStore.beginSave(columnTagsSession);
+await excerpts.updateExcerptFields(
+  columnTagsFile,
+  columnTagsChanges.ok ? columnTagsChanges.changes.updates : {},
+  { baseline: columnTagsSession.rawBaseline }
+);
+const columnTagsFinish = columnTagsStore.finishSave(
+  columnTagsSession,
+  columnTagsChanges.ok ? columnTagsChanges.changes.updates : {}
+);
+const columnTagsAfter = await app.vault.read(columnTagsFile);
+check(
+  "列首序列 tags 旧卡仅改心情成功且原标签保留",
+  columnTagsChanges.ok
+    && columnTagsFinish === "cleared"
+    && columnTagsAfter.includes("tags:\n- A\n- B")
+    && JSON.stringify(parseFrontmatterObject(columnTagsAfter).tags) === JSON.stringify(["A", "B"])
+    && parseFrontmatterObject(columnTagsAfter).mood === "治愈"
+);
+
+const boolScalarFile = await app.vault.create(
+  "读书卡片/文章摘要_2026-04-18-09-03-00.md",
+  makeCard({ created: "2026/04/18", quoteLine: "quote: 旧卡", pageLine: "page: true" })
+);
+const boolScalarExcerpt = excerpts.listExcerpts().find((item) => item.path === boolScalarFile.path);
+const boolScalarLive = await excerpts.readExcerptEditSnapshot(boolScalarFile);
+check(
+  "布尔旧值快照与实时解析一致",
+  boolScalarExcerpt?.rawEditSnapshot?.page === "true" && boolScalarLive.page === "true",
+  JSON.stringify({ excerpt: boolScalarExcerpt?.rawEditSnapshot?.page, live: boolScalarLive.page })
+);
+const boolScalarStore = new ExcerptEditSessionStore();
+const boolScalarSession = boolScalarStore.open(
+  boolScalarFile.path,
+  boolScalarExcerpt?.rawEditSnapshot ?? boolScalarLive
+);
+boolScalarSession.draft.mood = "治愈";
+const boolScalarChanges = validateExcerptEditSession(boolScalarSession);
+boolScalarStore.beginSave(boolScalarSession);
+await excerpts.updateExcerptFields(
+  boolScalarFile,
+  boolScalarChanges.ok ? boolScalarChanges.changes.updates : {},
+  { baseline: boolScalarSession.rawBaseline }
+);
+const boolScalarFinish = boolScalarStore.finishSave(
+  boolScalarSession,
+  boolScalarChanges.ok ? boolScalarChanges.changes.updates : {}
+);
+check(
+  "布尔旧值卡仅改心情成功且原始 page:true 保留",
+  boolScalarChanges.ok
+    && boolScalarFinish === "cleared"
+    && (await app.vault.read(boolScalarFile)).includes("\npage: true\n")
+    && parseFrontmatterObject(await app.vault.read(boolScalarFile)).page === true
+);
+
+console.log("保存期间继续输入与保存中重命名");
+const typingFile = await app.vault.create(
+  "读书卡片/文章摘要_2026-04-19-09-00-00.md",
+  makeCard({ created: "2026/04/19", pageLine: "page: 2" })
+);
+const typingBaseline = await excerpts.readExcerptEditSnapshot(typingFile);
+const typingStore = new ExcerptEditSessionStore();
+const typingSession = typingStore.open(typingFile.path, typingBaseline);
+typingSession.draft.page = "3";
+const firstSave = validateExcerptEditSession(typingSession);
+typingStore.beginSave(typingSession);
+typingSession.draft.page = "4";
+await excerpts.updateExcerptFields(
+  typingFile,
+  firstSave.ok ? firstSave.changes.updates : {},
+  { baseline: typingSession.rawBaseline }
+);
+const firstFinish = typingStore.finishSave(
+  typingSession,
+  firstSave.ok ? firstSave.changes.updates : {}
+);
+check(
+  "保存期间继续输入保留新草稿并更新已保存快照",
+  firstFinish === "kept-newer-draft"
+    && typingStore.get(typingFile.path) === typingSession
+    && typingSession.saving === false
+    && typingSession.draft.page === "4"
+    && typingSession.rawBaseline.page === "3"
+    && typingSession.baselineDraft.page === "3"
+    && parseFrontmatterObject(await app.vault.read(typingFile)).page === 3,
+  JSON.stringify({ finish: firstFinish, draft: typingSession.draft, baseline: typingSession.rawBaseline })
+);
+const secondSave = validateExcerptEditSession(typingSession);
+check(
+  "后续保存仅提交保存期间的新输入",
+  secondSave.ok && secondSave.changes.changed.join(",") === "page" && secondSave.changes.updates.page === 4
+);
+typingStore.beginSave(typingSession);
+await excerpts.updateExcerptFields(
+  typingFile,
+  secondSave.ok ? secondSave.changes.updates : {},
+  { baseline: typingSession.rawBaseline }
+);
+const secondFinish = typingStore.finishSave(
+  typingSession,
+  secondSave.ok ? secondSave.changes.updates : {}
+);
+check(
+  "再次保存后磁盘写入新值并清理会话",
+  secondFinish === "cleared"
+    && typingStore.get(typingFile.path) === undefined
+    && parseFrontmatterObject(await app.vault.read(typingFile)).page === 4
+);
+
+const renameSaveFile = await app.vault.create(
+  "读书卡片/文章摘要_2026-04-19-10-00-00.md",
+  makeCard({ created: "2026/04/19", pageLine: "page: 5" })
+);
+const renameSaveBaseline = await excerpts.readExcerptEditSnapshot(renameSaveFile);
+const renameSaveStore = new ExcerptEditSessionStore();
+const renameSaveSession = renameSaveStore.open(renameSaveFile.path, renameSaveBaseline);
+renameSaveSession.draft.page = "6";
+const renameSaveChanges = validateExcerptEditSession(renameSaveSession);
+renameSaveStore.beginSave(renameSaveSession);
+renameSaveStore.rename(renameSaveFile.path, "读书卡片/文章摘要_renamed.md");
+const renameSaveUpdates = renameSaveChanges.ok ? renameSaveChanges.changes.updates : {};
+await excerpts.updateExcerptFields(renameSaveFile, renameSaveUpdates, {
+  baseline: renameSaveSession.rawBaseline
+});
+const renameSaveFinish = renameSaveStore.finishSave(renameSaveSession, renameSaveUpdates);
+check(
+  "保存中重命名后成功收尾不残留保存中状态",
+  renameSaveFinish === "cleared"
+    && renameSaveSession.saving === false
+    && !renameSaveStore.has(renameSaveFile.path)
+    && !renameSaveStore.has("读书卡片/文章摘要_renamed.md")
+    && parseFrontmatterObject(await app.vault.read(renameSaveFile)).page === 6,
+  JSON.stringify({ finish: renameSaveFinish, saving: renameSaveSession.saving })
+);
+const afterRenameSession = renameSaveStore.open(
+  "读书卡片/文章摘要_renamed.md",
+  await excerpts.readExcerptEditSnapshot(renameSaveFile)
+);
+afterRenameSession.draft.page = "7";
+const afterRenameChanges = validateExcerptEditSession(afterRenameSession);
+const afterRenameBegin = renameSaveStore.beginSave(afterRenameSession);
+const afterRenameUpdates = afterRenameChanges.ok ? afterRenameChanges.changes.updates : {};
+await excerpts.updateExcerptFields(renameSaveFile, afterRenameUpdates, {
+  baseline: afterRenameSession.rawBaseline
+});
+const afterRenameFinish = renameSaveStore.finishSave(afterRenameSession, afterRenameUpdates);
+check(
+  "重命名后可继续编辑与保存",
+  afterRenameChanges.ok
+    && afterRenameBegin === afterRenameSession
+    && afterRenameFinish === "cleared"
+    && parseFrontmatterObject(await app.vault.read(renameSaveFile)).page === 7
 );
 
 // ---- 标签归一化解析 ----

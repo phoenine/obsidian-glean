@@ -8,8 +8,6 @@
 import type { ExcerptEditSnapshot, ExcerptFieldUpdates } from "../types";
 import {
   parseFrontmatterEntries,
-  parseYamlScalarFromEntry,
-  parseYamlStringListFromEntry,
   replaceFrontmatter,
   serializeFrontmatterField,
   type FrontmatterEntry,
@@ -65,14 +63,19 @@ export interface ExcerptSnapshotParseResult {
 /** 从已解析的 frontmatter 条目提取可编辑字段原始快照；已知字段格式解析失败返回错误。 */
 export function extractExcerptEditSnapshot(entries: FrontmatterEntry[]): ExcerptSnapshotParseResult {
   const byKey = new Map<string, FrontmatterEntry>();
-  for (const entry of entries) byKey.set(entry.key, entry);
+  for (const entry of entries) {
+    if (byKey.has(entry.key)) return { ok: false, error: `重复键 ${entry.key}` };
+    byKey.set(entry.key, entry);
+  }
 
   const readScalar = (key: "quote" | "insight" | "chapter" | "page" | "mood"): string | null => {
     const entry = byKey.get(key);
     if (!entry) return "";
-    const parsed = parseYamlScalarFromEntry(entry);
-    if (!parsed.ok) return null;
-    return parsed.value ?? "";
+    const value = entry.value;
+    if (value === null || value === undefined) return "";
+    if (typeof value === "string") return value;
+    if (typeof value === "number" || typeof value === "boolean") return String(value);
+    return null;
   };
 
   const quote = readScalar("quote");
@@ -89,9 +92,22 @@ export function extractExcerptEditSnapshot(entries: FrontmatterEntry[]): Excerpt
   let tags: string[] = [];
   const tagsEntry = byKey.get("tags");
   if (tagsEntry) {
-    const parsedTags = parseYamlStringListFromEntry(tagsEntry);
-    if (!parsedTags.ok) return { ok: false, error: parsedTags.error ?? "tags 字段无法解析" };
-    tags = (parsedTags.values ?? []).map((value) => value.trim()).filter(Boolean);
+    const tagsValue = tagsEntry.value;
+    if (tagsValue === null || tagsValue === undefined) {
+      tags = [];
+    } else if (Array.isArray(tagsValue)) {
+      for (const item of tagsValue) {
+        if (item === null || item === undefined) continue;
+        if (typeof item === "object") return { ok: false, error: "tags 字段含复杂列表项" };
+        const text = String(item).trim();
+        if (text !== "") tags.push(text);
+      }
+    } else if (typeof tagsValue === "string" || typeof tagsValue === "number" || typeof tagsValue === "boolean") {
+      const text = String(tagsValue).trim();
+      tags = text === "" ? [] : [text];
+    } else {
+      return { ok: false, error: "tags 字段无法解析" };
+    }
   }
 
   return {

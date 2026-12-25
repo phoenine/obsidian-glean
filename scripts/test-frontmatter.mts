@@ -212,7 +212,7 @@ const rawDocument = [
   "---",
   "quote: 正文",
   "tags:",
-  "  - 001",
+  '  - "001"',
   "  - \"平静 #1\"",
   "custom:",
   "  nested:",
@@ -253,6 +253,57 @@ if (parsedEntries.ok) {
 }
 const brokenDoc = parseFrontmatterEntries("---\nquote: 未闭合\n");
 check("缺少结束分隔符判定失败", !brokenDoc.ok);
+
+console.log("frontmatter: 严格 YAML 规则（多行 / 引号键 / 列首序列 / 块标量）");
+const strictDocument = [
+  "---",
+  "quote: hello",
+  "  external",
+  '"mood": old',
+  "page: 001",
+  'chapter: "04"',
+  "tags:",
+  "- A",
+  "- B",
+  "extra: |",
+  "  a",
+  "  ---",
+  "  b",
+  "status: true",
+  "---",
+  "",
+  "## 正文",
+  ""
+].join("\n");
+const strictParsed = parseFrontmatterEntries(strictDocument);
+const findStrictEntry = (key: string) =>
+  strictParsed.ok ? strictParsed.entries.find((entry) => entry.key === key) : undefined;
+check("严格文档解析成功", strictParsed.ok, strictParsed.error);
+check("多行 plain 标量解析为折叠值", findStrictEntry("quote")?.value === "hello external");
+check("带引号的键按 YAML 键名识别", findStrictEntry("mood")?.value === "old");
+check("未加引号 001 解析为 YAML 数字 1", findStrictEntry("page")?.value === 1);
+check("加引号 04 保持 YAML 字符串", findStrictEntry("chapter")?.value === "04");
+check(
+  "列首序列标签解析为数组",
+  JSON.stringify(findStrictEntry("tags")?.value) === JSON.stringify(["A", "B"]),
+  JSON.stringify(findStrictEntry("tags")?.value)
+);
+check("块标量内缩进 --- 不被截断", findStrictEntry("extra")?.value === "a\n---\nb\n");
+check("块标量后字段解析", findStrictEntry("status")?.value === true);
+check("块标量内缩进 --- 不误判为 frontmatter 结束符", stripFrontmatter(strictDocument) === "## 正文\n");
+const quotedMultiline = parseFrontmatterEntries('---\nquote: "hello\n  external"\n---\n');
+check(
+  "多行双引号标量解析",
+  quotedMultiline.ok && quotedMultiline.entries.find((entry) => entry.key === "quote")?.value === "hello external"
+);
+const duplicateEntries = parseFrontmatterEntries("---\nquote: first\nquote: hello\n---\n");
+check(
+  "重复键判定解析失败并说明原因",
+  !duplicateEntries.ok && Boolean(duplicateEntries.error?.includes("重复键")),
+  duplicateEntries.error
+);
+const brokenNode = parseFrontmatterEntries("---\nquote: hi\nextra: [broken\n---\n");
+check("损坏节点判定解析失败", !brokenNode.ok, brokenNode.error);
 
 console.log("");
 if (failures > 0) {

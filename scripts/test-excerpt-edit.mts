@@ -4,6 +4,7 @@
  * 由 scripts/test-excerpt-edit.mjs 打包后运行。
  */
 import {
+  applyExcerptUpdatesToSnapshot,
   collectExcerptEditMoodOptions,
   createExcerptEditDraft,
   createExcerptEditSnapshotFromExcerpt,
@@ -281,15 +282,15 @@ check("同一会话保存中不会重复提交", begunA === sessionA && duplicat
 store.discard("A.md");
 const sessionB = store.open("B.md", { ...oldCardSnapshot, quote: "B 原文" });
 sessionB.draft.quote = "B 草稿";
-const completedA = store.completeSave("A.md", sessionA);
+const completedA = store.finishSave(sessionA);
 check(
   "延迟保存 A 返回时不清掉新打开的 B 草稿",
-  completedA === false
+  completedA === "stale"
     && store.get("B.md") === sessionB
     && store.get("B.md")?.draft.quote === "B 草稿"
     && store.has("A.md") === false
 );
-store.failSave("B.md", sessionB, "保存冲突");
+store.failSave(sessionB, "保存冲突");
 check(
   "保存失败保留草稿与会话并记录错误",
   store.get("B.md") === sessionB && sessionB.saving === false && sessionB.draft.quote === "B 草稿" && sessionB.error === "保存冲突"
@@ -297,7 +298,106 @@ check(
 const success = store.beginSave("B.md");
 check(
   "失败后可再次提交且成功后清理对应会话",
-  success === sessionB && store.completeSave("B.md", sessionB) === true && store.get("B.md") === undefined
+  success === sessionB && store.finishSave(sessionB) === "cleared" && store.get("B.md") === undefined
+);
+
+console.log("编辑会话：保存期间继续输入 / 重命名 / 快照合并");
+const typingStore = new ExcerptEditSessionStore();
+const typingSession = typingStore.open("typing.md", {
+  quote: "原文",
+  insight: "",
+  chapter: "",
+  page: "2",
+  tags: [],
+  mood: "冷静"
+});
+typingSession.draft.page = "3";
+const typingFirst = typingStore.beginSave(typingSession);
+typingSession.draft.page = "4";
+const typingResult = typingStore.finishSave(typingSession, { page: 3 });
+check(
+  "保存期间继续输入会保留新草稿并更新已保存快照",
+  typingFirst === typingSession
+    && typingResult === "kept-newer-draft"
+    && typingStore.get("typing.md") === typingSession
+    && typingSession.saving === false
+    && typingSession.draft.page === "4"
+    && typingSession.baselineDraft.page === "3"
+    && typingSession.rawBaseline.page === "3",
+  JSON.stringify({ result: typingResult, session: typingSession })
+);
+const typingNext = validateExcerptEditSession(typingSession);
+check(
+  "保存期间新输入在下次保存时仅提交新值",
+  typingNext.ok
+    && typingNext.changes.changed.join(",") === "page"
+    && typingNext.changes.updates.page === 4,
+  JSON.stringify(typingNext)
+);
+typingStore.beginSave(typingSession);
+const typingFinish = typingStore.finishSave(typingSession, { page: 4 });
+check(
+  "再次保存成功并清理会话",
+  typingFinish === "cleared" && typingStore.get("typing.md") === undefined
+);
+
+const renameStore = new ExcerptEditSessionStore();
+const renameSession = renameStore.open("old.md", oldCardSnapshot);
+renameSession.draft.page = "5";
+const renameValidation = validateExcerptEditSession(renameSession);
+renameStore.beginSave(renameSession);
+renameStore.rename("old.md", "new.md");
+const renameFinish = renameStore.finishSave(renameSession, renameValidation.ok ? renameValidation.changes.updates : {});
+check(
+  "保存中重命名后按会话对象成功收尾并清理新路径",
+  renameFinish === "cleared"
+    && renameStore.has("new.md") === false
+    && renameSession.saving === false
+    && renameSession.path === "new.md",
+  JSON.stringify({ finish: renameFinish, saving: renameSession.saving, path: renameSession.path })
+);
+const reopenedAfterRename = renameStore.open("new.md", { ...oldCardSnapshot, page: "8" });
+reopenedAfterRename.draft.quote = "重命名后继续编辑";
+const reopenedValidation = validateExcerptEditSession(reopenedAfterRename);
+const reopenedStarted = renameStore.beginSave(reopenedAfterRename);
+check(
+  "重命名后新路径可继续编辑并提交",
+  reopenedValidation.ok && reopenedStarted === reopenedAfterRename
+);
+renameStore.finishSave(reopenedAfterRename, reopenedValidation.ok ? reopenedValidation.changes.updates : {});
+check("重命名后新路径保存完成清理", renameStore.has("new.md") === false);
+
+const failRenameSession = renameStore.open("old2.md", oldCardSnapshot);
+renameStore.beginSave(failRenameSession);
+renameStore.rename("old2.md", "new2.md");
+const failedRename = renameStore.failSave(failRenameSession, "保存失败");
+check(
+  "保存中重命名失败后会话迁到新路径且 saving 复位",
+  failedRename === true
+    && renameStore.get("new2.md") === failRenameSession
+    && failRenameSession.saving === false
+    && failRenameSession.path === "new2.md"
+);
+const retryStarted = renameStore.beginSave(failRenameSession);
+const retryFinished = renameStore.finishSave(failRenameSession, {});
+check(
+  "重命名失败会话可重试并成功清理",
+  retryStarted === failRenameSession && retryFinished === "cleared" && renameStore.has("new2.md") === false
+);
+
+const mergedSnapshot = applyExcerptUpdatesToSnapshot(
+  { quote: "保留", insight: "", chapter: "序章", page: "iv", tags: ["A，B"], mood: "冷静" },
+  { chapter: undefined, page: 5, tags: ["# 新标签", "新标签"], mood: "" }
+);
+check(
+  "已保存字段合并进初始快照且不触碰未提交字段",
+  mergedSnapshot.quote === "保留"
+    && mergedSnapshot.chapter === ""
+    && mergedSnapshot.page === "5"
+    && JSON.stringify(mergedSnapshot.tags) === JSON.stringify(["新标签"])
+    && mergedSnapshot.mood === ""
+    && JSON.stringify(mergedSnapshot).includes("序章") === false,
+  JSON.stringify(mergedSnapshot)
 );
 
 console.log("编辑指针同步与失效心情筛选");
@@ -335,7 +435,7 @@ check(
     && sceneStore.get("B.md") === sceneSessionB
     && sceneSessionB.draft.quote === "B 未保存草稿"
 );
-check("已切换的 A 会话引用不再匹配当前会话", sceneStore.completeSave("A.md", sceneSessionA) === false);
+check("已切换的 A 会话引用不再匹配当前会话", sceneStore.finishSave(sceneSessionA) === "stale");
 
 const clearedExcerpts = [
   { path: "A.md", mood: "成长" },

@@ -6,7 +6,6 @@ import { iconButton, iconTextButton, inlineIconSpan, section, text } from "../ut
 import { applyClassTokens } from "../utils/class-names";
 import {
   collectExcerptEditMoodOptions,
-  createExcerptEditSnapshotFromExcerpt,
   ExcerptEditSessionStore,
   getExcerptEditLegacyWarnings,
   reconcileExcerptEditPointers,
@@ -218,6 +217,8 @@ export class ZhaiZhaiView extends ItemView {
   private notesLoadSeq = 0;
   /** 按摘抄路径共享的就地编辑 / 详情编辑会话（草稿 + 初始快照）。 */
   private excerptEditSessions = new ExcerptEditSessionStore();
+  /** 异步读取实时快照打开编辑器的请求序号，用于丢弃过期打开请求。 */
+  private editOpenSeq = 0;
   /** AI 教练建议状态（关联到具体摘抄路径）。 */
   private ai = {
     excerptPath: null as string | null,
@@ -416,6 +417,7 @@ export class ZhaiZhaiView extends ItemView {
     if (this.editingThinkingPath === oldPath) this.editingThinkingPath = newPath;
     if (this.inlineEditExcerptPath === oldPath) this.inlineEditExcerptPath = newPath;
     if (this.detailEditExcerptPath === oldPath) this.detailEditExcerptPath = newPath;
+    this.editOpenSeq += 1;
     this.excerptEditSessions.rename(oldPath, newPath);
     const thinkingDraft = this.thinkingDrafts.get(oldPath);
     if (thinkingDraft) {
@@ -427,6 +429,7 @@ export class ZhaiZhaiView extends ItemView {
   private resetTransientState(): void {
     this.exploreIntersectOpen = false;
     this.statsProgressState = null;
+    this.editOpenSeq += 1;
     if (this.inlineEditExcerptPath) this.excerptEditSessions.discard(this.inlineEditExcerptPath);
     if (this.detailEditExcerptPath) this.excerptEditSessions.discard(this.detailEditExcerptPath);
     this.inlineEditExcerptPath = null;
@@ -2063,6 +2066,7 @@ export class ZhaiZhaiView extends ItemView {
   }
 
   private resetDetailState(): void {
+    this.editOpenSeq += 1;
     if (this.detailEditExcerptPath) this.excerptEditSessions.discard(this.detailEditExcerptPath);
     this.detailEditExcerptPath = null;
     this.editingThinkingPath = null;
@@ -2075,6 +2079,7 @@ export class ZhaiZhaiView extends ItemView {
     activeDetailPath: string | null;
     visiblePaths?: readonly string[] | null;
   }): void {
+    this.editOpenSeq += 1;
     const result = reconcileExcerptEditPointers(
       { inlineEditPath: this.inlineEditExcerptPath, detailEditPath: this.detailEditExcerptPath },
       context
@@ -2208,6 +2213,27 @@ export class ZhaiZhaiView extends ItemView {
       new Notice("摘抄正在保存，请稍候");
       return;
     }
+    const requestId = ++this.editOpenSeq;
+    if (existing) {
+      this.activateExcerptEdit(excerpt, scope);
+      return;
+    }
+    void this.plugin.excerpts.readExcerptEditSnapshot(excerpt.file).then((snapshot) => {
+      if (this.closed || requestId !== this.editOpenSeq) return;
+      const current = this.excerptEditSessions.get(excerpt.path);
+      if (current?.saving) {
+        new Notice("摘抄正在保存，请稍候");
+        return;
+      }
+      if (!current) this.excerptEditSessions.open(excerpt.path, snapshot);
+      this.activateExcerptEdit(excerpt, scope);
+    }).catch((error) => {
+      if (this.closed || requestId !== this.editOpenSeq) return;
+      new Notice(`摘抄编辑打开失败：${error instanceof Error ? error.message : String(error)}`);
+    });
+  }
+
+  private activateExcerptEdit(excerpt: Excerpt, scope: "inline" | "detail"): void {
     if (scope === "inline") {
       if (this.inlineEditExcerptPath && this.inlineEditExcerptPath !== excerpt.path) {
         this.excerptEditSessions.discard(this.inlineEditExcerptPath);
@@ -2225,10 +2251,6 @@ export class ZhaiZhaiView extends ItemView {
         this.inlineEditExcerptPath = null;
       }
       this.detailEditExcerptPath = excerpt.path;
-    }
-    if (!this.excerptEditSessions.has(excerpt.path)) {
-      const snapshot = createExcerptEditSnapshotFromExcerpt(excerpt);
-      this.excerptEditSessions.open(excerpt.path, snapshot);
     }
     this.render();
     this.focusByKey(`${scope}-quote:${excerpt.path}`);
@@ -2321,20 +2343,23 @@ export class ZhaiZhaiView extends ItemView {
     session: ExcerptEditSession,
     scope: "inline" | "detail"
   ): Promise<void> {
-    if (this.excerptEditSessions.get(excerpt.path) !== session || session.saving) return;
+    if (!this.excerptEditSessions.isCurrent(session) || session.saving) return;
     const validation = validateExcerptEditSession(session);
     if (!validation.ok) {
       new Notice(validation.message);
       this.focusByKey(`${scope}-${validation.field}:${excerpt.path}`);
       return;
     }
-    const started = this.excerptEditSessions.beginSave(excerpt.path);
-    if (!started || started !== session) return;
+    const started = this.excerptEditSessions.beginSave(session);
+    if (!started) return;
+    const clearPointersForSession = (): void => {
+      const currentPath = session.path;
+      if (this.inlineEditExcerptPath === currentPath) this.inlineEditExcerptPath = null;
+      if (this.detailEditExcerptPath === currentPath) this.detailEditExcerptPath = null;
+    };
     if (validation.changes.changed.length === 0) {
-      if (this.excerptEditSessions.completeSave(excerpt.path, session)) {
-        if (this.inlineEditExcerptPath === excerpt.path) this.inlineEditExcerptPath = null;
-        if (this.detailEditExcerptPath === excerpt.path) this.detailEditExcerptPath = null;
-      }
+      const result = this.excerptEditSessions.finishSave(session, {});
+      if (result === "cleared") clearPointersForSession();
       new Notice("摘抄已保存");
       if (!this.closed) this.render();
       return;
@@ -2345,15 +2370,17 @@ export class ZhaiZhaiView extends ItemView {
         validation.changes.updates,
         { baseline: session.rawBaseline }
       );
-      if (this.excerptEditSessions.completeSave(excerpt.path, session)) {
-        if (this.inlineEditExcerptPath === excerpt.path) this.inlineEditExcerptPath = null;
-        if (this.detailEditExcerptPath === excerpt.path) this.detailEditExcerptPath = null;
+      const result = this.excerptEditSessions.finishSave(session, validation.changes.updates);
+      if (result === "kept-newer-draft") {
+        new Notice("摘抄已保存，保存期间的新修改已保留，请再次保存");
+        return;
       }
+      if (result === "cleared") clearPointersForSession();
       new Notice("摘抄已保存");
       if (!this.closed) this.render();
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      this.excerptEditSessions.failSave(excerpt.path, session, message);
+      this.excerptEditSessions.failSave(session, message);
       new Notice(`摘抄保存失败：${message}`);
     }
   }

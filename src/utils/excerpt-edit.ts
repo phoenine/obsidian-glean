@@ -48,7 +48,11 @@ export interface ExcerptEditSession {
   rawBaseline: ExcerptEditSnapshot;
   saving: boolean;
   error: string | null;
+  /** 最近一次提交保存时的草稿快照，用于检测保存期间的新输入。 */
+  pendingDraft: ExcerptEditDraft | null;
 }
+
+export type ExcerptSaveCompletion = "cleared" | "kept-newer-draft" | "stale";
 
 export interface ExcerptEditChanges {
   changed: ExcerptEditFieldName[];
@@ -243,6 +247,39 @@ export function reconcileExcerptEditPointers(
   return { state: { inlineEditPath, detailEditPath }, discardedPaths: [...discarded] };
 }
 
+/** 把成功保存的字段合并进草稿初始快照，供保存期间继续输入后的下一次保存使用。 */
+export function applyExcerptUpdatesToSnapshot(
+  snapshot: ExcerptEditSnapshot,
+  updates: ExcerptFieldUpdates
+): ExcerptEditSnapshot {
+  const next: ExcerptEditSnapshot = { ...snapshot, tags: [...snapshot.tags] };
+  if (Object.prototype.hasOwnProperty.call(updates, "quote")) next.quote = String(updates.quote ?? "");
+  if (Object.prototype.hasOwnProperty.call(updates, "insight")) next.insight = String(updates.insight ?? "");
+  if (Object.prototype.hasOwnProperty.call(updates, "chapter")) {
+    next.chapter = updates.chapter === undefined || updates.chapter === null ? "" : String(updates.chapter);
+  }
+  if (Object.prototype.hasOwnProperty.call(updates, "page")) {
+    next.page = updates.page === undefined || updates.page === null ? "" : String(updates.page);
+  }
+  if (Object.prototype.hasOwnProperty.call(updates, "tags")) {
+    const raw = updates.tags;
+    next.tags = typeof raw === "string" ? parseExcerptTagsInput(raw) : normalizeTagLabels(raw ?? []);
+  }
+  if (Object.prototype.hasOwnProperty.call(updates, "mood")) {
+    next.mood = updates.mood === null || updates.mood === undefined ? "" : String(updates.mood);
+  }
+  return next;
+}
+
+function draftEquals(left: ExcerptEditDraft, right: ExcerptEditDraft): boolean {
+  return left.quote === right.quote
+    && left.insight === right.insight
+    && left.chapter === right.chapter
+    && left.page === right.page
+    && left.tags === right.tags
+    && left.mood === right.mood;
+}
+
 /** 按路径维护编辑会话：支持共享草稿、延迟保存身份校验与重复提交保护。 */
 export class ExcerptEditSessionStore {
   private sessions = new Map<string, ExcerptEditSession>();
@@ -267,7 +304,8 @@ export class ExcerptEditSessionStore {
       baselineDraft: { ...draft },
       rawBaseline: { ...snapshot, tags: [...snapshot.tags] },
       saving: false,
-      error: null
+      error: null,
+      pendingDraft: null
     };
     this.sessions.set(path, session);
     return session;
@@ -277,30 +315,94 @@ export class ExcerptEditSessionStore {
     this.sessions.delete(path);
   }
 
-  discardIfCurrent(path: string, session: ExcerptEditSession): boolean {
-    if (this.sessions.get(path) !== session) return false;
+  /** 按会话对象查找它当前所在的路径（重命名后也能找到新路径）。 */
+  currentPath(session: ExcerptEditSession): string | null {
+    if (this.sessions.get(session.path) === session) return session.path;
+    for (const [path, current] of this.sessions) {
+      if (current === session) return path;
+    }
+    return null;
+  }
+
+  isCurrent(session: ExcerptEditSession): boolean {
+    return this.currentPath(session) !== null;
+  }
+
+  discardIfCurrent(sessionOrPath: ExcerptEditSession | string, sessionArg?: ExcerptEditSession): boolean {
+    const session = typeof sessionOrPath === "string" ? sessionArg : sessionOrPath;
+    if (!session) return false;
+    const path = this.currentPath(session);
+    if (path === null) return false;
     this.sessions.delete(path);
     return true;
   }
 
-  beginSave(path: string): ExcerptEditSession | null {
-    const session = this.sessions.get(path);
+  beginSave(sessionOrPath: ExcerptEditSession | string): ExcerptEditSession | null {
+    const session = typeof sessionOrPath === "string"
+      ? this.sessions.get(sessionOrPath)
+      : this.currentPath(sessionOrPath) !== null
+        ? sessionOrPath
+        : undefined;
     if (!session || session.saving) return null;
     session.saving = true;
     session.error = null;
+    session.pendingDraft = { ...session.draft };
     return session;
   }
 
-  completeSave(path: string, session: ExcerptEditSession): boolean {
-    if (this.sessions.get(path) !== session) return false;
+  /**
+   * 收尾保存：按会话对象定位当前路径（兼容保存中重命名）。
+   * 若保存期间草稿有新输入，保留会话与最新草稿，并把基线前移到已保存快照；否则清理会话。
+   */
+  finishSave(session: ExcerptEditSession, updates: ExcerptFieldUpdates = {}): ExcerptSaveCompletion {
+    const path = this.currentPath(session);
+    if (path === null) return "stale";
+    const pending = session.pendingDraft ?? { ...session.draft };
+    const draftChanged = !draftEquals(session.draft, pending);
+    if (Object.keys(updates).length > 0) {
+      session.rawBaseline = applyExcerptUpdatesToSnapshot(session.rawBaseline, updates);
+    }
+    session.baselineDraft = { ...pending };
+    session.pendingDraft = null;
+    session.saving = false;
+    session.error = null;
+    if (draftChanged) return "kept-newer-draft";
     this.sessions.delete(path);
-    return true;
+    return "cleared";
   }
 
-  failSave(path: string, session: ExcerptEditSession, error: string): void {
-    if (this.sessions.get(path) !== session) return;
+  /** 兼容旧签名的收尾方法：返回是否成功清理会话。 */
+  completeSave(
+    pathOrSession: string | ExcerptEditSession,
+    sessionArg?: ExcerptEditSession,
+    updates: ExcerptFieldUpdates = {}
+  ): boolean {
+    const session = typeof pathOrSession === "string" ? sessionArg : pathOrSession;
+    if (!session) return false;
+    return this.finishSave(session, updates) === "cleared";
+  }
+
+  failSave(
+    pathOrSession: ExcerptEditSession | string,
+    errorOrSession: string | ExcerptEditSession,
+    maybeError?: string
+  ): boolean {
+    let session: ExcerptEditSession | undefined;
+    let error: string;
+    if (typeof pathOrSession === "string") {
+      session = typeof errorOrSession === "string" ? this.sessions.get(pathOrSession) : errorOrSession;
+      error = typeof errorOrSession === "string" ? errorOrSession : maybeError ?? "";
+    } else {
+      session = pathOrSession;
+      error = typeof errorOrSession === "string" ? errorOrSession : maybeError ?? "";
+    }
+    if (!session) return false;
+    const path = this.currentPath(session);
+    if (path === null) return false;
     session.saving = false;
     session.error = error;
+    session.pendingDraft = null;
+    return true;
   }
 
   rename(oldPath: string, newPath: string): void {
