@@ -3,6 +3,7 @@ import type ZhaiZhaiPlugin from "../main";
 import { BOOK_STATUS_OPTIONS } from "../constants";
 import { ZHAIZHAI_VIEW_TYPE, type Book, type Excerpt, type ZhaiZhaiViewMode } from "../types";
 import { iconButton, iconTextButton, inlineIconSpan, section, text } from "../utils/dom";
+import { applyClassTokens } from "../utils/class-names";
 import { THINKING_FIELDS, type ThinkingCard } from "../utils/thinking-card";
 import type { CoachReview } from "../utils/coach-review";
 import {
@@ -844,7 +845,6 @@ export class ZhaiZhaiView extends ItemView {
 
   private createStarSvg(parent: HTMLElement, className: string): void {
     const svg = parent.createSvg("svg", {
-      cls: className,
       attr: {
         viewBox: "0 0 24 24",
         fill: "currentColor",
@@ -853,6 +853,7 @@ export class ZhaiZhaiView extends ItemView {
         "stroke-linejoin": "round"
       }
     });
+    applyClassTokens(svg, className);
     svg.createSvg("path", { attr: { d: STAR_PATH } });
   }
 
@@ -3539,13 +3540,13 @@ export class ZhaiZhaiView extends ItemView {
     const barW = isYear ? Math.max(7, Math.min(11, slotW * 0.68)) : Math.min(34, slotW * 0.54);
 
     const svg = wrap.createSvg("svg", {
-      cls: "zz-weekly-svg",
       attr: {
         viewBox: `0 0 ${svgW} ${svgH}`,
         role: "img",
         "aria-label": "每周摘抄数趋势柱状图"
       }
     });
+    applyClassTokens(svg, "zz-weekly-svg");
     if (isYear) svg.style.minWidth = `${svgW}px`;
 
     const gridValues = [0, Math.round(yMax / 2), yMax];
@@ -3604,7 +3605,6 @@ export class ZhaiZhaiView extends ItemView {
       }
 
       const group = svg.createSvg("g", {
-        cls: `zz-week-col${isSelected ? " is-selected" : ""}`,
         attr: {
           tabindex: "0",
           role: "button",
@@ -3613,6 +3613,7 @@ export class ZhaiZhaiView extends ItemView {
           "data-zz-tip": tip
         }
       });
+      applyClassTokens(group, "zz-week-col", isSelected && "is-selected");
       const activate = () => {
         this.statsSelectedWeekKey = this.statsSelectedWeekKey === week.key ? null : week.key;
         this.rerenderPreservingStageScroll();
@@ -3688,7 +3689,8 @@ export class ZhaiZhaiView extends ItemView {
       rx: String(rx)
     };
     if (fill) attrs.fill = fill;
-    const rect = parent.createSvg("rect", cls ? { cls, attr: attrs } : { attr: attrs });
+    const rect = parent.createSvg("rect", { attr: attrs });
+    applyClassTokens(rect, cls);
     return rect;
   }
 
