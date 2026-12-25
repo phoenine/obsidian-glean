@@ -1212,10 +1212,19 @@ if (!sqliteAvailable) {
     const appleGroupsByTitle = new Map(applePreview.groups.map((group) => [group.sourceTitle, group]));
     check("Apple 带副标题《纳瓦尔宝典》回归：唯一命中现有书", appleGroupsByTitle.get("纳瓦尔宝典：财富与幸福指南")?.action === "existing" && appleGroupsByTitle.get("纳瓦尔宝典：财富与幸福指南")?.targetBookKey === "NAVALKEY");
     check("Apple 云端之书匹配现有书", appleGroupsByTitle.get("云端之书")?.action === "existing");
-    check("Apple 孤儿书目默认跳过且不建 Unknown", applePreview.groups.find((group) => group.isOrphan)?.action === "skip");
-    eq("Apple 5 桶：预计新增 4、异常/非范围跳过 5（4 过滤 + 1 孤儿）", [applePreview.summary.newCount, applePreview.summary.skippedCount], [4, 5]);
-    eq("Apple 待确认书目为 0", applePreview.summary.pendingBooks, 0);
-    const appleExec = await env.service.executeImport({ parseResult: appleParse, groups: applePreview.groups });
+    check("Apple 孤儿书目进入需要确认且不建 Unknown", applePreview.groups.find((group) => group.isOrphan)?.action === "pending");
+    eq("Apple 待确认书目为 1（孤儿）", applePreview.summary.pendingBooks, 1);
+    const appleResolvedGroups = applePreview.groups.map((group) =>
+      group.isOrphan ? { ...group, action: "skip" as const, targetBookKey: "" } : group
+    );
+    const appleResolvedPreview = env.service.buildPreviewWithGroups(appleParse, appleResolvedGroups);
+    check(
+      "Apple 孤儿确认跳过后待确认归零且 5 桶正确",
+      appleResolvedPreview.summary.pendingBooks === 0
+        && appleResolvedPreview.summary.newCount === 4
+        && appleResolvedPreview.summary.skippedCount === 5
+    );
+    const appleExec = await env.service.executeImport({ parseResult: appleParse, groups: appleResolvedGroups });
     eq("Apple 执行：新增 4 张卡片、无新书、无失败", [appleExec.createdCount, appleExec.createdBooksCount, appleExec.failedItems.length], [4, 0, 0]);
     eq("Apple 卡片落盘数量", countFiles(env, "读书卡片/"), 4);
     const u1Card = excerptList(env).find((excerpt) => excerpt.quote === "Apple 第一条划线")!;
@@ -1232,7 +1241,18 @@ if (!sqliteAvailable) {
     check("Apple 账本 active 记录 CFI/日期与不稳定标记", ledgerApple.items["apple:annotation:U-1"]?.extra?.cfi === "epubcfi(/6/2)" && ledgerApple.items["apple:annotation:pk:9"]?.unstableId === true && ledgerApple.items["apple:annotation:pk:9"]?.sourceDate === formatAppleCreated(date2Iso));
     check("Apple 孤儿条目未进入账本 active", !Object.keys(ledgerApple.items).some((key) => key === "apple:annotation:U-11"));
     const appleRepeat = await env.service.prepareImport(appleParse);
-    eq("Apple 重复导入：全部已导入跳过、无新增", [appleRepeat.summary.newCount, appleRepeat.summary.importedCount, appleRepeat.summary.ignoredCount], [0, 4, 0]);
+    check("Apple 重复导入：孤儿仍进入需要确认且不记忆跳过", appleRepeat.summary.pendingBooks === 1 && appleRepeat.groups.find((group) => group.isOrphan)?.rememberSkip === false);
+    const appleRepeatResolved = env.service.buildPreviewWithGroups(
+      appleParse,
+      appleRepeat.groups.map((group) =>
+        group.isOrphan ? { ...group, action: "skip" as const, targetBookKey: "" } : group
+      )
+    );
+    eq(
+      "Apple 重复导入：孤儿确认跳过后全部已导入跳过、无新增",
+      [appleRepeatResolved.summary.newCount, appleRepeatResolved.summary.importedCount, appleRepeatResolved.summary.ignoredCount],
+      [0, 4, 0]
+    );
 
     // 损坏数据库 / 缺少 BKLibrary / 缺少必需列 / 原库路径 / 非 macOS 阻断
     const corruptAnn = path.join(tmpDir, "AEAnnotation_corrupt.sqlite");

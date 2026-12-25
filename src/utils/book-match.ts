@@ -82,6 +82,17 @@ function sourceTagFor(source: ImportSource): string {
   return source === "apple" ? "APPLE" : "Kindle";
 }
 
+/** 唯一书名自动匹配时的轻量作者对比提示（不阻塞确认）。 */
+export function buildAuthorHintFor(
+  sourceAuthorRaw: unknown,
+  bookAuthors: readonly unknown[]
+): string | undefined {
+  if (compareAuthors(sourceAuthorRaw, bookAuthors) === "compatible") return undefined;
+  const source = typeof sourceAuthorRaw === "string" ? sourceAuthorRaw.trim() : "";
+  const book = bookAuthors.map((author) => String(author ?? "").trim()).filter(Boolean).join(" / ");
+  return `来源作者：${source || "未提供"} ｜ 书架作者：${book || "未填"}`;
+}
+
 export type ImportBookDisplayBucket = "matched" | "new" | "skipped";
 
 /** 书目在 Step 3 分区与 Step 4 数据预览中的展示分组：匹配现有书 → 新建书籍 → 跳过/未导入。 */
@@ -91,12 +102,29 @@ export function importBookDisplayBucket(group: ImportBookGroup): ImportBookDispl
   return "skipped";
 }
 
-/** 按「匹配现有书 → 新建书籍 → 跳过/未导入」排序展示，同组内保持原始稳定顺序。 */
-export function sortImportBookGroupsForDisplay(groups: readonly ImportBookGroup[]): ImportBookGroup[] {
+/**
+ * 按「匹配现有书 → 新建书籍 → 跳过/未导入」排序展示。
+ * 传入 newItemCounts 时，同组内按新增条数降序再按来源书名排序（最终以原始索引兜底保证稳定）；
+ * 未传入时同组内保持原始稳定顺序。
+ */
+export function sortImportBookGroupsForDisplay(
+  groups: readonly ImportBookGroup[],
+  newItemCounts?: Readonly<Record<string, number>>
+): ImportBookGroup[] {
   const rank: Record<ImportBookDisplayBucket, number> = { matched: 0, new: 1, skipped: 2 };
   return groups
     .map((group, index) => ({ group, index, bucket: importBookDisplayBucket(group) }))
-    .sort((a, b) => rank[a.bucket] - rank[b.bucket] || a.index - b.index)
+    .sort((a, b) => {
+      const byBucket = rank[a.bucket] - rank[b.bucket];
+      if (byBucket !== 0) return byBucket;
+      if (newItemCounts) {
+        const byCount = (newItemCounts[b.group.sourceBookId] ?? 0) - (newItemCounts[a.group.sourceBookId] ?? 0);
+        if (byCount !== 0) return byCount;
+        const byTitle = a.group.sourceTitle.localeCompare(b.group.sourceTitle, "zh-Hans-CN");
+        if (byTitle !== 0) return byTitle;
+      }
+      return a.index - b.index;
+    })
     .map((entry) => entry.group);
 }
 
@@ -134,7 +162,8 @@ export function buildImportBookGroups(params: BuildBookGroupsParams): ImportBook
         matchOrigin: "ledger",
         candidates: [toCandidate(mapped.book)],
         action: "existing",
-        targetBookKey: mapped.book.bookKey
+        targetBookKey: mapped.book.bookKey,
+        authorHint: buildAuthorHintFor(rawBook.sourceAuthor, mapped.book.author)
       });
       continue;
     }
@@ -153,13 +182,13 @@ export function buildImportBookGroups(params: BuildBookGroupsParams): ImportBook
       continue;
     }
 
-    // 3. 元数据缺失 / 孤儿标注：默认跳过，绝不创建 Unknown 书
+    // 3. 元数据缺失 / 孤儿标注：进入「需要确认」，只允许跳过或匹配现有书，绝不创建 Unknown 书
     if (rawBook.isUnknownMeta || !validTitle) {
       groups.push({
         ...base,
         matchOrigin: rawBook.isOrphan ? "orphan" : "unknown",
         candidates: [],
-        action: "skip",
+        action: "pending",
         targetBookKey: "",
         conflictReason: rawBook.isOrphan
           ? "BKLibrary 无对应书目（孤儿标注），不创建 Unknown 书"
@@ -171,19 +200,13 @@ export function buildImportBookGroups(params: BuildBookGroupsParams): ImportBook
     // 4. 首次候选匹配
     const { candidates } = findBookCandidates(rawBook.sourceTitle, books);
     if (candidates.length === 1) {
-      const compatibility = compareAuthors(rawBook.sourceAuthor, candidates[0].author);
-      const authorHint = compatibility === "compatible"
-        ? undefined
-        : compatibility === "missing"
-          ? "来源或书架作者信息缺失（已按唯一书名自动匹配，可更改）"
-          : "作者写法/译名与书架不一致（已按唯一书名自动匹配，可更改）";
       groups.push({
         ...base,
         matchOrigin: "unique",
         candidates: candidates.map(toCandidate),
         action: "existing",
         targetBookKey: candidates[0].bookKey,
-        authorHint
+        authorHint: buildAuthorHintFor(rawBook.sourceAuthor, candidates[0].author)
       });
       continue;
     }

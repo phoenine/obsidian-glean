@@ -19,6 +19,7 @@ import type {
 import {
   countPendingBooks,
   importBookDisplayBucket,
+  isBookGroupPending,
   sortImportBookGroupsForDisplay
 } from "./book-match";
 import { findBookMapping, ignoredReasonLabel } from "./import-ledger";
@@ -303,7 +304,7 @@ export function buildInitialPerBookResults(
     else if (entry.bucket === "ignored") row.skippedIgnored += 1;
     else if (entry.bucket === "skipped") row.skippedInvalid += 1;
   }
-  return rows;
+  return sortPerBookResultsForDisplay(rows);
 }
 
 /* =====================================================================
@@ -336,9 +337,9 @@ export function evaluateMatchingNextGate(input: {
   busy?: boolean;
 }): MatchingNextGate {
   const pendingBooks = Math.max(input.summaryPendingBooks, countPendingBooks(input.groups));
-  const label = "下一步：预览匹配数据";
+  const label = "下一步：数据预览与确认";
   if (pendingBooks > 0) {
-    return { allowed: false, pendingBooks, label, reason: `还有 ${pendingBooks} 本书目待确认匹配` };
+    return { allowed: false, pendingBooks, label, reason: `还有 ${pendingBooks} 本书需要确认` };
   }
   if (input.previewError) {
     return { allowed: false, pendingBooks, label, reason: input.previewError };
@@ -354,6 +355,42 @@ export interface PreviewBookSection {
   bucket: "matched" | "new";
   label: string;
   items: ClassifiedImportItem[];
+  nonNewCount: number;
+}
+
+function newItemCountsByGroup(classified: readonly ClassifiedImportItem[]): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const entry of classified) {
+    if (entry.bucket !== "new" || !entry.group) continue;
+    counts[entry.group.sourceBookId] = (counts[entry.group.sourceBookId] ?? 0) + 1;
+  }
+  return counts;
+}
+
+export interface MatchingBookBuckets {
+  pending: ImportBookGroup[];
+  newBooks: ImportBookGroup[];
+  matched: ImportBookGroup[];
+  skipped: ImportBookGroup[];
+}
+
+/**
+ * Step 3 书目匹配分区：需要确认 → 将新建 → 已匹配现有书 → 已跳过；
+ * 同组内按新增条数降序、来源书名、原始索引稳定排序。
+ */
+export function buildMatchingBookBuckets(
+  groups: readonly ImportBookGroup[],
+  classified: readonly ClassifiedImportItem[]
+): MatchingBookBuckets {
+  const ordered = sortImportBookGroupsForDisplay(groups, newItemCountsByGroup(classified));
+  const buckets: MatchingBookBuckets = { pending: [], newBooks: [], matched: [], skipped: [] };
+  for (const group of ordered) {
+    if (isBookGroupPending(group)) buckets.pending.push(group);
+    else if (group.action === "new" && !group.isUnknownMeta) buckets.newBooks.push(group);
+    else if (group.action === "existing" && group.targetBookKey) buckets.matched.push(group);
+    else buckets.skipped.push(group);
+  }
+  return buckets;
 }
 
 /**
@@ -365,21 +402,42 @@ export function buildPreviewBookSections(
   classified: readonly ClassifiedImportItem[]
 ): PreviewBookSection[] {
   const sections: PreviewBookSection[] = [];
-  for (const group of sortImportBookGroupsForDisplay(groups)) {
+  for (const group of sortImportBookGroupsForDisplay(groups, newItemCountsByGroup(classified))) {
     const bucket = importBookDisplayBucket(group);
     if (bucket === "skipped") continue;
-    const items = classified.filter(
-      (entry) => entry.group?.sourceBookId === group.sourceBookId && entry.bucket === "new"
-    );
+    const groupEntries = classified.filter((entry) => entry.group?.sourceBookId === group.sourceBookId);
+    const items = groupEntries.filter((entry) => entry.bucket === "new");
     if (items.length === 0) continue;
     sections.push({
       group,
       bucket,
       label: bucket === "matched" ? "匹配现有书" : "将新建书籍",
-      items
+      items,
+      nonNewCount: groupEntries.filter((entry) => entry.bucket !== "new").length
     });
   }
   return sections;
+}
+
+/** Step 4 默认仅展开第 1 本匹配现有书 + 第 1 本新建书籍。 */
+export function defaultExpandedPreviewBookIds(sections: readonly PreviewBookSection[]): string[] {
+  const ids: string[] = [];
+  const firstMatched = sections.find((section) => section.bucket === "matched");
+  const firstNew = sections.find((section) => section.bucket === "new");
+  if (firstMatched) ids.push(firstMatched.group.sourceBookId);
+  if (firstNew) ids.push(firstNew.group.sourceBookId);
+  return ids;
+}
+
+/** Step 5 分书目结果按「匹配现有书 → 新建书籍 → 跳过」稳定排序。 */
+export function sortPerBookResultsForDisplay(
+  rows: readonly ImportPerBookResult[]
+): ImportPerBookResult[] {
+  const rank = (row: ImportPerBookResult) => (row.isSkippedBook ? 2 : row.isNewBook ? 1 : 0);
+  return rows
+    .map((row, index) => ({ row, index }))
+    .sort((a, b) => rank(a.row) - rank(b.row) || a.index - b.index)
+    .map((entry) => entry.row);
 }
 
 export interface ImportConfirmationGate {

@@ -25,6 +25,7 @@ import {
   titleVariants
 } from "../src/utils/import-normalize.ts";
 import {
+  buildAuthorHintFor,
   buildImportBookGroups,
   countPendingBooks,
   findBookCandidates,
@@ -69,11 +70,14 @@ import {
   unlinkBookMapping
 } from "../src/utils/import-ledger.ts";
 import {
+  buildMatchingBookBuckets,
   buildPreviewBookSections,
   buildImportPreview,
+  defaultExpandedPreviewBookIds,
   evaluateMatchingNextGate,
   findBaselineMatches,
-  planImportFileNames
+  planImportFileNames,
+  sortPerBookResultsForDisplay
 } from "../src/utils/import-preview.ts";
 import {
   APPLE_PRIVACY_SETTINGS_URL,
@@ -237,7 +241,7 @@ check(
     && missingAuthorGroup.matchOrigin === "unique"
     && missingAuthorGroup.targetBookKey === "fg"
     && countPendingBooks([missingAuthorGroup]) === 0
-    && /缺失/.test(missingAuthorGroup.authorHint ?? "")
+    && missingAuthorGroup.authorHint === "来源作者：未提供 ｜ 书架作者：David Burns"
 );
 const translatedAuthorGroup = buildImportBookGroups({
   source: "apple",
@@ -253,6 +257,11 @@ check(
     && translatedAuthorGroup.targetBookKey === "fg"
     && countPendingBooks([translatedAuthorGroup]) === 0
     && Boolean(translatedAuthorGroup.authorHint)
+);
+check(
+  "轻量作者对比提示格式：来源作者 ｜ 书架作者；一致时不提示",
+  buildAuthorHintFor("Donella H. Meadows", ["德内拉·梅多斯"]) === "来源作者：Donella H. Meadows ｜ 书架作者：德内拉·梅多斯"
+    && buildAuthorHintFor("[美] 埃里克·乔根森", ["埃里克·乔根森"]) === undefined
 );
 
 const unmatchedGroup = buildImportBookGroups({
@@ -288,6 +297,11 @@ check(
     && unmatchedGroups.every((group) => group.action === "new" && group.matchOrigin === "unmatched")
     && countPendingBooks(unmatchedGroups) === 0
 );
+check(
+  "未命中将新建书目默认不勾选记住跳过",
+  unmatchedGroup.rememberSkip === false
+    && unmatchedGroups.every((group) => group.rememberSkip === false)
+);
 
 // 新分步门禁与排序：Step 3 书目匹配 → Step 4 数据预览与确认
 const makeDisplayGroup = (id: string, patch: Partial<ImportBookGroup>): ImportBookGroup => ({
@@ -304,18 +318,26 @@ const makeDisplayGroup = (id: string, patch: Partial<ImportBookGroup>): ImportBo
   newBookDraft: { name: id, author: "作者", source: "Kindle", status: "在读" },
   ...patch
 });
-const rememberedSkipDisplay = makeDisplayGroup("s-remembered", { matchOrigin: "remembered-skip", action: "skip", targetBookKey: "" });
-const newDisplay1 = makeDisplayGroup("n-1", { matchOrigin: "unmatched", action: "new", targetBookKey: "" });
-const newDisplay2 = makeDisplayGroup("n-2", { matchOrigin: "unmatched", action: "new", targetBookKey: "" });
-const matchedDisplay2 = makeDisplayGroup("m-2", { matchOrigin: "ledger", targetBookKey: "BOOK-m-2" });
-const matchedDisplay1 = makeDisplayGroup("m-1", { targetBookKey: "BOOK-m-1" });
-const unknownDisplay = makeDisplayGroup("u-1", { isUnknownMeta: true, matchOrigin: "unknown", action: "skip", targetBookKey: "" });
+const rememberedSkipDisplay = makeDisplayGroup("s-remembered", { matchOrigin: "remembered-skip", action: "skip", targetBookKey: "", sourceTitle: "跳过书" });
+const newDisplay1 = makeDisplayGroup("n-1", { matchOrigin: "unmatched", action: "new", targetBookKey: "", sourceTitle: "新书一" });
+const newDisplay2 = makeDisplayGroup("n-2", { matchOrigin: "unmatched", action: "new", targetBookKey: "", sourceTitle: "新书二" });
+const matchedDisplay2 = makeDisplayGroup("m-2", { matchOrigin: "ledger", targetBookKey: "BOOK-m-2", sourceTitle: "匹配二" });
+const matchedDisplay1 = makeDisplayGroup("m-1", { targetBookKey: "BOOK-m-1", sourceTitle: "匹配一" });
+const unknownDisplay = makeDisplayGroup("u-1", { isUnknownMeta: true, matchOrigin: "unknown", action: "pending", targetBookKey: "", sourceTitle: "缺书名" });
 const shuffledDisplayGroups = [rememberedSkipDisplay, newDisplay1, matchedDisplay2, unknownDisplay, newDisplay2, matchedDisplay1];
 const sortedDisplayGroups = sortImportBookGroupsForDisplay(shuffledDisplayGroups);
 eq(
-  "Step 3/4 书目展示排序：匹配现有书→新建→跳过/未导入，同组稳定",
+  "Step 4 书目展示分组：匹配现有书→新建→跳过/未导入，同组无计数时稳定",
   sortedDisplayGroups.map((group) => group.sourceBookId),
   ["m-2", "m-1", "n-1", "n-2", "s-remembered", "u-1"]
+);
+eq(
+  "同组内排序：按新增条数降序再按来源书名",
+  sortImportBookGroupsForDisplay(
+    [matchedDisplay1, matchedDisplay2, newDisplay1, newDisplay2],
+    { "m-1": 1, "m-2": 2, "n-1": 2, "n-2": 1 }
+  ).map((group) => group.sourceBookId),
+  ["m-2", "m-1", "n-1", "n-2"]
 );
 check(
   "展示分组映射：matched / new / skipped",
@@ -325,40 +347,69 @@ check(
     && importBookDisplayBucket(unknownDisplay) === "skipped"
 );
 const previewDisplayClassified: ClassifiedImportItem[] = [
-  { item: makeParsedItem("p-n1", "q-n1", "新书一", "n-1", "2021-12-19-21-14-05"), group: newDisplay1, bucket: "new", label: "将新建摘抄卡片" },
-  { item: makeParsedItem("p-m2", "q-m2", "匹配二", "m-2", "2021-12-19-21-14-06"), group: matchedDisplay2, bucket: "new", label: "将新建摘抄卡片" },
-  { item: makeParsedItem("p-m1", "q-m1", "匹配一", "m-1", "2021-12-19-21-14-07"), group: matchedDisplay1, bucket: "new", label: "将新建摘抄卡片" },
-  { item: makeParsedItem("p-skip", "q-skip", "跳过书", "s-remembered", "2021-12-19-21-14-08"), group: rememberedSkipDisplay, bucket: "skipped", label: "已跳过" }
+  { item: makeParsedItem("p-n1a", "q-n1a", "新书一", "n-1", "2021-12-19-21-14-05"), group: newDisplay1, bucket: "new", label: "将新建摘抄卡片" },
+  { item: makeParsedItem("p-n1b", "q-n1b", "新书一", "n-1", "2021-12-19-21-14-06"), group: newDisplay1, bucket: "new", label: "将新建摘抄卡片" },
+  { item: makeParsedItem("p-n2", "q-n2", "新书二", "n-2", "2021-12-19-21-14-07"), group: newDisplay2, bucket: "new", label: "将新建摘抄卡片" },
+  { item: makeParsedItem("p-m2a", "q-m2a", "匹配二", "m-2", "2021-12-19-21-14-08"), group: matchedDisplay2, bucket: "new", label: "将新建摘抄卡片" },
+  { item: makeParsedItem("p-m2b", "q-m2b", "匹配二", "m-2", "2021-12-19-21-14-09"), group: matchedDisplay2, bucket: "new", label: "将新建摘抄卡片" },
+  { item: makeParsedItem("p-m1", "q-m1", "匹配一", "m-1", "2021-12-19-21-14-10"), group: matchedDisplay1, bucket: "new", label: "将新建摘抄卡片" },
+  { item: makeParsedItem("p-skip", "q-skip", "跳过书", "s-remembered", "2021-12-19-21-14-11"), group: rememberedSkipDisplay, bucket: "skipped", label: "已跳过" }
 ];
 const previewDisplaySections = buildPreviewBookSections(shuffledDisplayGroups, previewDisplayClassified);
 eq(
-  "Step 4 数据预览按书分组：匹配现有书在前→新建书籍在后，组内稳定",
+  "Step 4 数据预览按书分组：匹配现有书在前→新建书籍在后，组内按条数/书名稳定",
   previewDisplaySections.map((section) => `${section.bucket}:${section.group.sourceBookId}`),
-  ["matched:m-2", "matched:m-1", "new:n-1"]
+  ["matched:m-2", "matched:m-1", "new:n-1", "new:n-2"]
 );
 check(
-  "Step 4 每本书标注匹配/新建并保留各自新增条目",
+  "Step 4 每本书标注匹配/新建并保留各自新增条目与跳过数",
   previewDisplaySections[0].label === "匹配现有书"
     && previewDisplaySections[2].label === "将新建书籍"
-    && previewDisplaySections[0].items.length === 1
-    && previewDisplaySections[2].items[0].item.sourceId === "p-n1"
+    && previewDisplaySections[0].items.length === 2
+    && previewDisplaySections[0].nonNewCount === 0
+    && previewDisplaySections[2].items[0].item.sourceId === "p-n1a"
 );
-const pendingMatchingGate = evaluateMatchingNextGate({ groups: [multiGroup], summaryPendingBooks: 1 });
+eq(
+  "Step 4 默认展开：仅第 1 本匹配书 + 第 1 本新建书",
+  defaultExpandedPreviewBookIds(previewDisplaySections),
+  ["m-2", "n-1"]
+);
+const displayBuckets = buildMatchingBookBuckets(shuffledDisplayGroups, previewDisplayClassified);
 check(
-  "Step 3→Step 4 门禁：仍有待确认书目时禁用并提示剩余数量",
+  "Step 3 书目分区：需要确认→将新建→已匹配→已跳过，同组排序稳定",
+  displayBuckets.pending.map((group) => group.sourceBookId).join(",") === "u-1"
+    && displayBuckets.newBooks.map((group) => group.sourceBookId).join(",") === "n-1,n-2"
+    && displayBuckets.matched.map((group) => group.sourceBookId).join(",") === "m-2,m-1"
+    && displayBuckets.skipped.map((group) => group.sourceBookId).join(",") === "s-remembered"
+);
+const pendingMatchingGate = evaluateMatchingNextGate({ groups: [multiGroup, unknownDisplay], summaryPendingBooks: 2 });
+check(
+  "Step 3→Step 4 门禁：有待确认书目时禁用并提示剩余数量",
   !pendingMatchingGate.allowed
-    && pendingMatchingGate.label === "下一步：预览匹配数据"
-    && pendingMatchingGate.reason?.includes("还有 1 本书目待确认匹配") === true
+    && pendingMatchingGate.label === "下一步：数据预览与确认"
+    && pendingMatchingGate.reason === "还有 2 本书需要确认"
 );
 const readyMatchingGate = evaluateMatchingNextGate({ groups: [navalGroup, unmatchedGroup], summaryPendingBooks: 0 });
 check(
   "Step 3→Step 4 门禁：待确认归零后允许进入数据预览",
   readyMatchingGate.allowed
     && readyMatchingGate.pendingBooks === 0
-    && readyMatchingGate.label === "下一步：预览匹配数据"
+    && readyMatchingGate.label === "下一步：数据预览与确认"
 );
 const errorMatchingGate = evaluateMatchingNextGate({ groups: [navalGroup], summaryPendingBooks: 0, previewError: "预览失败" });
 check("Step 3→Step 4 门禁：预览错误阻断", !errorMatchingGate.allowed && errorMatchingGate.reason === "预览失败");
+const perBookSortFixture = [
+  { sourceBookId: "s", title: "跳过", bookKey: "", isNewBook: false, isSkippedBook: true, created: 0, skippedImported: 0, skippedIgnored: 0, skippedInvalid: 1, failed: 0 },
+  { sourceBookId: "n1", title: "新书一", bookKey: "", isNewBook: true, isSkippedBook: false, created: 1, skippedImported: 0, skippedIgnored: 0, skippedInvalid: 0, failed: 0 },
+  { sourceBookId: "m1", title: "匹配一", bookKey: "K1", isNewBook: false, isSkippedBook: false, created: 1, skippedImported: 0, skippedIgnored: 0, skippedInvalid: 0, failed: 0 },
+  { sourceBookId: "n2", title: "新书二", bookKey: "", isNewBook: true, isSkippedBook: false, created: 1, skippedImported: 0, skippedIgnored: 0, skippedInvalid: 0, failed: 0 },
+  { sourceBookId: "m2", title: "匹配二", bookKey: "K2", isNewBook: false, isSkippedBook: false, created: 1, skippedImported: 0, skippedIgnored: 0, skippedInvalid: 0, failed: 0 }
+];
+eq(
+  "Step 5 分书目结果排序：匹配现有书→新建书籍→跳过且组内稳定",
+  sortPerBookResultsForDisplay(perBookSortFixture).map((row) => row.sourceBookId),
+  ["m1", "m2", "n1", "n2", "s"]
+);
 
 const mappedLedger: ImportState = {
   ...emptyImportState(),
@@ -405,7 +456,20 @@ const unknownGroup = buildImportBookGroups({
   ledger: emptyLedger,
   defaultStatus: "在读"
 })[0];
-check("元数据缺失默认跳过且禁止建 Unknown", unknownGroup.action === "skip" && unknownGroup.matchOrigin === "unknown" && unknownGroup.isUnknownMeta === true && unknownGroup.newBookDraft.name === "");
+check(
+  "元数据缺失进入需要确认并禁止建 Unknown（可确认跳过）",
+  unknownGroup.action === "pending"
+    && unknownGroup.matchOrigin === "unknown"
+    && unknownGroup.isUnknownMeta === true
+    && unknownGroup.newBookDraft.name === ""
+    && countPendingBooks([unknownGroup]) === 1
+    && unknownGroup.rememberSkip === false
+);
+check(
+  "元数据缺失确认跳过后不再阻塞且归入已跳过",
+  countPendingBooks([{ ...unknownGroup, action: "skip" }]) === 0
+    && importBookDisplayBucket({ ...unknownGroup, action: "skip" }) === "skipped"
+);
 
 const orphanGroup = buildImportBookGroups({
   source: "apple",
@@ -414,7 +478,13 @@ const orphanGroup = buildImportBookGroups({
   ledger: emptyLedger,
   defaultStatus: "在读"
 })[0];
-check("孤儿标注列入未匹配并默认跳过，不建 Unknown 书", orphanGroup.action === "skip" && orphanGroup.matchOrigin === "orphan" && orphanGroup.isOrphan === true);
+check(
+  "孤儿标注列入未匹配并进入需要确认，不建 Unknown 书",
+  orphanGroup.action === "pending"
+    && orphanGroup.matchOrigin === "orphan"
+    && orphanGroup.isOrphan === true
+    && countPendingBooks([orphanGroup]) === 1
+);
 
 const candidates = findBookCandidates("纳瓦尔宝典：财富与幸福指南", navalBooks);
 check("findBookCandidates 返回唯一候选", candidates.candidates.length === 1 && candidates.candidates[0].bookKey === "naval-key");
@@ -718,8 +788,8 @@ const appleNavalGroup = appleGroups.find((group) => group.sourceBookId === "appl
 const appleOrphanGroup = appleGroups.find((group) => group.sourceBookId === "apple:asset:ASSET-MISSING");
 const appleNoTitleGroup = appleGroups.find((group) => group.sourceBookId === "apple:asset:ASSET-NOTITLE");
 check("Apple 带副标题书名匹配本地《纳瓦尔宝典》", appleNavalGroup?.action === "existing" && appleNavalGroup?.matchOrigin === "unique" && appleNavalGroup?.targetBookKey === "naval-key");
-check("Apple 孤儿书目分组默认跳过", appleOrphanGroup?.action === "skip" && appleOrphanGroup?.matchOrigin === "orphan");
-check("Apple 缺书名书目分组默认跳过", appleNoTitleGroup?.action === "skip" && appleNoTitleGroup?.matchOrigin === "unknown");
+check("Apple 孤儿书目进入需要确认（禁建 Unknown，可跳过）", appleOrphanGroup?.action === "pending" && appleOrphanGroup?.matchOrigin === "orphan" && appleOrphanGroup?.rememberSkip === false);
+check("Apple 缺书名书目进入需要确认（禁建 Unknown，可跳过）", appleNoTitleGroup?.action === "pending" && appleNoTitleGroup?.matchOrigin === "unknown" && appleNoTitleGroup?.rememberSkip === false);
 
 const validationChecks = buildAppleValidationChecks({
   annotationFileName: "AEAnnotation.sqlite",
