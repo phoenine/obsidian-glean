@@ -1609,6 +1609,38 @@
   justify-content: flex-end;
 }
 
+.zz-excerpt-meta-grid {
+  display: grid;
+  gap: 8px 10px;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+}
+
+.zz-workspace .zz-excerpt-meta-grid .zz-inline-input {
+  background: var(--zz-surface);
+  border: 1px solid var(--zz-border-soft);
+  border-radius: var(--zz-radius-sm);
+  box-shadow: none;
+  box-sizing: border-box;
+  color: var(--zz-text);
+  font-family: inherit;
+  font-size: 12.5px;
+  height: 32px;
+  line-height: 1.4;
+  min-width: 0;
+  padding: 5px 8px;
+  width: 100%;
+}
+
+.zz-workspace .zz-excerpt-meta-grid .zz-inline-input:focus {
+  border-color: var(--zz-accent);
+  box-shadow: 0 0 0 2px var(--zz-accent-soft);
+  outline: none;
+}
+
+.zz-workspace .zz-excerpt-meta-grid input[inputmode="numeric"] {
+  font-variant-numeric: tabular-nums;
+}
+
 /* ===== 视图三：全部摘抄（宽屏 Master-Detail） ===== */
 
 .zz-excerpts-shell {
@@ -3035,13 +3067,16 @@
   width: 100%;
 }
 
-.zz-form-inline > input[type="number"] {
+.zz-form-inline > input[type="number"],
+.zz-form-inline > input[inputmode="numeric"] {
   appearance: textfield;
   font-variant-numeric: tabular-nums;
 }
 
 .zz-form-inline > input[type="number"]::-webkit-inner-spin-button,
-.zz-form-inline > input[type="number"]::-webkit-outer-spin-button {
+.zz-form-inline > input[type="number"]::-webkit-outer-spin-button,
+.zz-form-inline > input[inputmode="numeric"]::-webkit-inner-spin-button,
+.zz-form-inline > input[inputmode="numeric"]::-webkit-outer-spin-button {
   appearance: none;
 }
 

@@ -1,8 +1,9 @@
 import { App, TFile, normalizePath } from "obsidian";
-import type { Excerpt, ExcerptInput, ZhaiZhaiSettings } from "../types";
+import type { Excerpt, ExcerptFieldUpdates, ExcerptInput, ZhaiZhaiSettings } from "../types";
 import { timestampForFilename, todaySlash } from "../utils/date";
 import { formatSlashDateLocal } from "../utils/import-normalize";
 import { replaceFrontmatter, serializeFrontmatter, toStringList } from "../utils/frontmatter";
+import { parseExcerptNumberInput, parseExcerptTagsInput } from "../utils/excerpt-edit";
 import {
   EMPTY_THINKING_CARD,
   THINKING_FIELDS,
@@ -152,15 +153,42 @@ export class ExcerptService {
     await this.app.vault.process(file, (data) => replaceCoachReview(data, review));
   }
 
-  /** 更新摘抄的 quote / insight（写回 frontmatter，保留其他字段与正文）。 */
-  async updateExcerptFields(file: TFile, updates: { quote: string; insight: string }): Promise<void> {
+  /**
+   * 更新摘抄 frontmatter 中的已知字段（quote / insight / chapter / page / tags / mood）。
+   * 只修改 updates 中出现的字段，保留其他 frontmatter 字段与正文（思考卡、教练点评、dataviewjs 等）；
+   * 空值按新建/解析约定写成空行或空列表，不产生 null / "undefined"。
+   */
+  async updateExcerptFields(file: TFile, updates: ExcerptFieldUpdates): Promise<void> {
     const cache = this.app.metadataCache.getFileCache(file);
     const fm = cache?.frontmatter ?? {};
-    const fields: Record<string, unknown> = {
-      ...fm,
-      quote: updates.quote.trim(),
-      insight: updates.insight.trim()
-    };
+    const fields: Record<string, unknown> = { ...fm };
+    if ("quote" in updates) {
+      const quote = String(updates.quote ?? "").trim();
+      if (!quote) throw new Error("摘抄内容不能为空");
+      fields.quote = quote;
+    }
+    if ("insight" in updates) {
+      fields.insight = String(updates.insight ?? "").trim();
+    }
+    if ("chapter" in updates) {
+      const chapter = parseExcerptNumberInput(updates.chapter, "章节");
+      if (!chapter.ok) throw new Error(chapter.message);
+      fields.chapter = chapter.value;
+    }
+    if ("page" in updates) {
+      const page = parseExcerptNumberInput(updates.page, "页码");
+      if (!page.ok) throw new Error(page.message);
+      fields.page = page.value;
+    }
+    if ("tags" in updates) {
+      const raw = updates.tags;
+      fields.tags = typeof raw === "string"
+        ? parseExcerptTagsInput(raw)
+        : normalizeTagLabels(raw ?? []);
+    }
+    if ("mood" in updates) {
+      fields.mood = updates.mood === null || updates.mood === undefined ? "" : String(updates.mood).trim();
+    }
     const frontmatter = serializeFrontmatter(orderedFields(fields));
     await this.app.vault.process(file, (data) => replaceFrontmatter(data, frontmatter));
   }
@@ -228,6 +256,12 @@ function orderedFields(fields: Record<string, unknown>): Record<string, unknown>
   const ordered: Record<string, unknown> = {};
   for (const key of EXCERPT_FIELD_ORDER) {
     if (key in fields) ordered[key] = fields[key];
+  }
+  const known = new Set<string>(EXCERPT_FIELD_ORDER);
+  for (const [key, value] of Object.entries(fields)) {
+    // Obsidian metadataCache 会附加 position 元数据，不是文件字段；其余未知字段保持原样写在已知字段之后。
+    if (known.has(key) || key === "position") continue;
+    ordered[key] = value;
   }
   return ordered;
 }

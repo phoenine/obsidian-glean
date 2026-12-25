@@ -6,7 +6,7 @@
 import { App, TFile } from "./mocks/obsidian-mock.ts";
 import { BookService } from "../src/services/book-service.ts";
 import { ExcerptService } from "../src/services/excerpt-service.ts";
-import type { ZhaiZhaiSettings } from "../src/types.ts";
+import type { ExcerptFieldUpdates, ZhaiZhaiSettings } from "../src/types.ts";
 import {
   aggregateMoods,
   aggregateTags,
@@ -14,6 +14,7 @@ import {
   filterExploreExcerpts
 } from "../src/utils/explore-logic.ts";
 import { computeReadingStats } from "../src/utils/stats-logic.ts";
+import { filterExcerpts } from "../src/utils/view-logic.ts";
 
 let failures = 0;
 
@@ -272,6 +273,198 @@ includes(updatedExcerptContent, "book_key: ", "book_key 保留");
 includes(updatedExcerptContent, "## 思考卡片", "正文思考卡片保留");
 const reParsed = excerpts.getExcerptByFile(excerptFile);
 check("更新后重新解析", reParsed?.quote === "更新后的摘抄内容。" && reParsed?.insight === "更新后的感悟");
+
+// ---- 更新摘抄属性（章节 / 页码 / 标签 / 心情），保留其他 fm 与正文 ----
+console.log("更新摘抄属性（章节 / 页码 / 标签 / 心情）");
+const editableBody = [
+  "## 思考卡片",
+  "",
+  "> [!note] Topic",
+  "> 编辑字段不改正文",
+  "",
+  "> [!quote] 教练点评",
+  "> ★★★★☆",
+  "> **亮点**",
+  "> 保留点评",
+  "",
+  "## 读书卡片",
+  "",
+  "```dataviewjs",
+  "const current = dv.current();",
+  "```",
+  ""
+].join("\n");
+const editableContent = [
+  "---",
+  "created: 2026/04/12",
+  "book_key: super-parenting",
+  "quote: 编辑前原文",
+  'book: "[[《分心的孩子这样教》]]"',
+  "insight: 编辑前感悟",
+  "chapter: 1",
+  "page: 2",
+  "tags:",
+  "  - 旧标签",
+  "mood: 冷静",
+  "custom_field: keep-me",
+  "---",
+  "",
+  editableBody
+].join("\n");
+const editableFile = await app.vault.create("读书卡片/文章摘要_2026-04-12-10-00-00.md", editableContent);
+const editableExcerpt = excerpts.getExcerptByFile(editableFile);
+check("属性编辑样本解析", editableExcerpt?.chapter === 1 && editableExcerpt?.page === 2 && editableExcerpt?.mood === "冷静");
+const moodStatsBefore = aggregateMoods(settings.moods, excerpts.listExcerpts());
+const tagStatsBefore = aggregateTags(excerpts.listExcerpts());
+const readingStatsBefore = computeReadingStats({
+  books: books.listBooks(),
+  excerpts: excerpts.listExcerpts(),
+  configuredMoods: settings.moods,
+  today: new Date()
+});
+
+await excerpts.updateExcerptFields(editableFile, {
+  quote: "编辑后原文",
+  insight: "编辑后感悟",
+  chapter: "7",
+  page: 89,
+  tags: ["# 新标签", "新标签", " 行动 ", "", "# "],
+  mood: "治愈"
+});
+const attrUpdatedContent = await app.vault.read(editableFile);
+includes(attrUpdatedContent, "quote: 编辑后原文", "属性更新后 quote");
+includes(attrUpdatedContent, "insight: 编辑后感悟", "属性更新后 insight");
+includes(attrUpdatedContent, "chapter: 7", "属性更新后章节");
+includes(attrUpdatedContent, "page: 89", "属性更新后页码");
+includes(attrUpdatedContent, "  - 新标签", "属性更新后标签归一化且无 #");
+includes(attrUpdatedContent, "  - 行动", "属性更新后第二个标签");
+check(
+  "属性更新后标签无 # 前缀且去重",
+  !attrUpdatedContent.includes("# 新标签") && attrUpdatedContent.split("\n").filter((line) => line.trim() === "- 新标签").length === 1,
+  attrUpdatedContent
+);
+includes(attrUpdatedContent, "mood: 治愈", "属性更新后心情");
+includes(attrUpdatedContent, "custom_field: keep-me", "属性更新保留未知 frontmatter 字段");
+check("属性更新保留正文（思考卡 / 教练点评 / dataviewjs）", attrUpdatedContent.endsWith(editableBody), attrUpdatedContent);
+const orderKeys = ["created:", "book_key:", "quote:", "book:", "insight:", "chapter:", "page:", "tags:", "mood:", "custom_field:"];
+const orderIndexes = orderKeys.map((key) => attrUpdatedContent.indexOf(`\n${key}`));
+check(
+  "属性更新保持 KnowledgeOS 字段顺序且未知字段在后",
+  orderIndexes.every((index) => index > 0) && orderIndexes.every((index, i) => i === 0 || index > orderIndexes[i - 1]),
+  `indexes=${orderIndexes.join(",")}`
+);
+const attrUpdatedExcerpt = excerpts.getExcerptByFile(editableFile);
+check(
+  "属性更新后 parseExcerpt 读回数字 / 数组 / 字符串",
+  attrUpdatedExcerpt?.chapter === 7
+    && attrUpdatedExcerpt?.page === 89
+    && attrUpdatedExcerpt?.tags?.join(",") === "新标签,行动"
+    && attrUpdatedExcerpt?.mood === "治愈",
+  JSON.stringify(attrUpdatedExcerpt && {
+    chapter: attrUpdatedExcerpt.chapter,
+    page: attrUpdatedExcerpt.page,
+    tags: attrUpdatedExcerpt.tags,
+    mood: attrUpdatedExcerpt.mood
+  })
+);
+
+const moodStatsAfter = aggregateMoods(settings.moods, excerpts.listExcerpts());
+const tagStatsAfter = aggregateTags(excerpts.listExcerpts());
+const readingStatsAfter = computeReadingStats({
+  books: books.listBooks(),
+  excerpts: excerpts.listExcerpts(),
+  configuredMoods: settings.moods,
+  today: new Date()
+});
+const moodCount = (stats: typeof moodStatsBefore, mood: string): number =>
+  stats.items.find((item) => item.mood === mood)?.count ?? 0;
+check(
+  "心情更新后聚合计数重新派生",
+  moodCount(moodStatsAfter, "治愈") === moodCount(moodStatsBefore, "治愈") + 1
+    && moodCount(moodStatsAfter, "冷静") === moodCount(moodStatsBefore, "冷静") - 1
+);
+check(
+  "标签更新后聚合重新派生",
+  !tagStatsAfter.items.some((item) => item.tag === "旧标签")
+    && tagStatsAfter.items.find((item) => item.tag === "新标签")?.count === 1
+    && (tagStatsBefore.items.find((item) => item.tag === "旧标签")?.count ?? 0) === 1
+);
+const statsMoodCount = (stats: typeof readingStatsBefore, key: string): number =>
+  stats.moodRows.find((row) => row.key === key)?.count ?? 0;
+check(
+  "统计页心情分布重新派生",
+  statsMoodCount(readingStatsAfter, "治愈") === statsMoodCount(readingStatsBefore, "治愈") + 1
+    && statsMoodCount(readingStatsAfter, "冷静") === statsMoodCount(readingStatsBefore, "冷静") - 1
+);
+check(
+  "筛选按新心情命中更新后的摘抄",
+  filterExcerpts(excerpts.listExcerpts(), { query: "", bookFilter: "all", moodFilter: "治愈" })
+    .some((item) => item.path === editableFile.path)
+    && !filterExcerpts(excerpts.listExcerpts(), { query: "", bookFilter: "all", moodFilter: "冷静" })
+      .some((item) => item.path === editableFile.path)
+);
+
+// 仅更新部分字段时其余字段保持不变
+await excerpts.updateExcerptFields(editableFile, { chapter: "8" });
+const partialExcerpt = excerpts.getExcerptByFile(editableFile);
+check(
+  "部分更新只改动提供的字段",
+  partialExcerpt?.chapter === 8
+    && partialExcerpt?.page === 89
+    && partialExcerpt?.quote === "编辑后原文"
+    && partialExcerpt?.insight === "编辑后感悟"
+    && partialExcerpt?.tags?.join(",") === "新标签,行动"
+    && partialExcerpt?.mood === "治愈"
+);
+
+// 清空属性字段
+await excerpts.updateExcerptFields(editableFile, {
+  quote: "清空属性后的原文",
+  insight: "",
+  chapter: "",
+  page: null,
+  tags: [],
+  mood: ""
+});
+const clearedContent = await app.vault.read(editableFile);
+includes(clearedContent, "\nchapter:\n", "清空章节写成空值");
+includes(clearedContent, "\npage:\n", "清空页码写成空值");
+includes(clearedContent, "\ntags:\n", "清空标签写成空值");
+includes(clearedContent, "\nmood:\n", "清空心情写成空值");
+check("清空字段不产生 null / undefined 字符串", !clearedContent.includes("null") && !clearedContent.includes("undefined"), clearedContent);
+check("清空字段后正文与未知字段仍保留", clearedContent.endsWith(editableBody) && clearedContent.includes("custom_field: keep-me"));
+const clearedExcerpt = excerpts.getExcerptByFile(editableFile);
+check(
+  "清空字段后 parseExcerpt 读回空值",
+  clearedExcerpt?.chapter === undefined
+    && clearedExcerpt?.page === undefined
+    && clearedExcerpt?.tags === undefined
+    && clearedExcerpt?.mood === undefined
+    && clearedExcerpt?.insight === undefined,
+  JSON.stringify(clearedExcerpt && {
+    chapter: clearedExcerpt.chapter,
+    page: clearedExcerpt.page,
+    tags: clearedExcerpt.tags,
+    mood: clearedExcerpt.mood,
+    insight: clearedExcerpt.insight
+  })
+);
+
+// 非法输入拒绝且不落盘
+async function rejectsExcerptUpdate(name: string, updates: ExcerptFieldUpdates): Promise<void> {
+  const before = await app.vault.read(editableFile);
+  let rejected = false;
+  try {
+    await excerpts.updateExcerptFields(editableFile, updates);
+  } catch {
+    rejected = true;
+  }
+  check(name, rejected && (await app.vault.read(editableFile)) === before);
+}
+await rejectsExcerptUpdate("拒绝非法章节输入 abc", { chapter: "abc" });
+await rejectsExcerptUpdate("拒绝负数页码输入", { page: "-1" });
+await rejectsExcerptUpdate("拒绝小数页码输入", { page: "1.5" });
+await rejectsExcerptUpdate("拒绝空 quote 写回", { quote: "   " });
 
 // ---- 标签归一化解析 ----
 console.log("标签归一化解析");

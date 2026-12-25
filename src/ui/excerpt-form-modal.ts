@@ -1,8 +1,13 @@
 import { Modal, Notice, Setting } from "obsidian";
 import type ZhaiZhaiPlugin from "../main";
 import type { Book, ExcerptInput } from "../types";
-import { formPanel, inlineInput, inlineSelect, pairRow, splitList } from "../utils/form";
-import { collectMoodOptions, type ExcerptReturnTo } from "../utils/view-logic";
+import { formPanel, inlineInput, inlineSelect, pairRow } from "../utils/form";
+import {
+  collectExcerptEditMoodOptions,
+  validateExcerptEditDraft,
+  type ExcerptEditField
+} from "../utils/excerpt-edit";
+import type { ExcerptReturnTo } from "../utils/view-logic";
 
 export interface ExcerptFormModalPreset {
   /** 从心情聚合钻取新建时预填当前浏览的心情。 */
@@ -74,20 +79,25 @@ export class ExcerptFormModal extends Modal {
 
     const placeRow = pairRow(panel);
     this.chapterEl = inlineInput(placeRow, "章节", "4");
-    this.chapterEl.type = "number";
-    this.chapterEl.min = "0";
+    this.chapterEl.type = "text";
+    this.chapterEl.inputMode = "numeric";
+    this.chapterEl.pattern = "[0-9]*";
     this.pageEl = inlineInput(placeRow, "页码", "23");
-    this.pageEl.type = "number";
-    this.pageEl.min = "0";
+    this.pageEl.type = "text";
+    this.pageEl.inputMode = "numeric";
+    this.pageEl.pattern = "[0-9]*";
 
     const metaRow = pairRow(panel);
     this.tagsEl = inlineInput(metaRow, "标签", "ADHD, 育儿");
     this.tagsEl.value = (this.preset.tags ?? []).join(", ");
     this.moodEl = inlineSelect(metaRow, "心情");
     this.moodEl.createEl("option", { text: "（无）", attr: { value: "" } });
-    const moodOptions = collectMoodOptions(this.plugin.settings.moods, this.plugin.excerpts.listExcerpts());
     const presetMood = (this.preset.mood ?? "").trim();
-    if (presetMood && !moodOptions.includes(presetMood)) moodOptions.push(presetMood);
+    const moodOptions = collectExcerptEditMoodOptions(
+      this.plugin.settings.moods,
+      this.plugin.excerpts.listExcerpts(),
+      presetMood
+    );
     for (const mood of moodOptions) {
       this.moodEl.createEl("option", { text: mood, attr: { value: mood } });
     }
@@ -107,19 +117,28 @@ export class ExcerptFormModal extends Modal {
       new Notice("请先新建书籍，再添加摘抄");
       return;
     }
-    const quote = this.quoteEl.value.trim();
-    if (!quote) {
-      new Notice("摘抄内容不能为空");
-      return;
-    }
-    const input: ExcerptInput = {
-      book,
-      quote,
+    const validation = validateExcerptEditDraft({
+      quote: this.quoteEl.value,
+      insight: this.insightEl.value,
       chapter: this.chapterEl.value,
       page: this.pageEl.value,
-      insight: this.insightEl.value,
-      tags: splitList(this.tagsEl.value),
+      tags: this.tagsEl.value,
       mood: this.moodEl.value
+    });
+    if (!validation.ok) {
+      new Notice(validation.message);
+      this.focusField(validation.field);
+      return;
+    }
+    const parsed = validation.value;
+    const input: ExcerptInput = {
+      book,
+      quote: parsed.quote,
+      chapter: parsed.chapter === undefined ? "" : String(parsed.chapter),
+      page: parsed.page === undefined ? "" : String(parsed.page),
+      insight: parsed.insight,
+      tags: parsed.tags,
+      mood: parsed.mood
     };
     const file = await this.plugin.excerpts.createExcerpt(input);
     new Notice("摘抄已保存");
@@ -128,6 +147,11 @@ export class ExcerptFormModal extends Modal {
       returnTo: this.preset.returnTo ?? "book-detail",
       bookKey: book.bookKey
     });
+  }
+
+  private focusField(field: ExcerptEditField): void {
+    const el = field === "quote" ? this.quoteEl : field === "chapter" ? this.chapterEl : this.pageEl;
+    el.focus();
   }
 
   onClose(): void {

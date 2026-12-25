@@ -64,6 +64,19 @@ export interface ExcerptInput {
   mood: string;
 }
 
+/**
+ * 编辑摘抄时可写回的字段。只修改更新对象中出现的字段，其余字段保持不变；
+ * chapter/page 为空字符串、null 或 undefined 时清空，tags 为空数组时清空，mood 为空字符串时清空。
+ */
+export interface ExcerptFieldUpdates {
+  quote?: string;
+  insight?: string;
+  chapter?: number | string | null;
+  page?: number | string | null;
+  tags?: readonly unknown[] | string | null;
+  mood?: string | null;
+}
+
 export interface ZhaiZhaiSettings {
   /** 书籍笔记所在目录（默认 Books）。 */
   booksFolder: string;
