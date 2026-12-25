@@ -355,6 +355,28 @@ check(
   rejectedMissingDelete && app.fileManager.trashedPaths.length === trashCountBeforeGuards
 );
 
+// 确认弹窗打开期间，外部删除原摘抄并在同一路径创建另一张摘抄。
+const staleTarget = await excerpts.createExcerpt({
+  book: newBook!,
+  quote: "旧摘抄，用户确认的是这一条。",
+  chapter: "", page: "", insight: "", tags: [], mood: ""
+});
+const stalePath = staleTarget.path;
+app.vault.removeFile(stalePath);
+const replacementContent = seedExcerpt.replace("优势取向可以带来希望", "新摘抄必须保留");
+const replacement = await app.vault.create(stalePath, replacementContent);
+const trashCountBeforeReplacement = app.fileManager.trashedPaths.length;
+let rejectedStaleDelete = false;
+try {
+  await excerpts.deleteExcerpt(staleTarget);
+} catch {
+  rejectedStaleDelete = true;
+}
+check("拒绝删除同路径下已替换的摘抄", rejectedStaleDelete);
+check("旧确认不能移除新摘抄", app.fileManager.trashedPaths.length === trashCountBeforeReplacement
+  && app.vault.getAbstractFileByPath(stalePath) === replacement
+  && await app.vault.read(replacement) === replacementContent);
+
 // ---- 编辑书籍 ----
 console.log("编辑书籍");
 const toEdit = books.getBookByKey("super-parenting")!;

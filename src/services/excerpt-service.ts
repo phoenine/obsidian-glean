@@ -133,6 +133,11 @@ export class ExcerptService {
     if (!(current instanceof TFile)) {
       throw new Error(`摘抄文件不存在：${file.path}`);
     }
+    // 确认弹窗持有的是原摘抄的 TFile；同一路径可能已被同步或外部操作替换。
+    // 不要把原摘抄的删除确认转移到新文件上。
+    if (current !== file) {
+      throw new Error("摘抄已被替换，请关闭弹窗并重新确认删除");
+    }
     await this.app.fileManager.trashFile(current);
   }
 
