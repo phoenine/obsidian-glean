@@ -178,25 +178,28 @@ check("无任何有效日期 → 0 / 0", streakEmpty.currentStreak === 0 && stre
 
 console.log("自然周趋势（周一至周日、空周补 0、范围切换）");
 const weekByDay = byDayOf(["2026/12/22", "2026/12/24", "2026/12/20", "2025/12/30"]);
-const weeks12 = buildWeeklySeries(weekByDay, todayDate, "12w");
-check("默认近 12 周 12 桶", weeks12.length === 12);
-check("近 8 周 8 桶", buildWeeklySeries(weekByDay, todayDate, "8w").length === 8);
+const weeks3m = buildWeeklySeries(weekByDay, todayDate, "3m");
+const weeks1m = buildWeeklySeries(weekByDay, todayDate, "1m");
+check("默认近一月 4 桶（含本周）", weeks1m.length === 4 && DEFAULT_STATS_WEEKLY_RANGE === "1m");
+check("近三月 13 桶（含本周）", weeks3m.length === 13);
+check("近一月首周为本週一往前 3 周（11/30）", weeks1m[0].key === "2026/11/30");
+check("近三月首周为本週一往前 12 周（09/28）", weeks3m[0].key === "2026/09/28");
 const weeksYear = buildWeeklySeries(weekByDay, todayDate, "year");
 check("今年覆盖 2026/01/01 所在周至本周（52 桶）", weeksYear.length === 52, `got ${weeksYear.length}`);
 check("今年首周从 2025/12/29（周一）开始", weeksYear[0].key === "2025/12/29" && weeksYear[0].label === "12/29");
 check("今年模式包含跨年首周摘抄", weeksYear[0].count === 1);
 check("首周日期区间文本", weeksYear[0].rangeText === "12/29 – 01/04");
-const currentWeek = weeks12[weeks12.length - 1];
+const currentWeek = weeks1m[weeks1m.length - 1];
 check("当前周键为本週一且高亮「本周」", currentWeek.key === "2026/12/21" && currentWeek.label === "本周" && currentWeek.isCurrent === true);
-check("仅当前周标记 isCurrent", weeks12.filter((week) => week.isCurrent).length === 1);
+check("仅当前周标记 isCurrent", weeks1m.filter((week) => week.isCurrent).length === 1);
 check("本周聚合周二与周四摘抄", currentWeek.count === 2 && currentWeek.excerpts.length === 2);
 check("本周涉及书目去重", currentWeek.bookKeys.join(",") === "A");
-const prevWeek = weeks12[weeks12.length - 2];
+const prevWeek = weeks1m[weeks1m.length - 2];
 check("周日归入上周（12/14 – 12/20）", prevWeek.key === "2026/12/14" && prevWeek.count === 1 && prevWeek.rangeText === "12/14 – 12/20");
-check("空周保留并计数 0", weeks12.some((week) => week.count === 0) && weeks12.filter((week) => week.count === 0).length === 10);
-const sparseWeek = buildWeeklySeries(new Map(), todayDate, "8w");
-check("空数据也保留 8 个 0 周", sparseWeek.length === 8 && sparseWeek.every((week) => week.count === 0));
-check("所有桶起止为周一至周日", weeks12.every((week) => week.start.getDay() === 1 && week.end.getDay() === 0 && (week.end.getTime() - week.start.getTime()) === 6 * 86400000));
+check("空周保留并计数 0", weeks1m.filter((week) => week.count === 0).length === 2 && weeks3m.filter((week) => week.count === 0).length === 11);
+const sparseWeek = buildWeeklySeries(new Map(), todayDate, "1m");
+check("空数据也保留 4 个 0 周", sparseWeek.length === 4 && sparseWeek.every((week) => week.count === 0));
+check("所有桶起止为周一至周日", weeks1m.every((week) => week.start.getDay() === 1 && week.end.getDay() === 0 && (week.end.getTime() - week.start.getTime()) === 6 * 86400000));
 
 console.log("活跃日历热力图（53 周 / 年份 / 5 级色阶 / 峰值 / 月份标记）");
 const heatBooks: Book[] = [
@@ -427,7 +430,7 @@ const stats = computeReadingStats({
   heatmapRange: DEFAULT_STATS_HEATMAP_RANGE,
   notesByPath: combinedNotes
 });
-check("默认周范围与默认热力图范围", DEFAULT_STATS_WEEKLY_RANGE === "12w" && DEFAULT_STATS_HEATMAP_RANGE === "rolling12m");
+check("默认周范围与默认热力图范围", DEFAULT_STATS_WEEKLY_RANGE === "1m" && DEFAULT_STATS_HEATMAP_RANGE === "rolling12m");
 check("总摘抄数仍包含异常 / 未来日期", stats.totalEx === 9);
 check("异常日期 3 条（2 缺失 / 不可解析 + 1 未来）", stats.missingDateCount === 2 && stats.futureDateCount === 1 && stats.abnormalDateCount === 3);
 check("时间轴排除未来与缺失日期（本周 4 条）", stats.thisWeekCount === 4 && stats.weekDelta === 4);
@@ -446,11 +449,11 @@ const yearRangeStats = computeReadingStats({
   excerpts: combinedExcerpts,
   configuredMoods,
   today: TODAY,
-  weeklyRange: "8w",
+  weeklyRange: "1m",
   heatmapRange: "2025",
   notesByPath: combinedNotes
 });
-check("切换 8 周 / 2025 年范围生效", yearRangeStats.weeklySeries.length === 8 && yearRangeStats.heatmap.rangeStartKey === "2025/01/01" && yearRangeStats.heatmap.activeDays === 0);
+check("切换近一月 / 2025 年范围生效", yearRangeStats.weeklySeries.length === 4 && yearRangeStats.heatmap.rangeStartKey === "2025/01/01" && yearRangeStats.heatmap.activeDays === 0);
 check("非法热力图范围回退近 12 月", (() => {
   const fallback = computeReadingStats({
     books: combinedBooks,
@@ -489,28 +492,28 @@ check(
   "当年第一自然周 KPI：本周 2 条 / 上周 3 条 / 较上周 -1",
   firstWeekYearStats.thisWeekCount === 2 && firstWeekYearStats.weekDelta === -1
 );
-const firstWeek12Stats = computeReadingStats({
+const firstWeek3mStats = computeReadingStats({
   books: [],
   excerpts: firstWeekExcerpts,
   configuredMoods,
   today: firstWeekToday,
-  weeklyRange: "12w"
+  weeklyRange: "3m"
 });
-const firstWeek8Stats = computeReadingStats({
+const firstWeek1mStats = computeReadingStats({
   books: [],
   excerpts: firstWeekExcerpts,
   configuredMoods,
   today: firstWeekToday,
-  weeklyRange: "8w"
+  weeklyRange: "1m"
 });
 check(
-  "切换近 12 / 近 8 周范围时 KPI 与「今年」一致",
-  firstWeek12Stats.thisWeekCount === 2
-    && firstWeek12Stats.weekDelta === -1
-    && firstWeek8Stats.thisWeekCount === 2
-    && firstWeek8Stats.weekDelta === -1
-    && firstWeek12Stats.weeklySeries.length === 12
-    && firstWeek8Stats.weeklySeries.length === 8
+  "切换近三月 / 近一月范围时 KPI 与「今年」一致",
+  firstWeek3mStats.thisWeekCount === 2
+    && firstWeek3mStats.weekDelta === -1
+    && firstWeek1mStats.thisWeekCount === 2
+    && firstWeek1mStats.weekDelta === -1
+    && firstWeek3mStats.weeklySeries.length === 13
+    && firstWeek1mStats.weeklySeries.length === 4
 );
 const firstWeekByDay = classifyExcerptDates(firstWeekExcerpts, firstWeekToday).byDay;
 const firstWeekActivity = computeWeekActivity(firstWeekByDay, firstWeekToday);
@@ -604,7 +607,7 @@ const emptyStats: ReadingStatsResult = computeReadingStats({
 });
 check("空库所有数值均为有限值", allNumbersFinite(emptyStats) === null, allNumbersFinite(emptyStats) ?? undefined);
 check("空库关键指标为 0 / null", emptyStats.totalEx === 0 && emptyStats.totalBooks === 0 && emptyStats.thisWeekCount === 0 && emptyStats.weekDelta === 0 && emptyStats.currentStreak === 0 && emptyStats.longestStreak === 0 && emptyStats.thinkingRate === 0 && emptyStats.reviewRate === 0 && emptyStats.avgCoachScore === null);
-check("空库仍保留 12 周 0 桶与 53 周网格", emptyStats.weeklySeries.length === 12 && emptyStats.weeklySeries.every((week) => week.count === 0) && emptyStats.heatmap.cells.length === 371 && emptyStats.heatmap.maxDay === null);
+check("空库仍保留 4 周 0 桶与 53 周网格", emptyStats.weeklySeries.length === 4 && emptyStats.weeklySeries.every((week) => week.count === 0) && emptyStats.heatmap.cells.length === 371 && emptyStats.heatmap.maxDay === null);
 check("空库无状态 / 年份 / 分类 / 标签摘要", emptyStats.statusItems.length === 0 && emptyStats.yearItems.length === 0 && emptyStats.categoryItems.length === 0 && emptyStats.topTags.length === 0 && emptyStats.totalTagsCount === 0);
 check("空库心情默认 5 行且无未设心情", emptyStats.moodRows.length === 5 && emptyStats.moodRows.every((row) => row.count === 0 && row.share === 0));
 const sparseStats = computeReadingStats({

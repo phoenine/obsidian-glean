@@ -3390,8 +3390,8 @@ export class ZhaiZhaiView extends ItemView {
     });
     const yearLabel = stats.todayKey.slice(0, 4);
     const rangeOptions: Array<[StatsWeeklyRange, string]> = [
-      ["8w", "近 8 周"],
-      ["12w", "近 12 周"],
+      ["1m", "近一月"],
+      ["3m", "近三月"],
       ["year", `今年 (${yearLabel})`]
     ];
     for (const [value, label] of rangeOptions) {

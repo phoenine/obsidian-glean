@@ -21,12 +21,12 @@ import {
 import { THINKING_FIELDS, type ThinkingCard } from "./thinking-card";
 import { extractReadingYear } from "./view-logic";
 
-export type StatsWeeklyRange = "8w" | "12w" | "year";
+export type StatsWeeklyRange = "1m" | "3m" | "year";
 
 /** 热力图范围：近 12 月（rolling12m）或具体年份（如 "2026"）。 */
 export type StatsHeatmapRange = "rolling12m" | string;
 
-export const DEFAULT_STATS_WEEKLY_RANGE: StatsWeeklyRange = "12w";
+export const DEFAULT_STATS_WEEKLY_RANGE: StatsWeeklyRange = "1m";
 export const DEFAULT_STATS_HEATMAP_RANGE: StatsHeatmapRange = "rolling12m";
 export const TOP_TAGS_LIMIT = 8;
 export const CATEGORY_TOP_LIMIT = 6;
@@ -186,7 +186,7 @@ function excerptBookKey(excerpt: Pick<Excerpt, "bookKey">): string {
   return String(excerpt.bookKey ?? "").trim();
 }
 
-/** 按周一至周日自然周分桶；支持近 8 周 / 近 12 周 / 今年（当年 1 月 1 日所在周至本周）。 */
+/** 按周一至周日自然周分桶；支持近一月（4 周）/ 近三月（13 周）/ 今年（当年 1 月 1 日所在周至本周）。 */
 export function buildWeeklySeries(
   byDay: ReadonlyMap<string, Excerpt[]>,
   today: Date,
@@ -196,10 +196,10 @@ export function buildWeeklySeries(
   const currentWeekStart = startOfIsoWeek(anchor);
   const currentWeekKey = formatDateKey(currentWeekStart);
   let firstMonday: Date;
-  if (rangeMode === "8w") {
-    firstMonday = addDays(currentWeekStart, -7 * 7);
-  } else if (rangeMode === "12w") {
-    firstMonday = addDays(currentWeekStart, -11 * 7);
+  if (rangeMode === "1m") {
+    firstMonday = addDays(currentWeekStart, -3 * 7);
+  } else if (rangeMode === "3m") {
+    firstMonday = addDays(currentWeekStart, -12 * 7);
   } else {
     firstMonday = startOfIsoWeek(new Date(anchor.getFullYear(), 0, 1));
   }
@@ -291,7 +291,7 @@ export interface WeekActivitySummary {
 
 /**
  * KPI「本周 / 上周」计数：始终按当前自然周与上一自然周（周一至周日）从有效日期集合汇总，
- * 独立于图表所选范围（近 8 周 / 近 12 周 / 今年），并排除晚于 today 的未来日期。
+ * 独立于图表所选范围（近一月 / 近三月 / 今年），并排除晚于 today 的未来日期。
  */
 export function computeWeekActivity(
   byDay: ReadonlyMap<string, Excerpt[]>,
