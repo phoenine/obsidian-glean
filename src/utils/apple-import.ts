@@ -495,7 +495,7 @@ export function mapAppleBooksSqlite(params: MapAppleBooksParams): ImportParseRes
 
   checks.push({
     status: "ok",
-    title: "EPUB 范围筛选完成（不触碰原库、不申请 FDA）",
+    title: "EPUB 范围筛选完成（只读校验通过；原库不会被修改）",
     desc: `筛选出 ${items.length} 条有效 EPUB 划线/笔记${skippedCount > 0 ? `；已自动跳过 ${skippedParts.join("、")}` : ""}；未读取当前阅读位置。`
   });
   if (orphanCount > 0) {
@@ -591,7 +591,7 @@ export function buildAppleValidationChecks(input: {
   checks.push({
     status: "ok",
     title: "只读保护生效",
-    desc: "插件仅读取所选副本，不修改副本、不访问系统原目录、不申请完全磁盘访问权限（FDA）、不触发下载或 DRM。"
+    desc: "插件只读取授权范围内的数据库或手动副本，不修改原库或副本内容、不触发下载或 DRM。"
   });
   return checks;
 }

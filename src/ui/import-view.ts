@@ -338,7 +338,7 @@ export class ImportWorkspace {
     this.icon(notice, "info");
     const noticeBody = notice.createDiv();
     const strong = noticeBody.createEl("strong", { text: "当前版本范围说明：" });
-    strong.insertAdjacentText("afterend", "微信读书（WeRead）、Kindle App HTML 与 Readwise CSV 暂缓支持；Apple Books 仅处理 EPUB 划线与笔记（PDF 高亮、书签与阅读位置自动跳过）。导入卡片严格遵循现有 KnowledgeOS 格式，不新增 frontmatter 来源字段。");
+    strong.insertAdjacentText("afterend", "微信读书（WeRead）、Kindle App HTML 与 Readwise CSV 暂缓支持；Apple Books 支持「授权自动读取（按系统设置授予 Apple Books 数据访问权限）」或「手动副本 / 复制命令（无需授权，只读副本）」，仅处理 EPUB 划线与笔记（PDF 高亮、书签与阅读位置自动跳过）。导入卡片严格遵循现有 KnowledgeOS 格式，不新增 frontmatter 来源字段。");
 
     const banner = shell.createDiv({ cls: "zz-imp-ledger-banner" });
     const stats = banner.createDiv({ cls: "zz-imp-ledger-stats" });
@@ -392,12 +392,12 @@ export class ImportWorkspace {
     const headText = head.createDiv();
     headText.createDiv({
       cls: "zz-imp-source-title",
-      text: isApple ? "Apple Books 数据库副本（macOS）" : "Kindle 本地文件（My Clippings.txt）"
+      text: isApple ? "Apple Books 本地高亮（macOS）" : "Kindle 本地文件（My Clippings.txt）"
     });
     headText.createDiv({
       cls: "zz-imp-source-sub",
       text: isApple
-        ? "手动复制本地 SQLite 副本只读解析 · 仅限 EPUB"
+        ? "授权自动读取原库，或手动副本 / 复制命令只读解析 · 仅限 EPUB"
         : "通过 USB 从 Kindle 复制到电脑的剪贴文本"
     });
 
@@ -405,8 +405,8 @@ export class ImportWorkspace {
     const bulletTexts = isApple
       ? [
           "基于稳定注解 ID 去重，支持划线正文与关联笔记导入",
-          "只读解析手动复制的副本，不触碰原库、不触发下载或 DRM",
-          "无需申请 Obsidian「完全磁盘访问权限（FDA）」"
+          "支持授权自动读取：按系统设置授予 Apple Books 数据访问权限（原库只读不改）",
+          "也支持手动副本 / 复制命令（无需授权，只读副本；不触发下载或 DRM）"
         ]
       : [
           "支持中英文标注与笔记，同一位置多条笔记自动合并写入 insight",
@@ -432,7 +432,7 @@ export class ImportWorkspace {
     if (appleUnsupported) {
       const warn = card.createDiv({ cls: "zz-imp-notice-bar is-warn" });
       this.icon(warn, "info");
-      warn.createDiv({ text: "Apple Books 副本导入仅支持 macOS 桌面端 Obsidian；当前平台不可用，不会访问系统原库或申请 FDA 权限。" });
+      warn.createDiv({ text: "Apple Books 导入仅支持 macOS 桌面端 Obsidian；当前平台不可用：桌面端可使用「授权自动读取」或「手动副本 / 复制命令（无需授权）」。" });
     }
 
     const foot = card.createDiv({ cls: "zz-imp-source-foot" });
@@ -462,7 +462,7 @@ export class ImportWorkspace {
 
   private pickSource(source: ImportSource): void {
     if (source === "apple" && !this.host.plugin.imports.isAppleImportSupported()) {
-      new Notice("Apple Books 副本导入仅支持 macOS 桌面端 Obsidian（无需也不申请 FDA 权限）");
+      new Notice("Apple Books 导入仅支持 macOS 桌面端 Obsidian：桌面端可选择授权自动读取，或使用手动副本 / 复制命令。");
       return;
     }
     const changed = this.state.source !== source;
@@ -926,7 +926,7 @@ export class ImportWorkspace {
     const title = head.createDiv({ cls: "zz-imp-panel-title" });
     this.icon(title, "folder");
     title.createSpan({ text: "选择已复制的 Apple Books 副本文件 / 文件夹" });
-    this.tagPill(head, "只读解析 · 不触碰原库", "is-ok");
+    this.tagPill(head, "只读解析所选副本", "is-ok");
 
     const dropzone = panel.createDiv({ cls: "zz-imp-dropzone" });
     const dzIcon = dropzone.createDiv({ cls: "zz-imp-dropzone-icon" });

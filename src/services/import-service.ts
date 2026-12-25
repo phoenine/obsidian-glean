@@ -258,7 +258,7 @@ export class ImportService {
     return parseKindleClippings(bytes, { fileName, now: this.nowFn() });
   }
 
-  /** 读取用户选择的 Apple Books 副本文件（只读副本，不触碰原库）。 */
+  /** 读取用户选择的 Apple Books 副本文件（只读副本，不改原库）。 */
   async loadAppleSelection(files: readonly SelectedLocalFile[]): Promise<ImportParseResult> {
     await this.ensureInitialized();
     const label = files.map((file) => file.name).filter(Boolean).slice(0, 3).join(" + ") || "Apple Books 副本";
@@ -269,7 +269,7 @@ export class ImportService {
           {
             status: "error",
             title: "当前平台不支持 Apple Books 副本导入",
-            desc: "Apple Books 数据库副本导入仅支持 macOS 桌面端 Obsidian；本插件不会尝试访问系统原库或申请完全磁盘访问权限（FDA）。"
+            desc: "Apple Books 导入仅支持 macOS 桌面端 Obsidian；当前平台不可用。桌面端可使用「授权自动读取」或「手动副本 / 复制命令（无需授权）」。"
           }
         ],
         validationError: "Apple Books 导入仅支持 macOS 桌面端；请改用 Kindle My Clippings.txt 或切换到 macOS 桌面端。"
@@ -299,7 +299,7 @@ export class ImportService {
         {
           status: "warn" as const,
           title: "只读保护与排查提示",
-          desc: "请先 ⌘Q 完全退出 Apple Books，再将 AEAnnotation/AEAnnotation*.sqlite 与 BKLibrary/BKLibrary*.sqlite 及伴随 -wal/-shm 复制到临时文件夹后重新选择；插件不会触碰原库，也无需开启完全磁盘访问权限（FDA）。"
+          desc: "请先 ⌘Q 完全退出 Apple Books，再将 AEAnnotation/AEAnnotation*.sqlite 与 BKLibrary/BKLibrary*.sqlite 及伴随 -wal/-shm 复制到临时文件夹后重新选择；插件仅读取所选副本，不修改原库内容。"
         }
       ];
       return buildAppleErrorResult({ fileName: label, checks, validationError: `无法读取所选副本：${message}` });
@@ -323,7 +323,7 @@ export class ImportService {
         {
           status: "error",
           title: `当前平台不支持 Apple Books ${action}`,
-          desc: "Apple Books 自动读取与 /tmp 副本读取仅支持 macOS 桌面端 Obsidian；当前平台不可用，插件不会访问系统原库或申请 FDA 权限。"
+          desc: "Apple Books 自动读取与 /tmp 副本读取仅支持 macOS 桌面端 Obsidian；当前平台不可用，插件不会读取系统原库；手动副本 / 复制命令（无需授权）亦需在桌面端操作。"
         }
       ],
       validationError: "Apple Books 导入仅支持 macOS 桌面端；请改用 Kindle My Clippings.txt 或切换到 macOS 桌面端。"

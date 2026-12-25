@@ -710,6 +710,10 @@ console.log("Apple Books 重设计：自动读取 / 权限分类 / /tmp 副本 /
   );
   check("自动读取校验清单标注只读临时副本", autoResult.checks.some((c) => c.status === "ok" && c.title.includes("已自动读取 Apple Books 数据")));
   check(
+    "自动读取成功文案不含旧「不申请 FDA / 不访问系统原目录」口径",
+    autoResult.checks.every((c) => !/FDA|不申请|不访问系统原目录|不触碰原库/.test(`${c.title} ${c.desc}`))
+  );
+  check(
     "自动读取复制 .sqlite 与 -wal/-shm 到系统临时目录",
     autoFake.state.copied.some((c) => c.to === "/tmp/fake-temp/zhaizhai-apple-auto-abc123/AEAnnotation_v1.sqlite")
       && autoFake.state.copied.some((c) => c.to.endsWith("/AEAnnotation_v1.sqlite-wal"))

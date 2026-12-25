@@ -559,6 +559,11 @@ eq("Apple 日期回退计数", appleResult.summary.dateFallbackCount, 1);
 check("Apple 范围说明检查项存在", appleResult.checks.some((check) => check.title.includes("范围与完整性说明")));
 check("Apple 孤儿警告检查项存在", appleResult.checks.some((check) => check.title.includes("孤儿标注")));
 check("Apple iCloud 提示存在", appleResult.checks.some((check) => check.title.includes("iCloud")));
+check(
+  "Apple 校验文案对自动/手动两条路径均准确且无旧 FDA 口径",
+  appleResult.checks.every((check) => !/FDA|不申请|不访问系统原目录|不触碰原库/.test(`${check.title} ${check.desc}`))
+    && appleResult.checks.some((check) => check.title.includes("只读校验通过；原库不会被修改"))
+);
 
 const emptyApple = mapAppleBooksSqlite({ annotationRows: [], libraryRows: appleLibraryRows, now: NOW });
 check("空标注库给出可读校验错误", emptyApple.validationError !== null && emptyApple.items.length === 0);
@@ -587,6 +592,11 @@ const validationChecks = buildAppleValidationChecks({
   libraryWal: false
 });
 check("quick_check 通过但缺 wal 给出 warn", validationChecks.some((check) => check.status === "ok" && check.title.includes("AEAnnotation")) && validationChecks.some((check) => check.status === "warn" && check.title.includes("-wal")));
+check(
+  "只读保护校验文案准确描述授权范围/手动副本且无旧 FDA 口径",
+  validationChecks.every((check) => !/FDA|不申请|不访问系统原目录|不触碰原库/.test(`${check.title} ${check.desc}`))
+    && validationChecks.some((check) => check.title === "只读保护生效" && check.desc.includes("授权范围内的数据库或手动副本"))
+);
 const badQuickChecks = buildAppleValidationChecks({
   annotationFileName: "AEAnnotation.sqlite",
   libraryFileName: "BKLibrary.sqlite",
