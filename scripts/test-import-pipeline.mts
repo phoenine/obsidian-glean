@@ -457,6 +457,45 @@ console.log("基线匹配已有卡片：唯一命中跳过 / 不唯一跳过");
   check("已有手工卡片未被改写", (env.app.vault.contents.get("读书卡片/手工卡片.md") ?? "").includes("insight: 手工感悟保留"));
 }
 
+/* 多个来源条目通过基线匹配关联同一卡片时，单次删除必须全部写入墓碑。 */
+console.log("基线匹配：多个来源 ID 关联同一卡片的删除与恢复");
+{
+  const cardPath = "读书卡片/唯一手工卡.md";
+  const env = makeEnv({
+    "Books/《同文之书》.md": bookNote({ name: "同文之书", key: "SAMEKEY", author: "同文作者" }),
+    [cardPath]: excerptNote({ bookKey: "SAMEKEY", quote: "重复出现的文字", book: "同文之书" })
+  });
+  await env.service.init();
+  const text = [
+    "同文之书 (同文作者)",
+    "- 您在位置 #1-2的标注 | 添加于 2024年3月1日 上午9:00:00",
+    "重复出现的文字",
+    "==========",
+    "同文之书 (同文作者)",
+    "- 您在位置 #100-102的标注 | 添加于 2024年3月1日 上午9:01:00",
+    "重复出现的文字",
+    "=========="
+  ].join("\n");
+  const parseResult = env.service.parseKindleFile("shared-baseline.txt", text);
+  const preview = await env.service.prepareImport(parseResult);
+  await env.service.executeImport({ parseResult, groups: preview.groups });
+  const active = Object.values(env.service.getLedgerState().items);
+  eq("前置：两个来源 ID 都通过基线落账到唯一卡片", [active.length, active.every((item) => item.cardPath === cardPath)], [2, true]);
+  env.app.vault.removeFile(cardPath);
+  await env.service.handleVaultFileDeleted(cardPath);
+  const after = env.service.getLedgerState();
+  eq("一次 Vault 删除后全部关联来源写入墓碑", [Object.keys(after.items).length, after.ignored.length], [0, 2]);
+  check("全部墓碑保留原始路径与 Vault 删除原因", after.ignored.length === 2 && after.ignored.every((entry) => entry.cardPath === cardPath && entry.reason === "vault-delete"));
+  await env.service.init();
+  eq("重载账本后仍有两个墓碑", [env.service.summary().totalActive, env.service.summary().ignoredCount], [0, 2]);
+  eq("重复删除事件保持幂等", await env.service.handleVaultFileDeleted(cardPath), false);
+  const repeat = await env.service.prepareImport(parseResult);
+  eq("唯一摘抄文件删除后重导入全部显示为已删除忽略", [repeat.summary.importedCount, repeat.summary.ignoredCount, repeat.summary.newCount], [0, 2, 0]);
+  eq("恢复导入能够清除全部墓碑", await env.service.restoreIgnored(parseResult.items.map((item) => item.sourceId)), 2);
+  const recovered = await env.service.prepareImport(parseResult);
+  eq("恢复后两个来源都可重新导入", recovered.summary.newCount, 2);
+}
+
 /* =====================================================================
    3.5 确认门闩回归（P1）：newCount=0 时仍需允许落账，而不阻断基线/映射/记住跳过
    ===================================================================== */

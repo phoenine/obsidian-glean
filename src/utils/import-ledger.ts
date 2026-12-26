@@ -370,26 +370,33 @@ export function applyCardDeleted(
   reason: ImportIgnoredReason,
   deletedAt: string
 ): CardDeleteResult {
-  const active = findActiveItemByCardPath(state, cardPath);
-  if (!active) return { state, changed: false };
+  const target = cardPath.replace(/\\/g, "/");
+  // 多个来源条目可能通过基线匹配关联同一张卡片。删除事件只有一次，
+  // 必须一次性把该路径的全部 active 记录转为墓碑。
+  const activeItems = Object.values(state.items).filter(
+    (item) => item.cardPath.replace(/\\/g, "/") === target
+  );
+  if (activeItems.length === 0) return { state, changed: false };
   const next = cloneImportState(state);
-  delete next.items[active.sourceId];
-  const record: ImportIgnoredRecord = {
-    sourceId: active.sourceId,
-    source: active.source,
-    bookKey: active.bookKey || undefined,
-    bookName: active.bookName,
-    quotePreview: active.quotePreview,
-    sourceDate: active.sourceDate,
-    cardPath: active.cardPath,
-    deletedAt,
-    reason,
-    sourceBookId: active.sourceBookId
-  };
-  next.ignored = next.ignored.filter((entry) => entry.sourceId !== active.sourceId);
-  next.ignored.unshift(record);
+  const records: ImportIgnoredRecord[] = activeItems.map((active) => {
+    delete next.items[active.sourceId];
+    return {
+      sourceId: active.sourceId,
+      source: active.source,
+      bookKey: active.bookKey || undefined,
+      bookName: active.bookName,
+      quotePreview: active.quotePreview,
+      sourceDate: active.sourceDate,
+      cardPath: active.cardPath,
+      deletedAt,
+      reason,
+      sourceBookId: active.sourceBookId
+    };
+  });
+  const deletedSourceIds = new Set(records.map((record) => record.sourceId));
+  next.ignored = [...records, ...next.ignored.filter((entry) => !deletedSourceIds.has(entry.sourceId))];
   next.updatedAt = deletedAt;
-  return { state: next, changed: true, ignored: record };
+  return { state: next, changed: true, ignored: records[0] };
 }
 
 export function applyVaultRename(state: ImportState, oldPath: string, newPath: string): { state: ImportState; changed: boolean } {
