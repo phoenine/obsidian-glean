@@ -282,12 +282,12 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
     const importSection = settingsSection(
       containerEl,
       "高亮导入与账本",
-      "Kindle My Clippings.txt 与 Apple Books（macOS 手动副本）本地高亮导入"
+      "Kindle My Clippings.txt、Apple Books（macOS EPUB）与 TauriView 本地书库导入"
     );
     const importSummary = this.plugin.imports.summary();
     const importDesc = importSummary.loadError
       ? `导入账本不可用：${importSummary.loadError}`
-      : `支持 Kindle 本地 My Clippings.txt 与 Apple Books（EPUB）手动副本导入；账本保存在插件目录 import-state.json（不写入 Vault 笔记、不塞入 data.json）。当前：已导入 ${importSummary.totalActive} 条 · 已关联 ${importSummary.mappingCount} 本 · 已忽略 ${importSummary.ignoredCount} 条。`;
+      : `支持 Kindle、Apple Books（EPUB）与 TauriView 本地书库导入，并支持跨源同书映射与批注合并确认；账本保存在插件目录 import-state.json（不写入 Vault 笔记、不塞入 data.json）。当前：已导入 ${importSummary.totalActive} 条 · 已关联 ${importSummary.mappingCount} 本 · 已忽略 ${importSummary.ignoredCount} 条。`;
     new Setting(importSection)
       .setName("导入向导与账本")
       .setDesc(importDesc)

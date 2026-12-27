@@ -7,6 +7,7 @@
 import { Notice, setIcon } from "obsidian";
 import type ZhaiZhaiPlugin from "../main";
 import { ImportConfirmModal } from "./import-confirm-modal";
+import type { TauriViewAccessStatus } from "../services/tauriview-reader";
 import {
   collectIgnoredBookNames,
   filterIgnoredRecords,
@@ -16,26 +17,41 @@ import { summarizeQuote } from "../utils/import-normalize";
 import {
   buildMatchingBookBuckets,
   buildPreviewBookSections,
+  computeQuoteDiffParts,
   defaultExpandedPreviewBookIds,
   describeImportLedgerWork,
   evaluateImportConfirmation,
   evaluateMatchingNextGate,
+  mergeInsightText,
+  mergeQuoteText,
   sortPerBookResultsForDisplay
 } from "../utils/import-preview";
-import { buildAuthorHintFor, countPendingBooks, newBookNameError, presentCandidateButtons } from "../utils/book-match";
-import type {
-  ClassifiedImportItem,
-  ImportBookCandidate,
-  ImportBookGroup,
-  ImportCheck,
-  ImportExecutionProgress,
-  ImportExecutionResult,
-  ImportIgnoredRecord,
-  ImportParsedItem,
-  ImportParseResult,
-  ImportPreview,
-  ImportPreviewSummary,
-  ImportSource
+import {
+  buildAuthorHintFor,
+  canRememberSkipBook,
+  computeExistingSourcesForBook,
+  countPendingBooks,
+  hasSourceTag,
+  newBookNameError,
+  presentCandidateButtons
+} from "../utils/book-match";
+import { renderInsightRich } from "../utils/insight-markdown";
+import {
+  importSourceBookTag,
+  importSourceLabel,
+  type ClassifiedImportItem,
+  type ImportBookCandidate,
+  type ImportBookGroup,
+  type ImportCheck,
+  type ImportExecutionProgress,
+  type ImportExecutionResult,
+  type ImportIgnoredRecord,
+  type ImportMergeDecision,
+  type ImportParsedItem,
+  type ImportParseResult,
+  type ImportPreview,
+  type ImportPreviewSummary,
+  type ImportSource
 } from "../utils/import-types";
 import type { Book } from "../types";
 import {
@@ -72,6 +88,7 @@ interface WorkspaceState {
   classified: ClassifiedImportItem[];
   summary: ImportPreviewSummary | null;
   plannedPaths: Record<string, string>;
+  mergeDecisions: Record<string, ImportMergeDecision>;
   autoMatchedExpanded: boolean;
   deferredItemsExpanded: boolean;
   skippedGroupsExpanded: boolean;
@@ -89,6 +106,10 @@ interface WorkspaceState {
   appleStatus: AppleAccessStatus | null;
   appleStatusLoading: boolean;
   appleReadMode: "auto" | "manual";
+  tauriviewStatus: TauriViewAccessStatus | null;
+  tauriviewStatusLoading: boolean;
+  tauriviewReadMode: "auto" | "manual";
+  tauriviewCustomDir: string;
 }
 
 function initialState(): WorkspaceState {
@@ -106,6 +127,7 @@ function initialState(): WorkspaceState {
     classified: [],
     summary: null,
     plannedPaths: {},
+    mergeDecisions: {},
     autoMatchedExpanded: false,
     deferredItemsExpanded: false,
     skippedGroupsExpanded: false,
@@ -122,7 +144,11 @@ function initialState(): WorkspaceState {
     ledgerSearch: "",
     appleStatus: null,
     appleStatusLoading: false,
-    appleReadMode: "auto"
+    appleReadMode: "auto",
+    tauriviewStatus: null,
+    tauriviewStatusLoading: false,
+    tauriviewReadMode: "auto",
+    tauriviewCustomDir: ""
   };
 }
 
@@ -350,12 +376,13 @@ export class ImportWorkspace {
     const grid = shell.createDiv({ cls: "zz-imp-source-grid" });
     this.renderSourceCard(grid, "kindle");
     this.renderSourceCard(grid, "apple");
+    this.renderSourceCard(grid, "tauriview");
 
     const notice = shell.createDiv({ cls: "zz-imp-notice-bar" });
     this.icon(notice, "info");
     const noticeBody = notice.createDiv();
     const strong = noticeBody.createEl("strong", { text: "当前版本范围说明：" });
-    strong.insertAdjacentText("afterend", "微信读书（WeRead）、Kindle App HTML 与 Readwise CSV 暂缓支持；Apple Books 支持「授权自动读取（按系统设置授予 Apple Books 数据访问权限）」或「手动副本 / 复制命令（无需授权，只读副本）」，仅处理 EPUB 划线与笔记（PDF 高亮、书签与阅读位置自动跳过）。导入卡片严格遵循现有 KnowledgeOS 格式，不新增 frontmatter 来源字段。");
+    strong.insertAdjacentText("afterend", "支持 Kindle（My Clippings.txt）、Apple Books（macOS EPUB 只读副本）与 TauriView（本机 JSON 书库）；当同一本书来自多个阅读器时，自动映射到同一本书并在预览阶段引导确认合并，绝不静默覆盖 Obsidian 内已有修改。微信读书（WeRead）、Readwise CSV 暂缓支持。");
 
     const banner = shell.createDiv({ cls: "zz-imp-ledger-banner" });
     const stats = banner.createDiv({ cls: "zz-imp-ledger-stats" });
@@ -367,7 +394,7 @@ export class ImportWorkspace {
       this.renderLedgerStat(
         stats,
         "最近一次导入",
-        `${summary.lastRun.at} · ${summary.lastRun.source === "apple" ? "Apple Books" : "Kindle"}`
+        `${summary.lastRun.at} · ${importSourceLabel(summary.lastRun.source)}`
       );
     }
     this.button(banner, "管理已忽略与导入记录", {
@@ -398,24 +425,33 @@ export class ImportWorkspace {
 
   private renderSourceCard(parent: HTMLElement, source: ImportSource): void {
     const isApple = source === "apple";
+    const isTauriView = source === "tauriview";
     const appleUnsupported = isApple && !this.host.plugin.imports.isAppleImportSupported();
     const card = parent.createDiv({
       cls: `zz-imp-source-card${appleUnsupported ? " is-disabled" : ""}`,
       attr: { role: "button", tabindex: appleUnsupported ? "-1" : "0" }
     });
     const head = card.createDiv({ cls: "zz-imp-source-head" });
-    const iconBox = head.createDiv({ cls: `zz-imp-source-icon${isApple ? " is-apple" : ""}` });
-    setIcon(iconBox, isApple ? "book-copy" : "file-text");
+    const iconBox = head.createDiv({
+      cls: `zz-imp-source-icon${isApple ? " is-apple" : isTauriView ? " is-tauriview" : ""}`
+    });
+    setIcon(iconBox, isApple ? "book-copy" : isTauriView ? "book-open-text" : "file-text");
     const headText = head.createDiv();
     headText.createDiv({
       cls: "zz-imp-source-title",
-      text: isApple ? "Apple Books 本地高亮（macOS）" : "Kindle 本地文件（My Clippings.txt）"
+      text: isApple
+        ? "Apple Books 本地高亮（macOS）"
+        : isTauriView
+          ? "TauriView 本地书库"
+          : "Kindle 本地文件（My Clippings.txt）"
     });
     headText.createDiv({
       cls: "zz-imp-source-sub",
       text: isApple
         ? "授权自动读取原库，或手动副本 / 复制命令只读解析 · 仅限 EPUB"
-        : "通过 USB 从 Kindle 复制到电脑的剪贴文本"
+        : isTauriView
+          ? "自动探测本机 JSON 书库，或手动选择 books 目录 / JSON 文件"
+          : "通过 USB 从 Kindle 复制到电脑的剪贴文本"
     });
 
     const bullets = card.createEl("ul", { cls: "zz-imp-source-bullets" });
@@ -425,11 +461,17 @@ export class ImportWorkspace {
           "支持授权自动读取：按系统设置授予 Apple Books 数据访问权限（原库只读不改）",
           "也支持手动副本 / 复制命令（无需授权，只读副本；不触发下载或 DRM）"
         ]
-      : [
-          "支持中英文标注与笔记，同一位置多条笔记自动合并写入 insight",
-          "基于书名/作者指纹与正文哈希去重，自动合并重叠位置高亮",
-          "阿拉伯数字页码自动填入 page；书签与截断条目透明跳过"
-        ];
+      : isTauriView
+        ? [
+            "只读扫描 library.json 与 *.annotations.json，自动导入全部高亮与批注",
+            "天然携带书目与标注 UUID，兼容历史 TauriView 导出卡片防重",
+            "跨源同一本书自动映射，相同/相似摘抄在预览页确认合并批注"
+          ]
+        : [
+            "支持中英文标注与笔记，同一位置多条笔记自动合并写入 insight",
+            "基于书名/作者指纹与正文哈希去重，自动合并重叠位置高亮",
+            "阿拉伯数字页码自动填入 page；书签与截断条目透明跳过"
+          ];
     for (const bulletText of bulletTexts) {
       const li = bullets.createEl("li");
       li.createSpan({ cls: "zz-imp-bullet-dot" });
@@ -441,6 +483,10 @@ export class ImportWorkspace {
       this.tagPill(tags, "仅支持 EPUB 划线/笔记", "is-info");
       this.tagPill(tags, "不含 PDF / 书签 / 阅读位置", "is-warn");
       if (appleUnsupported) this.tagPill(tags, "仅 macOS 桌面端可用", "is-danger");
+    } else if (isTauriView) {
+      this.tagPill(tags, "只读本机 JSON", "is-ok");
+      this.tagPill(tags, "自动探测 + 手动选目录", "is-info");
+      this.tagPill(tags, "支持跨源合并", "is-ok");
     } else {
       this.tagPill(tags, "只读本地文件", "is-ok");
       this.tagPill(tags, "不复制进 Vault");
@@ -455,13 +501,17 @@ export class ImportWorkspace {
     const foot = card.createDiv({ cls: "zz-imp-source-foot" });
     const hint = foot.createSpan({ cls: "zz-imp-source-hint" });
     hint.appendText("新书来源标记：");
-    hint.createEl("code", { text: isApple ? "APPLE" : "Kindle" });
-    const action = this.button(foot, isApple ? "选择 Apple Books 导入" : "选择 Kindle 导入", {
-      icon: "arrow-right",
-      cls: "zz-btn-sm zz-btn-primary",
-      disabled: appleUnsupported,
-      onClick: () => this.pickSource(source)
-    });
+    hint.createEl("code", { text: importSourceBookTag(source) });
+    const action = this.button(
+      foot,
+      isApple ? "选择 Apple Books 导入" : isTauriView ? "选择 TauriView 导入" : "选择 Kindle 导入",
+      {
+        icon: "arrow-right",
+        cls: "zz-btn-sm zz-btn-primary",
+        disabled: appleUnsupported,
+        onClick: () => this.pickSource(source)
+      }
+    );
     action.classList.add("zz-imp-source-action");
 
     const pick = () => this.pickSource(source);
@@ -494,16 +544,22 @@ export class ImportWorkspace {
       this.state.classified = [];
       this.state.summary = null;
       this.state.plannedPaths = {};
+      this.state.mergeDecisions = {};
       this.state.execState = "idle";
       this.state.lastResult = null;
       this.state.execError = null;
       if (source === "apple") {
         this.state.appleReadMode = "auto";
         this.state.appleStatus = null;
+      } else if (source === "tauriview") {
+        this.state.tauriviewReadMode = this.host.plugin.imports.isTauriViewAutoSupported() ? "auto" : "manual";
+        this.state.tauriviewStatus = null;
       }
     }
     if (source === "apple" && (changed || !this.state.appleStatus)) {
       void this.refreshAppleStatus();
+    } else if (source === "tauriview" && (changed || !this.state.tauriviewStatus)) {
+      void this.refreshTauriViewStatus();
     }
     this.requestRender();
   }
@@ -511,14 +567,17 @@ export class ImportWorkspace {
   /* ============================ Step 2：读取与校验 ============================ */
 
   private renderStep2(shell: HTMLElement): void {
-    const isApple = this.state.source === "apple";
     const parseResult = this.state.parseResult;
     const checks = parseResult?.checks ?? this.state.validationChecks;
     const validationError = parseResult?.validationError ?? this.state.validationError;
     const canNext = this.canProceedStep2();
 
-    if (isApple) {
+    if (this.state.source === "apple") {
       this.renderAppleStep2(shell, parseResult, checks, validationError, canNext);
+      return;
+    }
+    if (this.state.source === "tauriview") {
+      this.renderTauriViewStep2(shell, parseResult, checks, validationError, canNext);
       return;
     }
 
@@ -1117,6 +1176,7 @@ export class ImportWorkspace {
     this.state.classified = [];
     this.state.summary = null;
     this.state.plannedPaths = {};
+    this.state.mergeDecisions = {};
     this.state.autoMatchedExpanded = false;
     this.state.deferredItemsExpanded = false;
     this.state.skippedGroupsExpanded = false;
@@ -1127,6 +1187,310 @@ export class ImportWorkspace {
     this.state.lastResult = null;
     this.state.execError = null;
     this.state.step = 2;
+  }
+
+  private renderTauriViewStep2(
+    shell: HTMLElement,
+    parseResult: ImportParseResult | null,
+    checks: readonly ImportCheck[],
+    validationError: string | null,
+    canNext: boolean
+  ): void {
+    const status = this.state.tauriviewStatus;
+    const autoSupported = this.host.plugin.imports.isTauriViewAutoSupported();
+
+    const panel = shell.createDiv({ cls: "zz-imp-panel" });
+    const panelHead = panel.createDiv({ cls: "zz-imp-panel-head" });
+    const title = panelHead.createDiv({ cls: "zz-imp-panel-title" });
+    this.icon(title, "book-open-text");
+    title.createSpan({ text: "读取 TauriView 本地书库" });
+    if (parseResult) {
+      this.tagPill(panelHead, parseResult.fileName, validationError ? "is-danger" : "is-ok");
+    }
+
+    const modeRow = panel.createDiv({ cls: "zz-imp-tv-mode-row" });
+    modeRow.createSpan({
+      cls: "zz-imp-panel-sub",
+      text: "只读扫描 library.json 与 *.annotations.json，默认导入全部高亮与批注（写入 insight，不修改 TauriView 原数据）。"
+    });
+    const seg = modeRow.createDiv({ cls: "zz-imp-seg" });
+    const addModeBtn = (mode: "auto" | "manual", label: string, disabled = false) => {
+      const btn = seg.createEl("button", {
+        cls: `zz-imp-seg-btn${this.state.tauriviewReadMode === mode ? " is-active" : ""}`,
+        attr: { type: "button" }
+      });
+      btn.textContent = label;
+      btn.disabled = disabled;
+      btn.addEventListener("click", () => {
+        this.state.tauriviewReadMode = mode;
+        this.requestRender();
+      });
+    };
+    addModeBtn("auto", "自动探测本机目录", !autoSupported);
+    addModeBtn("manual", "手动选择目录 / JSON");
+
+    if (this.state.tauriviewReadMode === "auto" && autoSupported) {
+      const box = panel.createDiv({ cls: `zz-imp-tv-detect${status?.ready ? " is-ready" : ""}` });
+      const top = box.createDiv({ cls: "zz-imp-tv-detect-top" });
+      const info = top.createDiv({ cls: "zz-imp-tv-detect-info" });
+      if (this.state.tauriviewStatusLoading) {
+        this.tagPill(info, "探测中…", "is-info");
+      } else if (status?.ready) {
+        this.tagPill(info, "已检测到本机书库", "is-ok");
+      } else {
+        this.tagPill(info, "未检测到默认目录", "is-warn");
+      }
+      const dirText = this.state.tauriviewCustomDir.trim() || status?.resolvedDir || "";
+      if (dirText) info.createEl("code", { cls: "zz-imp-tv-path", text: dirText });
+
+      const btns = top.createDiv({ cls: "zz-imp-tv-detect-actions" });
+      this.button(btns, "重新探测", {
+        icon: "refresh-cw",
+        cls: "zz-btn-sm",
+        disabled: this.state.busy || this.state.tauriviewStatusLoading,
+        onClick: () => void this.refreshTauriViewStatus()
+      });
+      this.button(btns, "读取并校验", {
+        icon: "download",
+        cls: "zz-btn-sm zz-btn-primary",
+        disabled: this.state.busy || (!status?.ready && !this.state.tauriviewCustomDir.trim()),
+        onClick: () => {
+          const custom = this.state.tauriviewCustomDir.trim();
+          if (custom) void this.loadTauriViewDir(custom);
+          else void this.loadTauriViewAuto();
+        }
+      });
+
+      const sub = box.createDiv({ cls: "zz-imp-tv-detect-sub" });
+      if (status?.ready) {
+        sub.textContent = `${status.detail}${status.lastModifiedText ? ` · 最近修改 ${status.lastModifiedText}` : ""}。无需关闭 TauriView，也不触发系统权限弹窗。`;
+      } else if (status) {
+        sub.textContent = status.detail;
+      } else {
+        sub.textContent = "正在探测 TauriView 默认数据目录…";
+      }
+
+      const customRow = box.createDiv({ cls: "zz-imp-tv-custom-row" });
+      const customInput = customRow.createEl("input", {
+        cls: "zz-imp-input",
+        attr: {
+          type: "text",
+          placeholder: "可选：填写自定义 TauriView books 目录路径（留空使用默认探测路径）",
+          "data-zz-focus": "import-tv-custom-dir"
+        }
+      });
+      customInput.value = this.state.tauriviewCustomDir;
+      this.bindTextInput(customInput, (value) => {
+        this.state.tauriviewCustomDir = value;
+        this.requestRender();
+      });
+      if (this.state.tauriviewCustomDir.trim()) {
+        this.button(customRow, "读取该路径", {
+          cls: "zz-btn-sm",
+          disabled: this.state.busy,
+          onClick: () => void this.loadTauriViewDir(this.state.tauriviewCustomDir.trim())
+        });
+      }
+    } else {
+      const dropzone = panel.createDiv({ cls: "zz-imp-dropzone" });
+      const dzIcon = dropzone.createDiv({ cls: "zz-imp-dropzone-icon" });
+      setIcon(dzIcon, "folder-open");
+      dropzone.createDiv({
+        cls: "zz-imp-dropzone-title",
+        text: "选择 TauriView 的 books 目录，或拖入 library.json 与 *.annotations.json"
+      });
+      dropzone.createDiv({
+        cls: "zz-imp-dropzone-sub",
+        text: "只读读取本地 JSON 文件，不复制进 Vault；全平台可用"
+      });
+      const actions = dropzone.createDiv({ cls: "zz-imp-dropzone-actions" });
+      const dirInput = actions.createEl("input", {
+        attr: { type: "file", multiple: "true" }
+      });
+      (dirInput as HTMLInputElement & { webkitdirectory?: boolean }).webkitdirectory = true;
+      dirInput.style.display = "none";
+      const fileInput = actions.createEl("input", {
+        attr: { type: "file", accept: ".json,application/json", multiple: "true" }
+      });
+      fileInput.style.display = "none";
+
+      this.button(actions, "选择 books 文件夹", {
+        icon: "folder-open",
+        cls: "zz-btn-sm zz-btn-primary",
+        disabled: this.state.busy,
+        onClick: () => dirInput.click()
+      });
+      this.button(actions, "多选 JSON 文件", {
+        icon: "file-text",
+        cls: "zz-btn-sm",
+        disabled: this.state.busy,
+        onClick: () => fileInput.click()
+      });
+      dirInput.addEventListener("change", () => {
+        const files = Array.from(dirInput.files ?? []);
+        if (files.length > 0) void this.loadTauriViewFiles(files);
+      });
+      fileInput.addEventListener("change", () => {
+        const files = Array.from(fileInput.files ?? []);
+        if (files.length > 0) void this.loadTauriViewFiles(files);
+      });
+
+      dropzone.addEventListener("dragover", (event) => {
+        event.preventDefault();
+        dropzone.addClass("is-dragover");
+      });
+      dropzone.addEventListener("dragleave", () => dropzone.removeClass("is-dragover"));
+      dropzone.addEventListener("drop", (event) => {
+        event.preventDefault();
+        dropzone.removeClass("is-dragover");
+        const files = Array.from(event.dataTransfer?.files ?? []);
+        if (files.length > 0) void this.loadTauriViewFiles(files);
+      });
+    }
+
+    if (this.state.busy) {
+      const loading = panel.createDiv({ cls: "zz-imp-notice-bar" });
+      this.icon(loading, "history");
+      loading.createDiv({ text: "正在读取并校验 TauriView 书库与标注文件…" });
+    }
+
+    if (parseResult || checks.length > 0) {
+      const checkHead = panel.createDiv({ cls: "zz-imp-panel-head" });
+      checkHead.createSpan({ cls: "zz-imp-check-heading", text: "解析与格式校验结果" });
+      if (parseResult) checkHead.createSpan({ cls: "zz-imp-check-meta", text: parseResult.fileMeta });
+      const list = panel.createDiv({ cls: "zz-imp-check-list" });
+      for (const check of checks) {
+        const row = list.createDiv({ cls: `zz-imp-check-row is-${check.status}` });
+        const iconBox = row.createSpan({ cls: `zz-imp-check-icon is-${check.status}` });
+        setIcon(iconBox, check.status === "ok" ? "check" : check.status === "warn" ? "alert-triangle" : "x");
+        const body = row.createDiv({ cls: "zz-imp-check-body" });
+        body.createDiv({ cls: "zz-imp-check-title", text: check.title });
+        body.createDiv({ cls: "zz-imp-check-desc", text: check.desc });
+      }
+    }
+
+    if (this.state.previewError) {
+      const errBar = shell.createDiv({ cls: "zz-imp-notice-bar is-danger" });
+      this.icon(errBar, "alert-triangle");
+      errBar.createDiv({ text: this.state.previewError });
+    }
+
+    const footer = shell.createDiv({ cls: "zz-imp-footer-bar" });
+    const footerStatus = footer.createDiv({ cls: "zz-imp-footer-status" });
+    if (validationError) {
+      const err = footerStatus.createSpan({ cls: "zz-imp-danger-text" });
+      this.icon(err, "alert-triangle", "zz-icon zz-imp-inline-icon");
+      err.createSpan({ text: validationError });
+    } else if (parseResult && canNext) {
+      const ok = footerStatus.createSpan();
+      this.icon(ok, "check-circle", "zz-icon zz-imp-inline-icon");
+      ok.appendText(`校验通过：${parseResult.books.length} 本书 · ${parseResult.items.length} 条高亮/批注`);
+    } else {
+      footerStatus.createSpan({ cls: "zz-imp-muted-text", text: "请先读取并校验 TauriView 书库" });
+    }
+    const footerActions = footer.createDiv({ cls: "zz-imp-footer-actions" });
+    this.button(footerActions, "上一步：更换来源", {
+      icon: "arrow-left",
+      cls: "zz-btn-sm",
+      disabled: this.state.busy,
+      onClick: () => {
+        this.state.step = 1;
+        this.requestRender();
+      }
+    });
+    this.button(footerActions, "下一步：书目匹配", {
+      icon: "arrow-right",
+      cls: "zz-btn-sm zz-btn-primary",
+      disabled: !canNext || this.state.busy,
+      onClick: () => void this.goToStep3()
+    });
+  }
+
+  private async refreshTauriViewStatus(): Promise<void> {
+    if (this.state.tauriviewStatusLoading) return;
+    this.state.tauriviewStatusLoading = true;
+    this.requestRender();
+    try {
+      this.state.tauriviewStatus = await this.host.plugin.imports.inspectTauriViewStatus();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.state.tauriviewStatus = {
+        supported: false,
+        ready: false,
+        resolvedDir: "",
+        libraryExists: false,
+        annotationFileCount: 0,
+        detail: `探测失败：${message}`
+      };
+    } finally {
+      this.state.tauriviewStatusLoading = false;
+      this.requestRender();
+    }
+  }
+
+  private async loadTauriViewAuto(): Promise<void> {
+    if (this.state.busy) return;
+    this.state.busy = true;
+    this.state.parseResult = null;
+    this.state.validationChecks = [];
+    this.state.validationError = null;
+    this.state.previewError = null;
+    this.requestRender();
+    try {
+      const result = await this.host.plugin.imports.loadTauriViewAuto();
+      this.applyLoadedResult(result);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.state.validationChecks = [{ status: "error", title: "读取 TauriView 书库失败", desc: message }];
+      this.state.validationError = message;
+    } finally {
+      this.state.busy = false;
+      this.requestRender();
+    }
+  }
+
+  private async loadTauriViewDir(dirPath: string): Promise<void> {
+    if (this.state.busy) return;
+    this.state.busy = true;
+    this.state.parseResult = null;
+    this.state.validationChecks = [];
+    this.state.validationError = null;
+    this.state.previewError = null;
+    this.requestRender();
+    try {
+      const result = await this.host.plugin.imports.loadTauriViewDirectory(dirPath);
+      this.applyLoadedResult(result);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.state.validationChecks = [{ status: "error", title: "读取指定目录失败", desc: message }];
+      this.state.validationError = message;
+    } finally {
+      this.state.busy = false;
+      this.requestRender();
+    }
+  }
+
+  private async loadTauriViewFiles(files: File[]): Promise<void> {
+    if (this.state.busy) return;
+    this.state.busy = true;
+    this.state.parseResult = null;
+    this.state.validationChecks = [];
+    this.state.validationError = null;
+    this.state.previewError = null;
+    this.requestRender();
+    try {
+      const result = await this.host.plugin.imports.loadTauriViewSelection(
+        files.map((file) => ({ name: file.name, text: () => file.text() }))
+      );
+      this.applyLoadedResult(result);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.state.validationChecks = [{ status: "error", title: "读取所选文件失败", desc: message }];
+      this.state.validationError = message;
+    } finally {
+      this.state.busy = false;
+      this.requestRender();
+    }
   }
 
   private async loadKindleFile(file: File): Promise<void> {
@@ -1161,7 +1525,13 @@ export class ImportWorkspace {
     this.requestRender();
     try {
       const preview = await this.host.plugin.imports.prepareImport(parseResult);
+      this.state.mergeDecisions = {};
       this.applyPreview(preview);
+      // 若有跨源同书映射，默认展开「已匹配现有书」方便用户查看跨源来源与 source 追加开关
+      const hasCrossSource = preview.groups.some(
+        (group) => group.action === "existing" && (group.existingSources?.length ?? 0) > 0 && group.appendSourceTag
+      );
+      if (hasCrossSource) this.state.autoMatchedExpanded = true;
       this.state.step = 3;
     } catch (error) {
       this.state.previewError = error instanceof Error ? error.message : String(error);
@@ -1183,7 +1553,11 @@ export class ImportWorkspace {
     const parseResult = this.state.parseResult;
     if (!parseResult) return;
     try {
-      const preview = this.host.plugin.imports.buildPreviewWithGroups(parseResult, this.state.groups);
+      const preview = this.host.plugin.imports.buildPreviewWithGroups(
+        parseResult,
+        this.state.groups,
+        this.state.mergeDecisions
+      );
       this.applyPreview(preview);
     } catch (error) {
       this.state.previewError = error instanceof Error ? error.message : String(error);
@@ -1261,7 +1635,6 @@ export class ImportWorkspace {
     summary: ImportPreviewSummary,
     buckets: ReturnType<typeof buildMatchingBookBuckets>
   ): void {
-    const isApple = this.state.source === "apple";
     const skipTotal = summary.importedCount + summary.ignoredCount + summary.skippedCount;
     const bar = shell.createDiv({ cls: "zz-imp-summary-bar" });
     const main = bar.createDiv({ cls: "zz-imp-summary-main" });
@@ -1287,6 +1660,10 @@ export class ImportWorkspace {
       metrics.createSpan({ cls: "zz-imp-metric-sep", text: "·" });
       metrics.createSpan({ cls: "zz-imp-tag-pill is-warn", text: `需确认 ${summary.pendingBooks} 本` });
     }
+    if (summary.conflictCount > 0) {
+      metrics.createSpan({ cls: "zz-imp-metric-sep", text: "·" });
+      metrics.createSpan({ cls: "zz-imp-tag-pill is-warn", text: `跨源重叠 ${summary.conflictCount} 条` });
+    }
     metrics.createSpan({ cls: "zz-imp-metric-sep", text: "·" });
     addMetric("跳过", skipTotal, "条");
 
@@ -1302,9 +1679,18 @@ export class ImportWorkspace {
     if (!this.state.summaryDetailsExpanded) return;
     const extra = bar.createDiv({ cls: "zz-imp-summary-extra" });
     extra.createSpan({ text: "来源：" });
-    extra.createEl("strong", { text: isApple ? "Apple Books（EPUB）" : "Kindle My Clippings.txt" });
+    const srcText = this.state.source === "apple"
+      ? "Apple Books（EPUB）"
+      : this.state.source === "tauriview"
+        ? "TauriView 本地书库"
+        : "Kindle My Clippings.txt";
+    extra.createEl("strong", { text: srcText });
     extra.createSpan({ text: "·" });
     extra.appendText(`已导入跳过 ${summary.importedCount} 条（保留本地编辑）`);
+    if (summary.conflictCount > 0) {
+      extra.createSpan({ text: "·" });
+      extra.appendText(`跨源重叠 ${summary.conflictCount} 条（下一步确认是否合并）`);
+    }
     extra.createSpan({ text: "·" });
     extra.appendText(`已删除忽略 ${summary.ignoredCount} 条（墓碑不复活）`);
     extra.createSpan({ text: "·" });
@@ -1365,8 +1751,7 @@ export class ImportWorkspace {
   }
 
   private renderStep3NewBooksSection(shell: HTMLElement, groups: readonly ImportBookGroup[]): void {
-    const isApple = this.state.source === "apple";
-    const sourceLabel = isApple ? "APPLE" : "Kindle";
+    const sourceLabel = importSourceBookTag(this.state.source ?? "kindle");
     const defaultStatus = this.host.plugin.settings.defaultStatus;
     const totalNew = groups.reduce((sum, group) => sum + this.groupNewItemCount(group), 0);
     const section = shell.createDiv({ cls: "zz-imp-group" });
@@ -1493,7 +1878,18 @@ export class ImportWorkspace {
         info.createSpan({ cls: "zz-imp-brow-arrow", text: "→" });
         info.createSpan({ cls: "zz-imp-brow-target", text: `《${targetName}》` });
       }
-      info.createSpan({ cls: "zz-imp-brow-count", text: `${this.groupNewItemCount(group)} 条` });
+      const newCnt = this.groupNewItemCount(group);
+      const overlapCnt = this.groupOverlapCount(group);
+      info.createSpan({ cls: "zz-imp-brow-count", text: `${newCnt} 条新` });
+      if (overlapCnt > 0) {
+        this.tagPill(info, `${overlapCnt} 条重叠待合并`, "is-warn");
+      }
+      const incomingTag = importSourceBookTag(group.source);
+      const existingSources = group.existingSources ?? [];
+      const isCrossSource = existingSources.length > 0 && !hasSourceTag(existingSources, incomingTag);
+      if (isCrossSource) {
+        this.tagPill(info, `跨源：${existingSources.join(" + ")} → +${incomingTag}`, "is-info");
+      }
       if (group.authorHint) {
         const hint = info.createSpan({ cls: "zz-imp-hint-chip", text: "作者略异" });
         hint.title = group.authorHint;
@@ -1502,6 +1898,22 @@ export class ImportWorkspace {
       }
       const controls = main.createDiv({ cls: "zz-imp-brow-controls" });
       this.renderBookActionSelect(controls, group, "existing");
+
+      if (!hasSourceTag(existingSources, incomingTag)) {
+        const subRow = row.createDiv({ cls: "zz-imp-cross-sub" });
+        const toggleLabel = subRow.createEl("label", { cls: "zz-imp-remember-skip" });
+        const cb = toggleLabel.createEl("input", { attr: { type: "checkbox" } });
+        cb.checked = group.appendSourceTag !== false;
+        cb.addEventListener("change", () => {
+          this.updateGroup(group.sourceBookId, (draft) => ({
+            ...draft,
+            appendSourceTag: cb.checked
+          }));
+        });
+        toggleLabel.createSpan({
+          text: `同步将 ${incomingTag} 追加到该书 source 属性${existingSources.length > 0 ? `（保留原有 ${existingSources.join(" / ")}）` : ""}`
+        });
+      }
     }
   }
 
@@ -1534,7 +1946,7 @@ export class ImportWorkspace {
         info,
         group.matchOrigin === "remembered-skip"
           ? "已记住跳过"
-          : (group.isUnknownMeta ? "缺书名已跳过" : "本次跳过"),
+          : (group.isOrphan ? "孤儿书目已跳过" : (group.isUnknownMeta ? "缺书名已跳过" : "本次跳过")),
         ""
       );
       const title = info.createSpan({ cls: "zz-imp-brow-title", text: group.sourceTitle || "（缺失书名）" });
@@ -1542,13 +1954,18 @@ export class ImportWorkspace {
       if (group.sourceAuthor) info.createSpan({ cls: "zz-imp-brow-author", text: group.sourceAuthor });
       info.createSpan({ cls: "zz-imp-brow-count", text: `${this.groupItemCount(group)} 条` });
       const controls = main.createDiv({ cls: "zz-imp-brow-controls" });
+      const allowRemember = canRememberSkipBook(group);
       const remember = controls.createEl("label", {
-        cls: "zz-imp-remember-skip",
-        attr: { title: group.isUnknownMeta ? "缺失元数据/孤儿跳过不会写入记住跳过" : "勾选后下次导入自动跳过此书" }
+        cls: `zz-imp-remember-skip${allowRemember ? "" : " is-disabled"}`,
+        attr: {
+          title: allowRemember
+            ? "勾选后下次导入自动跳过此书"
+            : "缺失元数据且无独立书目 ID，不能写入记住跳过"
+        }
       });
       const checkbox = remember.createEl("input", { attr: { type: "checkbox" } });
       checkbox.checked = group.rememberSkip;
-      if (group.isUnknownMeta) {
+      if (!allowRemember) {
         checkbox.disabled = true;
       } else {
         checkbox.addEventListener("change", () => {
@@ -1667,10 +2084,17 @@ export class ImportWorkspace {
     const book = this.bookByKey(bookKey);
     const authors = candidate?.author ?? book?.author ?? [];
     const authorHint = buildAuthorHintFor(group.sourceAuthor, authors);
+    const existingSources = computeExistingSourcesForBook(
+      book ? { bookKey: book.bookKey, source: book.source } : candidate,
+      this.host.plugin.imports.getLedgerState()
+    );
+    const incomingTag = importSourceBookTag(group.source);
     this.updateGroup(group.sourceBookId, (draft) => ({
       ...draft,
       action: "existing",
       targetBookKey: bookKey,
+      existingSources,
+      appendSourceTag: !hasSourceTag(existingSources, incomingTag),
       conflictReason: undefined,
       authorHint
     }));
@@ -1709,12 +2133,13 @@ export class ImportWorkspace {
       shell.createDiv({ cls: "zz-imp-panel", text: "暂无预览数据，请返回上一步重新读取来源文件。" });
       return;
     }
-    const isApple = parseResult.source === "apple";
-    const sourceLabel = isApple ? "APPLE" : "Kindle";
+    const source = parseResult.source;
+    const sourceLabel = importSourceBookTag(source);
     const skipTotal = summary.importedCount + summary.ignoredCount + summary.skippedCount;
     const sections = buildPreviewBookSections(this.state.groups, this.state.classified);
     const matchedSections = sections.filter((section) => section.bucket === "matched");
     const newSections = sections.filter((section) => section.bucket === "new");
+    const overlapEntries = this.state.classified.filter((entry) => Boolean(entry.overlap));
     const allIds = sections.map((section) => section.group.sourceBookId);
     const allExpanded = allIds.length > 0 && allIds.every((id) => this.state.previewExpandedBookIds.includes(id));
 
@@ -1731,6 +2156,14 @@ export class ImportWorkspace {
       span.appendText(` ${suffix}`);
     };
     addItemMetric("预计新增", summary.newCount, "条摘抄", "is-accent");
+    if (overlapEntries.length > 0) {
+      metrics.createSpan({ cls: "zz-imp-metric-sep", text: "·" });
+      addItemMetric("合并更新", summary.mergeCount, "条", "is-info");
+      if (summary.undecidedMergeCount > 0) {
+        metrics.createSpan({ cls: "zz-imp-metric-sep", text: "·" });
+        metrics.createSpan({ cls: "zz-imp-tag-pill is-warn", text: `待确认合并 ${summary.undecidedMergeCount} 条` });
+      }
+    }
     metrics.createSpan({ cls: "zz-imp-metric-sep", text: "·" });
     addItemMetric("匹配现有", matchedSections.length, "本");
     metrics.createSpan({ cls: "zz-imp-metric-sep", text: "·" });
@@ -1739,15 +2172,17 @@ export class ImportWorkspace {
     addItemMetric("跳过与忽略", skipTotal, "条");
 
     const summaryActions = main.createDiv({ cls: "zz-imp-summary-actions" });
-    const expandAllBtn = summaryActions.createEl("button", {
-      cls: "zz-imp-text-btn is-muted",
-      attr: { type: "button" }
-    });
-    expandAllBtn.textContent = allExpanded ? "全部收起" : "全部展开";
-    expandAllBtn.addEventListener("click", () => {
-      this.state.previewExpandedBookIds = allExpanded ? [] : allIds;
-      this.requestRender();
-    });
+    if (allIds.length > 0) {
+      const expandAllBtn = summaryActions.createEl("button", {
+        cls: "zz-imp-text-btn is-muted",
+        attr: { type: "button" }
+      });
+      expandAllBtn.textContent = allExpanded ? "全部收起" : "全部展开";
+      expandAllBtn.addEventListener("click", () => {
+        this.state.previewExpandedBookIds = allExpanded ? [] : allIds;
+        this.requestRender();
+      });
+    }
     if (skipTotal > 0) {
       const skipDrawerBtn = summaryActions.createEl("button", {
         cls: "zz-imp-text-btn",
@@ -1760,14 +2195,18 @@ export class ImportWorkspace {
       });
     }
 
-    if (sections.length === 0) {
-      shell.createDiv({ cls: "zz-imp-panel zz-imp-empty", text: "本次没有预计新增的摘抄；跳过 / 忽略 / 异常项可在下方查看。" });
-    } else {
+    if (overlapEntries.length > 0) {
+      this.renderStep4OverlapSection(shell, overlapEntries, summary);
+    }
+
+    if (sections.length === 0 && overlapEntries.length === 0) {
+      shell.createDiv({ cls: "zz-imp-panel zz-imp-empty", text: "本次没有预计新增或待合并的摘抄；跳过 / 忽略 / 异常项可在下方查看。" });
+    } else if (sections.length > 0) {
       if (matchedSections.length > 0) {
         const matchedItems = matchedSections.reduce((sum, section) => sum + section.items.length, 0);
         this.renderStep4SectionHead(shell, "1", "匹配现有书", matchedSections.length, matchedItems, "is-ok");
         const list = shell.createDiv({ cls: "zz-imp-pbook-list" });
-        for (const section of matchedSections) this.renderStep4BookCard(list, section, isApple);
+        for (const section of matchedSections) this.renderStep4BookCard(list, section, source);
       }
       if (newSections.length > 0) {
         const newItems = newSections.reduce((sum, section) => sum + section.items.length, 0);
@@ -1781,7 +2220,7 @@ export class ImportWorkspace {
           `来源 ${sourceLabel}`
         );
         const list = shell.createDiv({ cls: "zz-imp-pbook-list" });
-        for (const section of newSections) this.renderStep4BookCard(list, section, isApple);
+        for (const section of newSections) this.renderStep4BookCard(list, section, source);
       }
     }
     if (skipTotal > 0) this.renderStep4DeferredSection(shell, summary);
@@ -1802,6 +2241,10 @@ export class ImportWorkspace {
       const warn = status.createSpan({ cls: "zz-imp-warn-text" });
       this.icon(warn, "alert-triangle", "zz-icon zz-imp-inline-icon");
       warn.createSpan({ text: `还有 ${pending} 本书需要确认，请返回上一步调整` });
+    } else if (gate.undecidedMergeCount > 0) {
+      const warn = status.createSpan({ cls: "zz-imp-warn-text" });
+      this.icon(warn, "alert-triangle", "zz-icon zz-imp-inline-icon");
+      warn.createSpan({ text: `还有 ${gate.undecidedMergeCount} 条跨源重叠未确认是否合并，请先在上方逐条确认或点击批量处理` });
     } else if (this.state.previewError) {
       const err = status.createSpan({ cls: "zz-imp-danger-text" });
       this.icon(err, "alert-triangle", "zz-icon zz-imp-inline-icon");
@@ -1820,7 +2263,11 @@ export class ImportWorkspace {
     } else {
       const ready = status.createSpan();
       this.icon(ready, "check-circle", "zz-icon zz-imp-inline-icon");
-      ready.appendText(`将新建 ${summary.newCount} 条摘抄、${newSections.length} 本新书（跳过 ${skipTotal} 条）`);
+      const parts: string[] = [];
+      if (summary.newCount > 0) parts.push(`新建 ${summary.newCount} 条摘抄`);
+      if (summary.mergeCount > 0) parts.push(`合并更新 ${summary.mergeCount} 张现有卡`);
+      if (newSections.length > 0) parts.push(`新建 ${newSections.length} 本书`);
+      ready.appendText(`将${parts.join("、")}（跳过 ${skipTotal} 条）`);
       const ledgerWork = describeImportLedgerWork(gate);
       if (ledgerWork) ready.appendText(` · 同时写入账本：${ledgerWork}`);
     }
@@ -1841,6 +2288,211 @@ export class ImportWorkspace {
       onClick: () => this.startImport()
     });
     if (!gate.allowed && gate.reason) confirmButton.title = gate.reason;
+  }
+
+  private renderStep4OverlapSection(
+    shell: HTMLElement,
+    overlapEntries: readonly ClassifiedImportItem[],
+    summary: ImportPreviewSummary
+  ): void {
+    const wrap = shell.createDiv({ cls: "zz-imp-overlap-section" });
+    const head = wrap.createDiv({ cls: "zz-imp-overlap-head" });
+    const headLeft = head.createDiv({ cls: "zz-imp-overlap-head-left" });
+    this.tagPill(headLeft, "跨源重叠", "is-warn");
+    headLeft.createSpan({
+      cls: "zz-imp-group-title",
+      text: `相同/相似摘抄合并确认（${overlapEntries.length} 条${summary.undecidedMergeCount > 0 ? ` · 剩余 ${summary.undecidedMergeCount} 条未确认` : " · 已全部确认"}）`
+    });
+    const batch = head.createDiv({ cls: "zz-imp-overlap-batch" });
+    this.button(batch, "全部按推荐合并", {
+      cls: "zz-btn-sm zz-btn-primary",
+      onClick: () => this.applyBatchMergeDecision(overlapEntries, "recommended")
+    });
+    this.button(batch, "全部跳过保留现有", {
+      cls: "zz-btn-sm",
+      onClick: () => this.applyBatchMergeDecision(overlapEntries, "skip")
+    });
+    this.button(batch, "全部另建新卡", {
+      cls: "zz-btn-sm",
+      onClick: () => this.applyBatchMergeDecision(overlapEntries, "new")
+    });
+
+    const list = wrap.createDiv({ cls: "zz-imp-overlap-list" });
+    overlapEntries.forEach((entry, index) => {
+      const overlap = entry.overlap!;
+      const item = entry.item;
+      const decision = entry.mergeDecision ?? {
+        action: "undecided" as const,
+        updateQuote: overlap.incomingQuoteMoreComplete
+      };
+      const isUndecided = decision.action === "undecided";
+      const isMerge = decision.action === "merge";
+      const isSkip = decision.action === "skip";
+      const isNew = decision.action === "new";
+
+      const card = list.createDiv({ cls: `zz-imp-overlap-card${isUndecided ? " is-undecided" : ""}` });
+      const cardHead = card.createDiv({ cls: "zz-imp-overlap-card-head" });
+      const cardMeta = cardHead.createDiv({ cls: "zz-imp-overlap-card-meta" });
+      cardMeta.createSpan({ cls: "zz-imp-overlap-idx", text: `#${index + 1}` });
+      const bookTitle = entry.group ? this.groupTargetName(entry.group) || entry.group.sourceTitle : item.sourceBookTitle;
+      cardMeta.createEl("strong", { text: `《${bookTitle}》` });
+      const kindLabel = overlap.kind === "same-quote-new-note"
+        ? "原文相同 · 新来源补充批注"
+        : overlap.kind === "same-quote-both-notes"
+          ? "原文相同 · 双端均有不同批注"
+          : `原文局部重叠 · 相似度 ${overlap.similarity}%`;
+      this.tagPill(cardMeta, kindLabel, overlap.kind === "fuzzy-quote" ? "is-info" : "is-warn");
+
+      const statusPillText = isUndecided
+        ? "待确认"
+        : isMerge
+          ? "已选：合并到现有卡片"
+          : isSkip
+            ? "已选：跳过保留现有"
+            : "已选：另建独立新卡";
+      const statusTone = isUndecided ? "is-danger" : isMerge ? "is-ok" : isNew ? "is-info" : "";
+      this.tagPill(cardHead, statusPillText, statusTone);
+
+      const grid = card.createDiv({ cls: "zz-imp-diff-grid" });
+      // 左侧：现有卡片
+      const leftCol = grid.createDiv({ cls: "zz-imp-diff-col" });
+      const leftTop = leftCol.createDiv({ cls: "zz-imp-diff-col-head" });
+      const leftTitle = leftTop.createDiv({ cls: "zz-imp-diff-col-title" });
+      leftTitle.createSpan({ text: "现有卡片（Obsidian）" });
+      if (overlap.existingSources.length > 0) {
+        for (const src of overlap.existingSources) {
+          this.tagPill(leftTitle, importSourceLabel(src), sourcePillTone(src));
+        }
+      } else {
+        this.tagPill(leftTitle, "已有卡片", "");
+      }
+      if (overlap.existingDate) leftTop.createSpan({ cls: "zz-imp-diff-date", text: overlap.existingDate });
+      const leftQuote = leftCol.createDiv({ cls: "zz-imp-diff-box" });
+      leftQuote.createDiv({ cls: "zz-imp-diff-box-label", text: "原文 quote" });
+      leftQuote.createDiv({ cls: "zz-imp-diff-box-text", text: overlap.existingQuote || "（无原文）" });
+      const leftNote = leftCol.createDiv({ cls: "zz-imp-diff-box" });
+      leftNote.createDiv({ cls: "zz-imp-diff-box-label", text: "现有批注 insight" });
+      if (overlap.existingInsight) {
+        renderInsightRich(leftNote, overlap.existingInsight, { cls: "zz-insight-rich zz-imp-diff-rich" });
+      } else {
+        leftNote.createDiv({ cls: "zz-imp-diff-empty", text: "（空 · 尚无批注）" });
+      }
+      leftCol.createDiv({ cls: "zz-imp-diff-path", text: overlap.cardPath });
+
+      // 右侧：本次导入
+      const rightCol = grid.createDiv({ cls: "zz-imp-diff-col" });
+      const rightTop = rightCol.createDiv({ cls: "zz-imp-diff-col-head" });
+      const rightTitle = rightTop.createDiv({ cls: "zz-imp-diff-col-title" });
+      rightTitle.createSpan({ text: "本次导入（新来源）" });
+      this.tagPill(rightTitle, importSourceLabel(item.source), sourcePillTone(item.source));
+      rightTop.createSpan({ cls: "zz-imp-diff-date", text: item.createdText });
+      const rightQuote = rightCol.createDiv({ cls: "zz-imp-diff-box" });
+      rightQuote.createDiv({
+        cls: "zz-imp-diff-box-label",
+        text: overlap.kind === "fuzzy-quote" ? "原文 quote（高亮为新增范围）" : "原文 quote（与现有一致）"
+      });
+      const diffParts = overlap.kind === "fuzzy-quote"
+        ? computeQuoteDiffParts(overlap.existingQuote, item.quote)
+        : null;
+      const rightQuoteText = rightQuote.createDiv({ cls: "zz-imp-diff-box-text" });
+      if (diffParts) {
+        if (diffParts.prefix) rightQuoteText.createSpan({ cls: "zz-imp-diff-added", text: diffParts.prefix });
+        rightQuoteText.createSpan({ cls: "zz-imp-diff-shared", text: diffParts.shared });
+        if (diffParts.suffix) rightQuoteText.createSpan({ cls: "zz-imp-diff-added", text: diffParts.suffix });
+      } else {
+        rightQuoteText.textContent = item.quote || "（无原文）";
+      }
+      const rightNote = rightCol.createDiv({ cls: "zz-imp-diff-box is-incoming" });
+      rightNote.createDiv({ cls: "zz-imp-diff-box-label", text: "新来源批注" });
+      if (item.insight) {
+        renderInsightRich(rightNote, item.insight, { cls: "zz-insight-rich zz-imp-diff-rich" });
+      } else {
+        rightNote.createDiv({ cls: "zz-imp-diff-empty", text: "（空 · 无批注）" });
+      }
+      if (typeof item.extra.chapter === "string" && item.extra.chapter) {
+        rightCol.createDiv({ cls: "zz-imp-diff-path", text: `章节定位（仅存账本）：${item.extra.chapter}` });
+      }
+
+      // 选择合并时展示实时合并预览
+      if (isMerge) {
+        const previewBox = card.createDiv({ cls: "zz-imp-merge-preview" });
+        const previewHead = previewBox.createDiv({ cls: "zz-imp-merge-preview-head" });
+        previewHead.createSpan({ text: "合并后写入预览（保留思考卡片、标签、心情与教练点评不变）" });
+        if (overlap.kind === "fuzzy-quote") {
+          const quoteOpt = previewHead.createEl("label", { cls: "zz-imp-remember-skip" });
+          const cb = quoteOpt.createEl("input", { attr: { type: "checkbox" } });
+          cb.checked = Boolean(decision.updateQuote);
+          cb.addEventListener("change", () => {
+            this.setMergeDecision(item.sourceId, { action: "merge", updateQuote: cb.checked });
+          });
+          quoteOpt.createSpan({ text: "同步扩展原文为更完整片段" });
+        }
+        const previewBody = previewBox.createDiv({ cls: "zz-imp-merge-preview-body" });
+        if (overlap.kind === "fuzzy-quote") {
+          const nextQ = mergeQuoteText(overlap.existingQuote, item.quote, Boolean(decision.updateQuote)) ?? overlap.existingQuote;
+          const qLine = previewBody.createDiv({ cls: "zz-imp-merge-preview-line" });
+          qLine.createSpan({ cls: "zz-imp-diff-box-label", text: "quote：" });
+          qLine.createSpan({ text: nextQ });
+        }
+        const mergedNote = mergeInsightText(overlap.existingInsight, item.insight, item.source, item.createdText);
+        if (mergedNote) {
+          previewBody.createDiv({ cls: "zz-imp-diff-box-label", text: "insight（工作台渲染效果）：" });
+          renderInsightRich(previewBody, mergedNote, { cls: "zz-insight-rich zz-imp-diff-rich" });
+        }
+      }
+
+      const actions = card.createDiv({ cls: "zz-imp-overlap-actions" });
+      actions.createSpan({ cls: "zz-imp-overlap-actions-label", text: "处理方式：" });
+      const btnRow = actions.createDiv({ cls: "zz-imp-overlap-btn-row" });
+      const mergeLabel = !overlap.existingInsight ? "填入批注到现有卡（推荐）" : "追加合并批注（推荐）";
+      const mkChoice = (label: string, action: "merge" | "skip" | "new", active: boolean, tone: string) => {
+        const btn = btnRow.createEl("button", {
+          cls: `zz-imp-choice-btn${active ? ` is-active ${tone}` : ""}`,
+          attr: { type: "button" },
+          text: label
+        });
+        btn.addEventListener("click", () => {
+          this.setMergeDecision(item.sourceId, {
+            action,
+            updateQuote: action === "merge" ? (decision.updateQuote ?? overlap.incomingQuoteMoreComplete) : false
+          });
+        });
+      };
+      mkChoice(mergeLabel, "merge", isMerge, "is-ok");
+      mkChoice("跳过，保留现有不变", "skip", isSkip, "is-muted");
+      mkChoice("另建一张新卡片", "new", isNew, "is-info");
+    });
+  }
+
+  private setMergeDecision(sourceId: string, decision: ImportMergeDecision): void {
+    this.state.mergeDecisions = {
+      ...this.state.mergeDecisions,
+      [sourceId]: decision
+    };
+    this.recomputePreview();
+    this.requestRender();
+  }
+
+  private applyBatchMergeDecision(
+    overlapEntries: readonly ClassifiedImportItem[],
+    mode: "recommended" | "skip" | "new"
+  ): void {
+    const next = { ...this.state.mergeDecisions };
+    for (const entry of overlapEntries) {
+      const overlap = entry.overlap;
+      if (!overlap) continue;
+      if (mode === "recommended") {
+        next[entry.item.sourceId] = {
+          action: overlap.recommended,
+          updateQuote: overlap.recommended === "merge" ? overlap.incomingQuoteMoreComplete : false
+        };
+      } else {
+        next[entry.item.sourceId] = { action: mode, updateQuote: false };
+      }
+    }
+    this.state.mergeDecisions = next;
+    this.recomputePreview();
+    this.requestRender();
   }
 
   private renderStep4SectionHead(
@@ -1869,7 +2521,7 @@ export class ImportWorkspace {
       items: ClassifiedImportItem[];
       nonNewCount: number;
     },
-    isApple: boolean
+    source: ImportSource
   ): void {
     const group = section.group;
     const isOpen = this.state.previewExpandedBookIds.includes(group.sourceBookId);
@@ -1905,17 +2557,17 @@ export class ImportWorkspace {
     });
     if (!isOpen) return;
     const list = card.createDiv({ cls: "zz-imp-ex-list" });
-    for (const entry of section.items) this.renderStep4ItemRow(list, entry, isApple);
+    for (const entry of section.items) this.renderStep4ItemRow(list, entry, source);
   }
 
-  private renderStep4ItemRow(parent: HTMLElement, entry: ClassifiedImportItem, isApple: boolean): void {
+  private renderStep4ItemRow(parent: HTMLElement, entry: ClassifiedImportItem, source: ImportSource): void {
     const item = entry.item;
     const row = parent.createDiv({ cls: "zz-imp-ex-row" });
     row.createDiv({ cls: "zz-imp-quote", text: item.quote || "（无划线正文）" });
     if (item.insight) {
       const insight = row.createDiv({ cls: "zz-imp-insight" });
       insight.createEl("strong", { text: "感悟 / 笔记：" });
-      insight.appendText(item.insight);
+      renderInsightRich(insight, item.insight, { cls: "zz-insight-rich zz-imp-inline-rich" });
     }
     const meta = row.createDiv({ cls: "zz-imp-ex-meta" });
     const metaLeft = meta.createDiv({ cls: "zz-imp-ex-meta-left" });
@@ -1925,7 +2577,11 @@ export class ImportWorkspace {
     for (const badge of badges) metaLeft.createSpan({ cls: "zz-mini-badge is-done", text: badge });
     metaLeft.createSpan({
       cls: "zz-imp-ex-page",
-      text: item.page !== undefined ? `第 ${item.page} 页` : (isApple ? "EPUB · 页码留空" : "仅位置 · 页码留空")
+      text: item.page !== undefined
+        ? `第 ${item.page} 页`
+        : source === "kindle"
+          ? "仅位置 · 页码留空"
+          : "EPUB · 页码留空"
     });
     const planned = this.state.plannedPaths[item.sourceId];
     const fileName = planned ? planned.split("/").pop() : `文章摘要_${item.filenameStamp}.md`;
@@ -2012,7 +2668,7 @@ export class ImportWorkspace {
         );
       }
       for (const record of skippedRecords) {
-        const sourceMeta = record.sourceDate || (record.source === "apple" ? "Apple Books" : "Kindle");
+        const sourceMeta = record.sourceDate || importSourceLabel(record.source);
         const heading = `${record.bookTitle || "（非范围 / 异常条目）"} · ${sourceMeta}${record.count > 1 ? ` · ${record.count} 条` : ""}`;
         this.renderDeferredRow(
           bucket,
@@ -2054,6 +2710,12 @@ export class ImportWorkspace {
   private groupNewItemCount(group: ImportBookGroup): number {
     return this.state.classified.filter(
       (entry) => entry.group?.sourceBookId === group.sourceBookId && entry.bucket === "new"
+    ).length;
+  }
+
+  private groupOverlapCount(group: ImportBookGroup): number {
+    return this.state.classified.filter(
+      (entry) => entry.group?.sourceBookId === group.sourceBookId && Boolean(entry.overlap)
     ).length;
   }
 
@@ -2129,7 +2791,7 @@ export class ImportWorkspace {
             name,
             author: draft.newBookDraft.author,
             status: draft.newBookDraft.status || this.host.plugin.settings.defaultStatus,
-            source: draft.source === "apple" ? "APPLE" : "Kindle"
+            source: importSourceBookTag(draft.source)
           }
         };
       }
@@ -2147,6 +2809,11 @@ export class ImportWorkspace {
       if (item.page !== undefined) badges.push("页码写入 page");
       else badges.push("仅位置信息 · page 留空");
       badges.push("chapter 留空");
+    } else if (item.source === "tauriview") {
+      if (item.insight) badges.push("含 TauriView 批注");
+      if (item.extra.fav === true) badges.push("★ 收藏");
+      badges.push("页码/章节留空");
+      if (item.unstableId) badges.push("ID 缺失 · 回退哈希");
     } else {
       if (item.insight) badges.push("含 Apple 笔记");
       if (item.extra.representativeFallback === true) badges.push("已回退 representativeText");
@@ -2192,17 +2859,19 @@ export class ImportWorkspace {
     this.state.lastResult = null;
     this.state.execProgress = {
       done: 0,
-      total: gate.newItemCount,
+      total: gate.newItemCount + gate.mergeItemCount,
       currentLabel: gate.action === "ledger-only" ? "正在写入账本确认结果…" : "准备写入 读书卡片/ …",
       recentLogs: []
     };
     this.lastProgressRenderAt = 0;
     this.requestRender();
     const groups = this.state.groups;
+    const mergeDecisions = { ...this.state.mergeDecisions };
     void this.host.plugin.imports
       .executeImport({
         parseResult,
         groups,
+        mergeDecisions,
         onProgress: (progress) => {
           this.applyProgress(progress);
         },
@@ -2373,7 +3042,11 @@ export class ImportWorkspace {
     this.state.busy = true;
     this.requestRender();
     try {
-      const preview = await this.host.plugin.imports.refreshPreviewWithGroups(parseResult, this.state.groups);
+      const preview = await this.host.plugin.imports.refreshPreviewWithGroups(
+        parseResult,
+        this.state.groups,
+        this.state.mergeDecisions
+      );
       this.applyPreview(preview);
       this.state.execState = "idle";
       this.state.execError = null;
@@ -2395,13 +3068,18 @@ export class ImportWorkspace {
 
   private renderResult(shell: HTMLElement, result: ImportExecutionResult): void {
     const hasFail = result.failedItems.length > 0;
+    const mergedCount = result.mergedCount ?? 0;
+    const doneParts: string[] = [];
+    if (result.createdCount > 0) doneParts.push(`新增 ${result.createdCount} 条摘抄`);
+    if (mergedCount > 0) doneParts.push(`合并更新 ${mergedCount} 张现有卡`);
+    if (result.createdBooksCount > 0) doneParts.push(`${result.createdBooksCount} 本书籍`);
     const heroTitle = result.wasCancelled
-      ? `已取消剩余导入 · 已新建 ${result.createdCount} 条摘抄`
+      ? `已取消剩余导入 · 已新建 ${result.createdCount} 条摘抄${mergedCount > 0 ? `、合并 ${mergedCount} 条` : ""}`
       : hasFail
         ? `导入完成（${result.failedItems.length} 条写入失败可重试）`
-        : result.createdCount === 0
+        : doneParts.length === 0
           ? "已确认并写入账本 · 无新增摘抄"
-          : `导入完成 · 新增 ${result.createdCount} 条摘抄${result.createdBooksCount > 0 ? `、${result.createdBooksCount} 本书籍` : ""}`;
+          : `导入完成 · ${doneParts.join("、")}`;
     const hero = shell.createDiv({ cls: "zz-imp-result-hero" });
     const left = hero.createDiv({ cls: "zz-imp-result-hero-left" });
     const iconBox = left.createDiv({ cls: `zz-imp-result-icon${hasFail || result.wasCancelled ? " is-warn" : ""}` });
@@ -2409,7 +3087,12 @@ export class ImportWorkspace {
     const textCol = left.createDiv();
     textCol.createEl("h2", { text: heroTitle });
     const sub = textCol.createDiv({ cls: "zz-imp-result-sub" });
-    sub.appendText(`来源：${result.source === "apple" ? "Apple Books 副本" : "Kindle My Clippings.txt"}（${result.fileName}）· 导入记录已写入插件目录 `);
+    const srcName = result.source === "apple"
+      ? "Apple Books 副本"
+      : result.source === "tauriview"
+        ? "TauriView 本地书库"
+        : "Kindle My Clippings.txt";
+    sub.appendText(`来源：${srcName}（${result.fileName}）· 导入记录已写入插件目录 `);
     sub.createEl("code", { text: "import-state.json" });
 
     const actions = hero.createDiv({ cls: "zz-imp-result-actions" });
@@ -2435,6 +3118,7 @@ export class ImportWorkspace {
         this.state.classified = [];
         this.state.summary = null;
         this.state.plannedPaths = {};
+        this.state.mergeDecisions = {};
         this.state.execState = "idle";
         this.state.lastResult = null;
         this.state.execError = null;
@@ -2453,6 +3137,9 @@ export class ImportWorkspace {
     const kpiStrip = shell.createDiv({ cls: "zz-imp-kpi-strip" });
     const kpis = [
       { label: "新建摘抄卡片", value: String(result.createdCount), sub: `新建书籍 ${result.createdBooksCount} 本`, tone: "is-accent" },
+      ...(mergedCount > 0
+        ? [{ label: "合并更新现有卡", value: String(mergedCount), sub: "已双源绑定不复活", tone: "is-accent" }]
+        : []),
       { label: "已导入跳过", value: String(result.skippedImported), sub: "未覆盖本地编辑", tone: "" },
       { label: "已删除忽略", value: String(result.skippedIgnored), sub: "墓碑保护未复活", tone: "" },
       {
@@ -2475,6 +3162,34 @@ export class ImportWorkspace {
       card.createSpan({ cls: "zz-imp-kpi-label", text: kpi.label });
       card.createSpan({ cls: `zz-imp-kpi-val${kpi.tone ? ` ${kpi.tone}` : ""}`, text: kpi.value });
       card.createSpan({ cls: "zz-imp-kpi-sub", text: kpi.sub });
+    }
+
+    if (result.mergedItems && result.mergedItems.length > 0) {
+      const mergePanel = shell.createDiv({ cls: "zz-imp-panel" });
+      const mergeHead = mergePanel.createDiv({ cls: "zz-imp-panel-head" });
+      const mergeTitle = mergeHead.createDiv({ cls: "zz-imp-panel-title" });
+      this.icon(mergeTitle, "git-merge");
+      mergeTitle.createSpan({ text: `本次合并更新的现有卡片（${result.mergedItems.length} 张）` });
+      mergeHead.createSpan({ cls: "zz-imp-panel-sub", text: "同一卡片已绑定多源 ID，后续删卡将同步进入墓碑" });
+      for (const merged of result.mergedItems) {
+        const row = mergePanel.createDiv({ cls: "zz-imp-merged-row" });
+        const leftPart = row.createDiv({ cls: "zz-imp-merged-row-main" });
+        const topLine = leftPart.createDiv({ cls: "zz-imp-merged-row-top" });
+        topLine.createEl("strong", { text: `《${merged.bookName}》` });
+        for (const src of merged.existingSources) {
+          this.tagPill(topLine, importSourceLabel(src), sourcePillTone(src));
+        }
+        this.tagPill(topLine, `+ ${importSourceLabel(result.source)}`, sourcePillTone(result.source));
+        const actionDesc = merged.updatedQuote && merged.updatedInsight
+          ? "扩展原文 + 合入批注"
+          : merged.updatedQuote
+            ? "扩展原文"
+            : merged.updatedInsight
+              ? "合入批注 insight"
+              : "绑定多源关系";
+        this.tagPill(topLine, actionDesc, "is-ok");
+        leftPart.createDiv({ cls: "zz-imp-diff-path", text: merged.cardPath });
+      }
     }
 
     if (hasFail) {
@@ -2513,7 +3228,7 @@ export class ImportWorkspace {
     for (const heading of ["书目", "新建卡片", "跳过与忽略原因", "操作"]) headRow.createEl("th", { text: heading });
     const tbody = table.createEl("tbody");
     const perBookRows = sortPerBookResultsForDisplay(result.perBook).filter(
-      (row) => row.created > 0 || row.skippedImported > 0 || row.skippedIgnored > 0 || row.skippedInvalid > 0 || row.failed > 0
+      (row) => row.created > 0 || (row.merged ?? 0) > 0 || row.skippedImported > 0 || row.skippedIgnored > 0 || row.skippedInvalid > 0 || row.failed > 0
     );
     if (perBookRows.length === 0) {
       const tr = tbody.createEl("tr");
@@ -2533,6 +3248,9 @@ export class ImportWorkspace {
         text: `+${row.created}`,
         cls: row.created > 0 ? "zz-imp-created-count" : "zz-imp-created-zero"
       });
+      if ((row.merged ?? 0) > 0) {
+        createdCell.createSpan({ cls: "zz-imp-merged-inline", text: ` · 合并 ${row.merged}` });
+      }
       const reasons: string[] = [];
       if (row.skippedImported > 0) reasons.push(`已导入跳过 ${row.skippedImported}`);
       if (row.skippedIgnored > 0) reasons.push(`已删除忽略 ${row.skippedIgnored}`);
@@ -2561,6 +3279,7 @@ export class ImportWorkspace {
     const ignored = ledgerState.ignored;
     const kindleCount = ignored.filter((entry) => entry.source === "kindle").length;
     const appleCount = ignored.filter((entry) => entry.source === "apple").length;
+    const tauriviewCount = ignored.filter((entry) => entry.source === "tauriview").length;
 
     if (loadError) {
       const errorBar = shell.createDiv({ cls: "zz-imp-notice-bar is-danger" });
@@ -2597,6 +3316,7 @@ export class ImportWorkspace {
     const pillWrap = subtabs.createDiv({ cls: "zz-imp-ledger-pills" });
     this.tagPill(pillWrap, `Kindle ${kindleCount} 条`);
     this.tagPill(pillWrap, `Apple Books ${appleCount} 条`, "is-info");
+    this.tagPill(pillWrap, `TauriView ${tauriviewCount} 条`, "is-ok");
 
     if (this.state.ledgerTab === "mappings") {
       this.renderLedgerMappings(shell, ledgerState);
@@ -2622,7 +3342,8 @@ export class ImportWorkspace {
     const sourceDefs: { key: "all" | ImportSource; label: string; count: number }[] = [
       { key: "all", label: "全部", count: ignored.length },
       { key: "kindle", label: "Kindle", count: ignored.filter((entry) => entry.source === "kindle").length },
-      { key: "apple", label: "Apple Books", count: ignored.filter((entry) => entry.source === "apple").length }
+      { key: "apple", label: "Apple Books", count: ignored.filter((entry) => entry.source === "apple").length },
+      { key: "tauriview", label: "TauriView", count: ignored.filter((entry) => entry.source === "tauriview").length }
     ];
     for (const def of sourceDefs) {
       const pill = pills.createEl("button", {
@@ -2679,7 +3400,7 @@ export class ImportWorkspace {
       const row = list.createDiv({ cls: "zz-imp-tombstone-row" });
       const main = row.createDiv({ cls: "zz-imp-tombstone-main" });
       const titleRow = main.createDiv({ cls: "zz-imp-tombstone-title" });
-      this.tagPill(titleRow, record.source === "apple" ? "Apple Books" : "Kindle", record.source === "apple" ? "is-info" : "");
+      this.tagPill(titleRow, importSourceLabel(record.source), sourcePillTone(record.source));
       titleRow.createEl("strong", {
         cls: "zz-imp-tombstone-book",
         text: record.bookName ? `《${record.bookName}》` : "（未关联书目）"
@@ -2716,29 +3437,65 @@ export class ImportWorkspace {
     if (ledgerState.bookMappings.length === 0) {
       mappingPanel.createDiv({ cls: "zz-imp-empty", text: "暂无已记忆的书目关联" });
     } else {
+      // 按 bookKey 聚合展示多源映射，清晰呈现同一本书绑定的多个阅读器来源
+      const grouped = new Map<string, typeof ledgerState.bookMappings>();
       for (const mapping of ledgerState.bookMappings) {
-        const row = mappingPanel.createDiv({ cls: "zz-imp-tombstone-row" });
-        const main = row.createDiv({ cls: "zz-imp-tombstone-main" });
-        const titleRow = main.createDiv({ cls: "zz-imp-tombstone-title" });
-        this.tagPill(titleRow, mapping.source === "apple" ? "Apple Books" : "Kindle", mapping.source === "apple" ? "is-info" : "");
-        titleRow.createEl("strong", { text: mapping.sourceTitle || "（未命名来源书目）" });
-        titleRow.createSpan({ cls: "zz-imp-mapping-arrow", text: "→" });
-        const target = this.bookByKey(mapping.bookKey);
-        titleRow.createEl("strong", {
-          cls: "zz-imp-mapping-target",
-          text: target ? `《${target.name}》` : "（书籍已不存在）"
-        });
-        main.createDiv({
-          cls: "zz-imp-tombstone-dates",
-          text: `作者：${mapping.sourceAuthor || "未知"} · 最近更新：${formatIgnoredTime(mapping.updatedAt)}`
-        });
-        const actions = row.createDiv({ cls: "zz-imp-tombstone-actions" });
-        this.button(actions, "解除关联", {
-          icon: "unlink",
-          cls: "zz-btn-sm",
-          disabled: Boolean(this.host.plugin.imports.getLoadError()),
-          onClick: () => void this.unlinkMapping(mapping.source, mapping.sourceBookId)
-        });
+        const list = grouped.get(mapping.bookKey) ?? [];
+        list.push(mapping);
+        grouped.set(mapping.bookKey, list);
+      }
+      for (const [bookKey, mappings] of grouped) {
+        const target = this.bookByKey(bookKey);
+        if (mappings.length === 1) {
+          const mapping = mappings[0];
+          const row = mappingPanel.createDiv({ cls: "zz-imp-tombstone-row" });
+          const main = row.createDiv({ cls: "zz-imp-tombstone-main" });
+          const titleRow = main.createDiv({ cls: "zz-imp-tombstone-title" });
+          this.tagPill(titleRow, importSourceLabel(mapping.source), sourcePillTone(mapping.source));
+          titleRow.createEl("strong", { text: mapping.sourceTitle || "（未命名来源书目）" });
+          titleRow.createSpan({ cls: "zz-imp-mapping-arrow", text: "→" });
+          titleRow.createEl("strong", {
+            cls: "zz-imp-mapping-target",
+            text: target ? `《${target.name}》` : "（书籍已不存在）"
+          });
+          main.createDiv({
+            cls: "zz-imp-tombstone-dates",
+            text: `作者：${mapping.sourceAuthor || "未知"} · 最近更新：${formatIgnoredTime(mapping.updatedAt)}`
+          });
+          const actions = row.createDiv({ cls: "zz-imp-tombstone-actions" });
+          this.button(actions, "解除关联", {
+            icon: "unlink",
+            cls: "zz-btn-sm",
+            disabled: Boolean(this.host.plugin.imports.getLoadError()),
+            onClick: () => void this.unlinkMapping(mapping.source, mapping.sourceBookId)
+          });
+        } else {
+          const groupBox = mappingPanel.createDiv({ cls: "zz-imp-multi-mapping" });
+          const groupHead = groupBox.createDiv({ cls: "zz-imp-multi-mapping-head" });
+          groupHead.createEl("strong", {
+            cls: "zz-imp-mapping-target",
+            text: target ? `《${target.name}》` : `（书籍已不存在：${bookKey}）`
+          });
+          this.tagPill(groupHead, `多源合流（${mappings.length} 个来源）`, "is-ok");
+          const subList = groupBox.createDiv({ cls: "zz-imp-multi-mapping-list" });
+          for (const mapping of mappings) {
+            const subRow = subList.createDiv({ cls: "zz-imp-multi-mapping-item" });
+            const info = subRow.createDiv({ cls: "zz-imp-tombstone-main" });
+            const titleRow = info.createDiv({ cls: "zz-imp-tombstone-title" });
+            this.tagPill(titleRow, importSourceLabel(mapping.source), sourcePillTone(mapping.source));
+            titleRow.createSpan({ text: mapping.sourceTitle || "（未命名来源书目）" });
+            info.createDiv({
+              cls: "zz-imp-tombstone-dates",
+              text: `作者：${mapping.sourceAuthor || "未知"} · 更新于 ${formatIgnoredTime(mapping.updatedAt)}`
+            });
+            this.button(subRow, "解除关联", {
+              icon: "unlink",
+              cls: "zz-btn-sm",
+              disabled: Boolean(this.host.plugin.imports.getLoadError()),
+              onClick: () => void this.unlinkMapping(mapping.source, mapping.sourceBookId)
+            });
+          }
+        }
       }
     }
 
@@ -2760,13 +3517,13 @@ export class ImportWorkspace {
       const tr = tbody.createEl("tr");
       tr.createEl("td", { cls: "zz-imp-run-time", text: run.at });
       const fileCell = tr.createEl("td");
-      const pill = this.tagPill(fileCell, run.source === "apple" ? "Apple Books" : "Kindle", run.source === "apple" ? "is-info" : "");
+      const pill = this.tagPill(fileCell, importSourceLabel(run.source), sourcePillTone(run.source));
       pill.style.marginRight = "6px";
       fileCell.createSpan({ text: run.fileLabel });
       const stat = tr.createEl("td", { cls: "zz-imp-run-stats" });
       stat.appendText("新增 ");
       stat.createEl("strong", { text: String(run.createdCount) });
-      stat.appendText(` 条${run.createdBooks > 0 ? `（新书 ${run.createdBooks}）` : ""} · 已导入跳过 ${run.skippedImported} · 忽略 ${run.skippedIgnored} · 异常跳过 ${run.skippedInvalid}`);
+      stat.appendText(` 条${(run.mergedCount ?? 0) > 0 ? ` · 合并 ${run.mergedCount} 条` : ""}${run.createdBooks > 0 ? `（新书 ${run.createdBooks}）` : ""} · 已导入跳过 ${run.skippedImported} · 忽略 ${run.skippedIgnored} · 异常跳过 ${run.skippedInvalid}`);
       if (run.failedCount > 0) {
         const failSpan = stat.createEl("span", { cls: "zz-imp-danger-text", text: ` · 失败 ${run.failedCount}` });
         failSpan.style.color = "var(--zz-danger)";
@@ -2788,8 +3545,8 @@ export class ImportWorkspace {
     if (records.length === 0) return;
     const ids = records.map((record) => record.sourceId);
     const message = scope === "单条"
-      ? `清除后，该条忽略记录将从插件目录 import-state.json 中移除。下次导入对应的 Kindle 或 Apple Books 副本时，系统会重新创建对应摘抄卡片。`
-      : `清除后，这 ${records.length} 条忽略记录将从插件目录 import-state.json 中移除。下次导入对应的 Kindle 或 Apple Books 副本时，系统会重新创建对应摘抄卡片。`;
+      ? `清除后，该条忽略记录将从插件目录 import-state.json 中移除。下次导入对应的 Kindle / Apple Books / TauriView 来源时，系统会重新创建对应摘抄卡片。`
+      : `清除后，这 ${records.length} 条忽略记录将从插件目录 import-state.json 中移除。下次导入对应的 Kindle / Apple Books / TauriView 来源时，系统会重新创建对应摘抄卡片。`;
     const modal = new ImportConfirmModal(this.host.plugin.app, {
       title: scope === "单条" ? "清除这条忽略记录？" : `清除 ${records.length} 条忽略记录？`,
       message,
@@ -2820,6 +3577,12 @@ export class ImportWorkspace {
 }
 
 /* ============================ 辅助函数 ============================ */
+
+function sourcePillTone(source: ImportSource): "" | "is-ok" | "is-info" {
+  if (source === "apple") return "is-info";
+  if (source === "tauriview") return "is-ok";
+  return "";
+}
 
 
 function formatIgnoredTime(value: string): string {

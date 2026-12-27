@@ -14,6 +14,7 @@ import type {
   ImportSource,
   ImportState
 } from "./import-types";
+import { canRememberSkipBook } from "./book-match";
 
 export const IMPORT_STATE_VERSION = 1 as const;
 export const IMPORT_STATE_FILE_NAME = "import-state.json";
@@ -61,7 +62,9 @@ function optionalString(value: unknown, field: string): string | undefined {
 }
 
 function requireSource(value: unknown, field: string): ImportSource {
-  if (value !== "kindle" && value !== "apple") fail(`${field} 必须是 kindle 或 apple`);
+  if (value !== "kindle" && value !== "apple" && value !== "tauriview") {
+    fail(`${field} 必须是 kindle、apple 或 tauriview`);
+  }
   return value;
 }
 
@@ -123,7 +126,8 @@ export function normalizeImportState(raw: unknown): ImportState {
       sourceDate: optionalString(entry.sourceDate, `items[${key}].sourceDate`),
       extra: sanitizeExtra(entry.extra, `items[${key}].extra`),
       unstableId: entry.unstableId === true ? true : undefined,
-      baseline: entry.baseline === true ? true : undefined
+      baseline: entry.baseline === true ? true : undefined,
+      merged: entry.merged === true ? true : undefined
     };
     items[key] = record;
   }
@@ -175,6 +179,7 @@ export function normalizeImportState(raw: unknown): ImportState {
       source: requireSource(entry.source, `runs[${index}].source`),
       fileLabel: optionalString(entry.fileLabel, `runs[${index}].fileLabel`) ?? "",
       createdCount: numeric("createdCount"),
+      mergedCount: entry.mergedCount !== undefined ? numeric("mergedCount") : undefined,
       createdBooks: numeric("createdBooks"),
       skippedImported: numeric("skippedImported"),
       skippedIgnored: numeric("skippedIgnored"),
@@ -304,8 +309,9 @@ export function applyGroupPersistence(
 ): ImportState {
   let next = cloneImportState(state);
   for (const group of groups) {
-    if (group.isUnknownMeta && !group.targetBookKey && group.action !== "existing") {
-      // 未知/孤儿书目默认跳过且不记忆跳过
+    const canRemember = canRememberSkipBook(group);
+    if (!canRemember && !group.targetBookKey && group.action !== "existing") {
+      // 无独立书目 ID 的未知元数据默认跳过且不记忆跳过
       continue;
     }
     if (group.action === "existing" && group.targetBookKey) {
@@ -327,7 +333,7 @@ export function applyGroupPersistence(
         updatedAt: nowIso
       });
     } else if (group.action === "skip") {
-      if (group.rememberSkip && !group.isUnknownMeta) {
+      if (group.rememberSkip && canRemember) {
         next = rememberSkippedBook(next, {
           source: group.source,
           sourceBookId: group.sourceBookId,
@@ -357,39 +363,77 @@ export function findActiveItemByCardPath(state: ImportState, cardPath: string): 
   return Object.values(state.items).find((item) => item.cardPath.replace(/\\/g, "/") === target);
 }
 
+/** 查找指向同一摘抄卡片路径的所有 active 来源记录（跨源合并后可能存在多条）。 */
+export function findActiveItemsByCardPath(state: ImportState, cardPath: string): ImportItemRecord[] {
+  const target = cardPath.replace(/\\/g, "/");
+  return Object.values(state.items).filter((item) => item.cardPath.replace(/\\/g, "/") === target);
+}
+
+/** 查询某 bookKey 在账本中已绑定的所有导入来源（去重）。 */
+export function findBookSourcesInLedger(state: ImportState, bookKey: string): ImportSource[] {
+  const key = bookKey.trim();
+  if (!key) return [];
+  const seen = new Set<ImportSource>();
+  const sources: ImportSource[] = [];
+  for (const mapping of state.bookMappings) {
+    if (mapping.bookKey !== key || seen.has(mapping.source)) continue;
+    seen.add(mapping.source);
+    sources.push(mapping.source);
+  }
+  return sources;
+}
+
+/** 查询某摘抄卡片在账本中已绑定的所有导入来源（去重）。 */
+export function findCardSourcesInLedger(state: ImportState, cardPath: string): ImportSource[] {
+  const items = findActiveItemsByCardPath(state, cardPath);
+  const seen = new Set<ImportSource>();
+  const sources: ImportSource[] = [];
+  for (const item of items) {
+    if (seen.has(item.source)) continue;
+    seen.add(item.source);
+    sources.push(item.source);
+  }
+  return sources;
+}
+
 export interface CardDeleteResult {
   state: ImportState;
   changed: boolean;
   ignored?: ImportIgnoredRecord;
+  ignoredList?: ImportIgnoredRecord[];
 }
 
-/** 拾墨内删除或 Vault 外部删除已导入卡片：active → ignored 墓碑（幂等，不复活）。 */
+/** 拾墨内删除或 Vault 外部删除已导入卡片：将指向该路径的所有来源 active → ignored 墓碑（幂等，跨源均不复活）。 */
 export function applyCardDeleted(
   state: ImportState,
   cardPath: string,
   reason: ImportIgnoredReason,
   deletedAt: string
 ): CardDeleteResult {
-  const active = findActiveItemByCardPath(state, cardPath);
-  if (!active) return { state, changed: false };
+  const actives = findActiveItemsByCardPath(state, cardPath);
+  if (actives.length === 0) return { state, changed: false };
   const next = cloneImportState(state);
-  delete next.items[active.sourceId];
-  const record: ImportIgnoredRecord = {
-    sourceId: active.sourceId,
-    source: active.source,
-    bookKey: active.bookKey || undefined,
-    bookName: active.bookName,
-    quotePreview: active.quotePreview,
-    sourceDate: active.sourceDate,
-    cardPath: active.cardPath,
-    deletedAt,
-    reason,
-    sourceBookId: active.sourceBookId
-  };
-  next.ignored = next.ignored.filter((entry) => entry.sourceId !== active.sourceId);
-  next.ignored.unshift(record);
+  const createdRecords: ImportIgnoredRecord[] = [];
+  for (const active of actives) {
+    delete next.items[active.sourceId];
+    const record: ImportIgnoredRecord = {
+      sourceId: active.sourceId,
+      source: active.source,
+      bookKey: active.bookKey || undefined,
+      bookName: active.bookName,
+      quotePreview: active.quotePreview,
+      sourceDate: active.sourceDate,
+      cardPath: active.cardPath,
+      deletedAt,
+      reason,
+      sourceBookId: active.sourceBookId
+    };
+    next.ignored = next.ignored.filter((entry) => entry.sourceId !== active.sourceId);
+    next.ignored.unshift(record);
+    createdRecords.push(record);
+  }
   next.updatedAt = deletedAt;
-  return { state: next, changed: true, ignored: record };
+  return { state: next, changed: true, ignored: createdRecords[0], ignoredList: createdRecords };
 }
 
 export function applyVaultRename(state: ImportState, oldPath: string, newPath: string): { state: ImportState; changed: boolean } {

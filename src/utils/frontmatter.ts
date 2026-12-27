@@ -512,3 +512,58 @@ function yamlScalar(value: string): string {
   if (/^[\p{L}\p{N}][\p{L}\p{N}\p{P}\p{Zs}]*$/u.test(trimmed)) return trimmed;
   return JSON.stringify(value);
 }
+
+/**
+ * 安全向书籍笔记 frontmatter 的 `source` 字段追加来源标记（保留其他字段、注释与正文原样）。
+ * 若已有相同来源（忽略大小写）则不修改并返回 changed=false。
+ */
+export function appendFrontmatterSource(content: string, sourceTag: string): { content: string; changed: boolean } {
+  const tag = sourceTag.trim();
+  if (!tag) return { content, changed: false };
+  const split = splitFrontmatter(content);
+  if (!split.ok) return { content, changed: false };
+  const parsed = parseFrontmatterEntries(content);
+  if (!parsed.ok) return { content, changed: false };
+
+  const nl = split.newline || "\n";
+  const tagKey = tag.toLowerCase();
+  const existingEntry = parsed.entries.find((entry) => entry.key === "source");
+
+  const nextEntries = parsed.entries.map((entry) => ({
+    ...entry,
+    rawLines: [...entry.rawLines],
+    trailingLines: [...entry.trailingLines]
+  }));
+
+  if (existingEntry) {
+    const currentList = toStringList(existingEntry.value) ?? [];
+    if (currentList.some((item) => item.trim().toLowerCase() === tagKey)) {
+      return { content, changed: false };
+    }
+    const merged = [...currentList, tag];
+    const target = nextEntries.find((entry) => entry.key === "source")!;
+    target.rawLines = serializeFrontmatterField("source", merged).map((line) => `${parsed.topIndent}${line}`);
+  } else {
+    nextEntries.push({
+      key: "source",
+      inlineValue: "",
+      value: [tag],
+      rawLines: serializeFrontmatterField("source", [tag]).map((line) => `${parsed.topIndent}${line}`),
+      trailingLines: []
+    });
+  }
+
+  const outLines: string[] = [split.lines[0]];
+  for (const line of parsed.leadingTrivia) outLines.push(line);
+  for (const entry of nextEntries) {
+    for (const line of entry.rawLines) outLines.push(line);
+    for (const line of entry.trailingLines) outLines.push(line);
+  }
+  outLines.push(split.lines[split.closingIndex]);
+  const rebuiltFrontmatter = outLines.join(nl);
+  const rest = content.slice(split.closingLineEnd);
+  return {
+    content: `${rebuiltFrontmatter}${split.closingLineEnding}${rest}`,
+    changed: true
+  };
+}

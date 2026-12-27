@@ -4,6 +4,7 @@ import { BOOK_STATUS_OPTIONS } from "../constants";
 import { ZHAIZHAI_VIEW_TYPE, type Book, type Excerpt, type ZhaiZhaiViewMode } from "../types";
 import { iconButton, iconTextButton, inlineIconSpan, section, text } from "../utils/dom";
 import { applyClassTokens } from "../utils/class-names";
+import { renderInsightCompact, renderInsightRich } from "../utils/insight-markdown";
 import {
   collectExcerptEditMoodOptions,
   ExcerptEditSessionStore,
@@ -2176,7 +2177,7 @@ export class ZhaiZhaiView extends ItemView {
 
     text(card, excerpt.quote ?? "", "zz-quote-text zz-quote-clamp");
     if (excerpt.insight) {
-      text(card, `✦ ${excerpt.insight}`, "zz-insight-line");
+      renderInsightCompact(card, excerpt.insight, { prefix: "✦ ", cls: "zz-insight-line zz-insight-clamp" });
     }
     if (options.showTagsRow && sourceBook) {
       const tags = normalizeTagLabels(excerpt.tags).slice(0, 3);
@@ -2672,7 +2673,11 @@ export class ZhaiZhaiView extends ItemView {
     metaLine.createSpan({ text: place });
     metaLine.createSpan({ text: excerpt.created ?? "" });
     if (excerpt.insight) {
-      text(card, `✦ ${excerpt.insight}`, "zz-insight-line");
+      renderInsightRich(card, excerpt.insight, {
+        prefix: "✦ ",
+        multiLineHeading: "感悟与批注",
+        cls: "zz-insight-line zz-insight-rich"
+      });
     }
   }
 

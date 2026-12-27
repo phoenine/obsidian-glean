@@ -5,16 +5,18 @@
  * 多候选同名必须人工确认；未命中且书名/作者可识别默认显式列入「将新建书籍」；
  * 绝不创建 Unknown 书、不静默新建、不采用 asset_id 当 book_key。
  */
-import type {
-  ImportBookCandidate,
-  ImportBookGroup,
-  ImportBookMapping,
-  ImportRawBook,
-  ImportSkippedBookRecord,
-  ImportSource,
-  ImportState,
-  MatchBook
+import {
+  importSourceBookTag,
+  type ImportBookCandidate,
+  type ImportBookGroup,
+  type ImportBookMapping,
+  type ImportRawBook,
+  type ImportSkippedBookRecord,
+  type ImportSource,
+  type ImportState,
+  type MatchBook
 } from "./import-types";
+import { findBookSourcesInLedger } from "./import-ledger";
 import {
   compareAuthors,
   matchTitleStrength,
@@ -55,6 +57,19 @@ export interface BuildBookGroupsParams {
   defaultStatus: string;
 }
 
+/**
+ * 该书目分组是否允许「记住跳过此书」写入账本：
+ * - 普通有书名书目允许；
+ * - 拥有独立稳定 sourceBookId 的孤儿书目（如 TauriView / Apple Books 残留标注文件）也允许，避免每次导入重复手动跳过；
+ * - 真正缺失元数据且无独立书目 ID 的未知桶不允许（防止误伤后续无关缺书名条目）。
+ */
+export function canRememberSkipBook(
+  group: Pick<ImportBookGroup, "isUnknownMeta" | "isOrphan" | "sourceBookId">
+): boolean {
+  if (!group.isUnknownMeta) return true;
+  return group.isOrphan === true && group.sourceBookId.trim().length > 0;
+}
+
 /** 账本中记住的跳过书目。 */
 export function findRememberedSkip(
   ledger: ImportState,
@@ -81,7 +96,35 @@ export function findValidMapping(
 }
 
 function sourceTagFor(source: ImportSource): string {
-  return source === "apple" ? "APPLE" : "Kindle";
+  return importSourceBookTag(source);
+}
+
+/** 检查来源列表是否已包含某来源标记（大小写不敏感）。 */
+export function hasSourceTag(existingSources: readonly string[] | undefined, sourceTag: string): boolean {
+  const target = sourceTag.trim().toLowerCase();
+  if (!target || !existingSources) return false;
+  return existingSources.some((entry) => entry.trim().toLowerCase() === target);
+}
+
+/** 汇总某现有书在 frontmatter source 与导入账本中已绑定的来源标记（去重）。 */
+export function computeExistingSourcesForBook(
+  book: Pick<MatchBook, "bookKey" | "source"> | undefined,
+  ledger: ImportState
+): string[] {
+  if (!book) return [];
+  const result: string[] = [];
+  const seen = new Set<string>();
+  const push = (raw: string) => {
+    const trimmed = raw.trim();
+    if (!trimmed) return;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    result.push(trimmed);
+  };
+  for (const tag of book.source ?? []) push(tag);
+  for (const src of findBookSourcesInLedger(ledger, book.bookKey)) push(sourceTagFor(src));
+  return result;
 }
 
 /** 唯一书名自动匹配时的轻量作者对比提示（不阻塞确认）。 */
@@ -159,12 +202,15 @@ export function buildImportBookGroups(params: BuildBookGroupsParams): ImportBook
     // 1. 账本映射优先（对孤儿/元数据缺失书目同样生效：人工匹配后下次自动映射）
     const mapped = findValidMapping(ledger, source, rawBook.sourceBookId, books);
     if (mapped) {
+      const existingSources = computeExistingSourcesForBook(mapped.book, ledger);
       groups.push({
         ...base,
         matchOrigin: "ledger",
         candidates: [toCandidate(mapped.book)],
         action: "existing",
         targetBookKey: mapped.book.bookKey,
+        existingSources,
+        appendSourceTag: !hasSourceTag(existingSources, sourceTag),
         authorHint: buildAuthorHintFor(rawBook.sourceAuthor, mapped.book.author)
       });
       continue;
@@ -193,7 +239,9 @@ export function buildImportBookGroups(params: BuildBookGroupsParams): ImportBook
         action: "pending",
         targetBookKey: "",
         conflictReason: rawBook.isOrphan
-          ? "BKLibrary 无对应书目（孤儿标注），不创建 Unknown 书"
+          ? (source === "tauriview"
+            ? "library.json 无对应书目（孤儿标注），不创建 Unknown 书"
+            : "BKLibrary 无对应书目（孤儿标注），不创建 Unknown 书")
           : "来源缺少有效书名（元数据缺失），不创建 Unknown 书"
       });
       continue;
@@ -202,12 +250,15 @@ export function buildImportBookGroups(params: BuildBookGroupsParams): ImportBook
     // 4. 首次候选匹配：仅强等价（strength >= 2）且唯一候选自动归属；弱匹配/多候选进入需要确认
     const { candidates, strength } = findBookCandidates(rawBook.sourceTitle, books);
     if (candidates.length === 1 && strength >= 2) {
+      const existingSources = computeExistingSourcesForBook(candidates[0], ledger);
       groups.push({
         ...base,
         matchOrigin: "unique",
         candidates: candidates.map(toCandidate),
         action: "existing",
         targetBookKey: candidates[0].bookKey,
+        existingSources,
+        appendSourceTag: !hasSourceTag(existingSources, sourceTag),
         authorHint: buildAuthorHintFor(rawBook.sourceAuthor, candidates[0].author)
       });
       continue;
@@ -244,6 +295,7 @@ export function toCandidate(book: MatchBook): ImportBookGroup["candidates"][numb
     bookKey: book.bookKey,
     name: book.name,
     author: book.author,
+    source: book.source,
     excerptCount: book.excerptCount,
     path: book.path
   };

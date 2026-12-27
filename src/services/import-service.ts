@@ -27,6 +27,16 @@ import {
   resolveDefaultAppleTempRoot,
   type AppleAccessFs
 } from "./apple-books-access";
+import {
+  createNodeTauriViewAccessFs,
+  inspectTauriViewStatus as inspectTauriViewStatusWith,
+  readTauriViewDirectory,
+  readTauriViewSelectedFiles,
+  resolveDefaultTauriViewDirs,
+  type SelectedTauriViewFile,
+  type TauriViewAccessFs,
+  type TauriViewAccessStatus
+} from "./tauriview-reader";
 import { ImportStateStore, type ImportStateStorageAdapter } from "./import-state-store";
 import { buildAppleErrorResult } from "../utils/apple-import";
 import {
@@ -37,8 +47,10 @@ import {
 import {
   buildImportBookGroups,
   canReuseCreatedBook,
+  computeExistingSourcesForBook,
   countPendingBooks,
   findBookCandidates,
+  hasSourceTag,
   newBookNameError,
   toCandidate
 } from "../utils/book-match";
@@ -71,24 +83,29 @@ import {
 } from "../utils/import-normalize";
 import {
   buildImportPreview,
-  buildInitialPerBookResults
+  buildInitialPerBookResults,
+  mergeInsightText,
+  mergeQuoteText
 } from "../utils/import-preview";
-import type {
-  ClassifiedImportItem,
-  ImportBookGroup,
-  ImportExecutionProgress,
-  ImportExecutionResult,
-  ImportFailedItem,
-  ImportIgnoredReason,
-  ImportItemRecord,
-  ImportLedgerSummary,
-  ImportParseResult,
-  ImportParsedItem,
-  ImportPerBookResult,
-  ImportPreview,
-  ImportSource,
-  ImportState,
-  MatchBook
+import {
+  importSourceBookTag,
+  type ClassifiedImportItem,
+  type ImportBookGroup,
+  type ImportExecutionProgress,
+  type ImportExecutionResult,
+  type ImportFailedItem,
+  type ImportIgnoredReason,
+  type ImportItemRecord,
+  type ImportLedgerSummary,
+  type ImportMergeDecision,
+  type ImportMergedItemResult,
+  type ImportParseResult,
+  type ImportParsedItem,
+  type ImportPerBookResult,
+  type ImportPreview,
+  type ImportSource,
+  type ImportState,
+  type MatchBook
 } from "../utils/import-types";
 import type { Book, ZhaiZhaiSettings } from "../types";
 
@@ -106,6 +123,9 @@ export interface ImportServiceOptions {
   appleAccessFs?: AppleAccessFs;
   isAppleBooksRunning?: () => Promise<boolean>;
   openAppleSettings?: () => Promise<void>;
+  /** TauriView 自动探测/目录读取的可注入依赖（测试用）。 */
+  tauriviewDirs?: readonly string[];
+  tauriviewAccessFs?: TauriViewAccessFs;
 }
 
 interface ResolvedBook {
@@ -118,12 +138,13 @@ interface ResolvedBook {
 interface RunExecutionParams {
   parseResult: ImportParseResult;
   groups: ImportBookGroup[];
+  mergeDecisions?: Readonly<Record<string, ImportMergeDecision>>;
   onProgress?: (progress: ImportExecutionProgress) => void;
   shouldCancel?: () => boolean;
 }
 
 function sourceTagFor(source: ImportSource): string {
-  return source === "apple" ? "APPLE" : "Kindle";
+  return importSourceBookTag(source);
 }
 
 function errorMessage(error: unknown): string {
@@ -155,6 +176,8 @@ export class ImportService {
   private appleTmpCopyDir: string;
   private isBooksRunningFn: () => Promise<boolean>;
   private openSettingsFn: () => Promise<void>;
+  private tauriviewFs: TauriViewAccessFs;
+  private tauriviewDirsOption?: readonly string[];
   private mutationChain: Promise<unknown> = Promise.resolve();
   private inPluginDeletePaths = new Set<string>();
 
@@ -174,6 +197,8 @@ export class ImportService {
     this.appleTmpCopyDir = options.appleTmpCopyDir ?? APPLE_TMP_COPY_DIR;
     this.isBooksRunningFn = options.isAppleBooksRunning ?? defaultIsAppleBooksRunning;
     this.openSettingsFn = options.openAppleSettings ?? (() => openApplePrivacySettings());
+    this.tauriviewFs = options.tauriviewAccessFs ?? createNodeTauriViewAccessFs();
+    this.tauriviewDirsOption = options.tauriviewDirs;
     if (options.store) {
       this.store = options.store;
     } else {
@@ -216,6 +241,54 @@ export class ImportService {
 
   isAppleImportSupported(): boolean {
     return this.platform.isDesktop && this.platform.isMacOS;
+  }
+
+  isTauriViewAutoSupported(): boolean {
+    return this.platform.isDesktop;
+  }
+
+  private getTauriViewCandidateDirs(): readonly string[] {
+    return this.tauriviewDirsOption ?? resolveDefaultTauriViewDirs();
+  }
+
+  async inspectTauriViewStatus(): Promise<TauriViewAccessStatus> {
+    await this.ensureInitialized();
+    return inspectTauriViewStatusWith({
+      fs: this.tauriviewFs,
+      candidateDirs: this.getTauriViewCandidateDirs(),
+      supported: this.isTauriViewAutoSupported()
+    });
+  }
+
+  async loadTauriViewAuto(): Promise<ImportParseResult> {
+    await this.ensureInitialized();
+    const status = await this.inspectTauriViewStatus();
+    if (!status.ready) {
+      return readTauriViewDirectory({
+        fs: this.tauriviewFs,
+        dirPath: status.resolvedDir,
+        now: this.nowFn()
+      });
+    }
+    return readTauriViewDirectory({
+      fs: this.tauriviewFs,
+      dirPath: status.resolvedDir,
+      now: this.nowFn()
+    });
+  }
+
+  async loadTauriViewDirectory(dirPath: string): Promise<ImportParseResult> {
+    await this.ensureInitialized();
+    return readTauriViewDirectory({
+      fs: this.tauriviewFs,
+      dirPath,
+      now: this.nowFn()
+    });
+  }
+
+  async loadTauriViewSelection(files: readonly SelectedTauriViewFile[]): Promise<ImportParseResult> {
+    await this.ensureInitialized();
+    return readTauriViewSelectedFiles(files, { now: this.nowFn() });
   }
 
   getLedgerState(): ImportState {
@@ -400,6 +473,7 @@ export class ImportService {
         bookKey: book.bookKey,
         name: book.name,
         author: book.author,
+        source: book.source,
         excerptCount: book.excerptCount,
         path: book.path
       }))
@@ -412,7 +486,8 @@ export class ImportService {
       bookKey: excerpt.bookKey,
       quote: excerpt.quote,
       insight: excerpt.insight,
-      book: excerpt.book
+      book: excerpt.book,
+      created: excerpt.created
     }));
   }
 
@@ -453,28 +528,42 @@ export class ImportService {
    * 从结果页/步骤条回退时重算预览：刷新账本对账与书架，同时保留用户已做的书目归属决定。
    * 不重建 groups（避免丢弃人工解决过的多候选/新建/跳过），仅在最新账本与书架状态下重算摘要。
    */
-  async refreshPreviewWithGroups(parseResult: ImportParseResult, groups: ImportBookGroup[]): Promise<ImportPreview> {
+  async refreshPreviewWithGroups(
+    parseResult: ImportParseResult,
+    groups: ImportBookGroup[],
+    mergeDecisions?: Readonly<Record<string, ImportMergeDecision>>
+  ): Promise<ImportPreview> {
     await this.ensureReady();
     await this.reconcileLedger();
     const { match } = this.listMatchBooks();
-    const bookKeys = new Set(match.map((book) => book.bookKey));
+    const bookByKey = new Map(match.map((book) => [book.bookKey, book]));
     const validated = groups.map((group) => {
       // 所有组都按最新书架重建候选，避免共享候选列表残留已删除书
       const freshCandidates = findBookCandidates(group.sourceTitle, match).candidates.map(toCandidate);
       if (group.action === "existing" && group.targetBookKey) {
-        if (!bookKeys.has(group.targetBookKey)) {
+        const targetBook = bookByKey.get(group.targetBookKey);
+        if (!targetBook) {
           return {
             ...group,
             action: "pending" as const,
             targetBookKey: "",
+            existingSources: [],
+            appendSourceTag: false,
             candidates: freshCandidates,
             conflictReason: "原匹配书籍已不存在，请重新选择归属",
             authorHint: undefined
           };
         }
-        return { ...group, candidates: freshCandidates };
+        const existingSources = computeExistingSourcesForBook(targetBook, this.state);
+        const tag = sourceTagFor(group.source);
+        return {
+          ...group,
+          candidates: freshCandidates,
+          existingSources,
+          appendSourceTag: group.appendSourceTag ?? !hasSourceTag(existingSources, tag)
+        };
       }
-      if (group.action === "new" && group.createdBookKey && (!bookKeys.has(group.createdBookKey) || !canReuseCreatedBook(group))) {
+      if (group.action === "new" && group.createdBookKey && (!bookByKey.has(group.createdBookKey) || !canReuseCreatedBook(group))) {
         const copy = { ...group, candidates: freshCandidates };
         delete copy.createdBookKey;
         delete copy.createdBookName;
@@ -483,11 +572,15 @@ export class ImportService {
       }
       return { ...group, candidates: freshCandidates };
     });
-    return this.buildPreviewWithGroups(parseResult, validated);
+    return this.buildPreviewWithGroups(parseResult, validated, mergeDecisions);
   }
 
-  /** 用户调整书目匹配/新建书草稿/记住跳过后，同步重算预览与 5 桶统计。 */
-  buildPreviewWithGroups(parseResult: ImportParseResult, groups: ImportBookGroup[]): ImportPreview {
+  /** 用户调整书目匹配/新建书草稿/记住跳过/合并决定后，同步重算预览与统计。 */
+  buildPreviewWithGroups(
+    parseResult: ImportParseResult,
+    groups: ImportBookGroup[],
+    mergeDecisions?: Readonly<Record<string, ImportMergeDecision>>
+  ): ImportPreview {
     if (this.loadError) throw new Error(this.loadError);
     const { match } = this.listMatchBooks();
     return buildImportPreview({
@@ -497,7 +590,8 @@ export class ImportService {
       books: match,
       existingExcerpts: this.existingExcerpts(),
       existingPaths: this.app.vault.getFiles().map((file) => normalizePath(file.path)),
-      excerptsFolder: normalizePath(this.getSettings().excerptsFolder)
+      excerptsFolder: normalizePath(this.getSettings().excerptsFolder),
+      mergeDecisions
     });
   }
 
@@ -516,18 +610,22 @@ export class ImportService {
         books: match,
         existingExcerpts: this.existingExcerpts(),
         existingPaths: this.app.vault.getFiles().map((file) => normalizePath(file.path)),
-        excerptsFolder: normalizePath(this.getSettings().excerptsFolder)
+        excerptsFolder: normalizePath(this.getSettings().excerptsFolder),
+        mergeDecisions: params.mergeDecisions
       });
       const pending = countPendingBooks(params.groups, match);
       if (pending > 0) {
         throw new Error(`还有 ${pending} 本书目待确认匹配，请先在「书目匹配确认」完成归属后再开始导入。`);
+      }
+      if (preview.summary.undecidedMergeCount > 0) {
+        throw new Error(`还有 ${preview.summary.undecidedMergeCount} 条跨源重叠未确认是否合并，请先在数据预览完成确认。`);
       }
       this.validateGroupsForExecution(params.groups, full);
 
       let draft = cloneImportState(this.state);
       draft = applyGroupPersistence(draft, params.groups, nowIso);
 
-      // 基线匹配已有卡片：写入账本 active（不重复建卡）
+      // 基线匹配已有卡片（含跨源重叠选择跳过的条目）：写入账本 active（不重复建卡）
       const bookFullByKey = new Map(full.map((book) => [book.bookKey, book]));
       for (const entry of preview.classified) {
         if (entry.bucket !== "imported" || !entry.baselineNew || !entry.baselinePath || !entry.group) continue;
@@ -555,7 +653,22 @@ export class ImportService {
         });
       }
 
+      // 跨源映射到现有书且勾选追加来源标记：安全追加到书籍 frontmatter 的 source 数组
+      for (const group of params.groups) {
+        if (group.action !== "existing" || !group.targetBookKey || !group.appendSourceTag) continue;
+        const targetBook = bookFullByKey.get(group.targetBookKey);
+        if (!targetBook?.file) continue;
+        try {
+          await this.books.appendBookSource(targetBook.file, sourceTagFor(group.source));
+        } catch {
+          // 追加来源标记失败不阻断核心摘抄导入与账本写入
+        }
+      }
+
       const perBook = buildInitialPerBookResults(params.groups, match, preview.classified);
+      const mergeEntries = preview.classified.filter(
+        (entry) => entry.bucket === "merge" && entry.mergeDecision?.action === "merge" && Boolean(entry.overlap)
+      );
       const queue = preview.classified
         .filter((entry) => entry.bucket === "new")
         .map((entry) => entry.item);
@@ -563,6 +676,7 @@ export class ImportService {
       const result = await this.runQueue({
         draft,
         preview,
+        mergeEntries,
         queue,
         groups: params.groups,
         perBook,
@@ -625,6 +739,9 @@ export class ImportService {
         classified: [],
         summary: {
           newCount: queue.length,
+          mergeCount: 0,
+          undecidedMergeCount: 0,
+          conflictCount: 0,
           importedCount: params.result.skippedImported,
           ignoredCount: params.result.skippedIgnored,
           skippedCount: params.result.skippedInvalid,
@@ -636,6 +753,7 @@ export class ImportService {
       const result = await this.runQueue({
         draft,
         preview: previewStub,
+        mergeEntries: [],
         queue,
         groups,
         perBook,
@@ -691,6 +809,7 @@ export class ImportService {
   private async runQueue(input: {
     draft: ImportState;
     preview: ImportPreview;
+    mergeEntries: ClassifiedImportItem[];
     queue: ImportParsedItem[];
     groups: ImportBookGroup[];
     perBook: ImportPerBookResult[];
@@ -720,9 +839,12 @@ export class ImportService {
     }
     const groupByBookId = new Map(input.groups.map((group) => [group.sourceBookId, group]));
     const previewPaths = input.preview.plannedPaths ?? {};
-    const total = input.queue.length;
+    const mergeTotal = input.mergeEntries.length;
+    const total = mergeTotal + input.queue.length;
     let cursor = 0;
     let createdCount = input.baseResult?.createdCount ?? 0;
+    let mergedCount = input.baseResult?.mergedCount ?? 0;
+    const mergedItems: ImportMergedItemResult[] = [...(input.baseResult?.mergedItems ?? [])];
     let createdBooksCount = input.baseResult?.createdBooksCount ?? 0;
     const failedItems: ImportFailedItem[] = [];
     const recentLogs: { ok: boolean; text: string }[] = [];
@@ -754,13 +876,90 @@ export class ImportService {
       });
     };
 
-    while (cursor < total) {
+    // 第一阶段：执行跨源合并更新（非破坏性合并 insight / 可选扩展 quote，并将来源 ID 绑定到现有卡片）
+    for (const entry of input.mergeEntries) {
       if (input.shouldCancel?.()) {
         wasCancelled = true;
         remainingOnCancel = total - cursor;
         break;
       }
-      const item = input.queue[cursor];
+      const item = entry.item;
+      const overlap = entry.overlap!;
+      const group = entry.group ?? groupByBookId.get(item.sourceBookId);
+      const row = input.perBook.find((r) => r.sourceBookId === item.sourceBookId);
+      const bookName = row?.title ?? group?.sourceTitle ?? item.sourceBookTitle;
+      emit(`正在合并《${bookName}》· ${overlap.cardPath}`);
+      try {
+        const cardFile = this.app.vault.getAbstractFileByPath(overlap.cardPath);
+        if (!(cardFile instanceof TFile)) {
+          throw new Error(`目标摘抄卡片不存在：${overlap.cardPath}`);
+        }
+        const liveSnapshot = await this.excerpts.readExcerptEditSnapshot(cardFile);
+        const nextInsight = mergeInsightText(liveSnapshot.insight, item.insight, item.source, item.createdText);
+        const nextQuote = mergeQuoteText(liveSnapshot.quote, item.quote, Boolean(entry.mergeDecision?.updateQuote));
+        const updates: { quote?: string; insight?: string } = {};
+        const updatedInsight = nextInsight !== liveSnapshot.insight;
+        const updatedQuote = nextQuote !== undefined && nextQuote !== liveSnapshot.quote;
+        if (updatedInsight) updates.insight = nextInsight;
+        if (updatedQuote) updates.quote = nextQuote;
+        if (updatedInsight || updatedQuote) {
+          await this.excerpts.updateExcerptFields(cardFile, updates);
+        }
+        const targetBookKey = overlap.bookKey || group?.targetBookKey || "";
+        draft = recordActiveItem(draft, {
+          sourceId: item.sourceId,
+          sourceHash: item.sourceHash,
+          bookKey: targetBookKey,
+          bookName,
+          cardPath: normalizePath(cardFile.path),
+          importedAt: input.nowIso,
+          status: "active",
+          source: item.source,
+          sourceBookId: item.sourceBookId,
+          quotePreview: summarizeQuote(nextQuote ?? liveSnapshot.quote ?? item.quote),
+          sourceDate: item.createdText,
+          extra: item.extra,
+          unstableId: item.unstableId,
+          merged: true
+        });
+        mergedCount += 1;
+        if (row) row.merged = (row.merged ?? 0) + 1;
+        mergedItems.push({
+          sourceId: item.sourceId,
+          bookName,
+          cardPath: normalizePath(cardFile.path),
+          existingSources: overlap.existingSources,
+          updatedQuote,
+          updatedInsight
+        });
+        recentLogs.push({ ok: true, text: `已合并《${bookName}》· ${cardFile.path}` });
+        if (recentLogs.length > 3) recentLogs.shift();
+        cursor += 1;
+        emit(`已合并《${bookName}》· ${cardFile.path}`);
+      } catch (error) {
+        const message = errorMessage(error);
+        if (group) {
+          failedItems.push({ item, group, fileHint: overlap.cardPath, error: message });
+        }
+        if (row) row.failed += 1;
+        recentLogs.push({ ok: false, text: `合并失败《${bookName}》· ${message}` });
+        if (recentLogs.length > 3) recentLogs.shift();
+        cursor += 1;
+        emit(`合并失败《${bookName}》· ${message}`);
+      }
+      if (input.onProgress) await delayTick();
+    }
+
+    // 第二阶段：创建新摘抄卡片
+    let queueIndex = 0;
+    while (!wasCancelled && queueIndex < input.queue.length) {
+      if (input.shouldCancel?.()) {
+        wasCancelled = true;
+        remainingOnCancel = total - cursor;
+        break;
+      }
+      const item = input.queue[queueIndex];
+      queueIndex += 1;
       const group = groupByBookId.get(item.sourceBookId);
       if (!group) {
         failedItems.push({
@@ -859,8 +1058,8 @@ export class ImportService {
     }
 
     // 重试过程中取消：未处理的失败项原样保留在失败列表中，便于继续重试
-    if (wasCancelled && input.originalFailedEntries && cursor < total) {
-      for (const entry of input.originalFailedEntries.slice(cursor)) {
+    if (wasCancelled && input.originalFailedEntries && queueIndex < input.queue.length) {
+      for (const entry of input.originalFailedEntries.slice(queueIndex)) {
         failedItems.push({ ...entry });
       }
     }
@@ -882,6 +1081,7 @@ export class ImportService {
     if (input.baseResult) {
       draft = updateRunRecord(draft, runId, {
         createdCount,
+        mergedCount: mergedCount > 0 ? mergedCount : undefined,
         createdBooks: createdBooksCount,
         failedCount: failedItems.length
       });
@@ -892,6 +1092,7 @@ export class ImportService {
         source: input.source,
         fileLabel: input.fileName,
         createdCount,
+        mergedCount: mergedCount > 0 ? mergedCount : undefined,
         createdBooks: createdBooksCount,
         skippedImported,
         skippedIgnored,
@@ -906,6 +1107,8 @@ export class ImportService {
       fileName: input.fileName,
       wasCancelled: wasCancelled || (input.baseResult?.wasCancelled ?? false),
       createdCount,
+      mergedCount,
+      mergedItems,
       createdBooksCount,
       skippedImported,
       skippedIgnored,

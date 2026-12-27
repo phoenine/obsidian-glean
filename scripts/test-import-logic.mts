@@ -79,13 +79,20 @@ import {
   buildMatchingBookBuckets,
   buildPreviewBookSections,
   buildImportPreview,
+  computeQuoteDiffParts,
   defaultExpandedPreviewBookIds,
   evaluateImportConfirmation,
   evaluateMatchingNextGate,
+  extractWikilinkTitle,
   findBaselineMatches,
+  mergeInsightText,
+  mergeQuoteText,
   planImportFileNames,
   sortPerBookResultsForDisplay
 } from "../src/utils/import-preview.ts";
+import { parseTauriViewDataset } from "../src/utils/tauriview-import.ts";
+import { appendFrontmatterSource } from "../src/utils/frontmatter.ts";
+import { formatInsightPreviewText } from "../src/utils/insight-markdown.ts";
 import {
   APPLE_PRIVACY_SETTINGS_URL,
   APPLE_TMP_COPY_DIR,
@@ -1624,6 +1631,176 @@ console.log("Apple Books 读取重设计：手动命令 / 错误分类 / 副本�
   check("quick_check 失败且 Books 运行中 → books-running", classifyAppleQuickCheckFailure("*** in database main *** malformed", true) === "books-running");
   check("quick_check 失败且 Books 未运行 → corrupt", classifyAppleQuickCheckFailure("*** in database main *** malformed", false) === "corrupt");
   check("quick_check unable to open → permission（优先于 Books 运行）", classifyAppleQuickCheckFailure("unable to open database file", true) === "permission");
+}
+
+/* =====================================================================
+   TauriView 解析、跨源合并与多源墓碑（纯逻辑）
+   ===================================================================== */
+console.log("TauriView 解析、跨源合并与多源墓碑");
+{
+  const tvNow = new Date(2026, 11, 26, 22, 0, 0);
+  const libJson = JSON.stringify({
+    version: 1,
+    books: [
+      { id: "b1", title: "认知觉醒", author: "周岭", kind: "epub", addedAt: 1760000000000 },
+      { id: "b2", title: "PDF示例", author: "作者", kind: "pdf", addedAt: 1760000000000 }
+    ],
+    progress: {}
+  });
+  const annB1 = JSON.stringify([
+    {
+      id: "h1",
+      cfi: "epubcfi(/6/6!/4/2/1:0)",
+      text: "真正的觉醒是一种发自内心的渴望。",
+      note: "**重点**\n- 保持耐心\n- 长期复利",
+      chapter: "第1章 › 耐心",
+      percent: 0.12,
+      color: "1",
+      fav: true,
+      createdAt: new Date(2026, 11, 20, 10, 15, 30).getTime()
+    },
+    {
+      id: "h-empty",
+      cfi: "epubcfi(/6/6!/4/2/2:0)",
+      text: "   ",
+      note: "",
+      createdAt: new Date(2026, 11, 20, 10, 16, 0).getTime()
+    },
+    {
+      cfi: "epubcfi(/6/6!/4/2/3:0)",
+      text: "无 ID 高亮回退哈希测试",
+      note: "",
+      createdAt: 0
+    }
+  ]);
+  const annOrphan = JSON.stringify([
+    { id: "ho1", text: "孤儿书目划线内容", note: "", createdAt: new Date(2026, 11, 21, 9, 0, 0).getTime() }
+  ]);
+
+  const tvParsed = parseTauriViewDataset(
+    {
+      fileName: "TauriView (books)",
+      libraryJsonText: libJson,
+      annotationFiles: { b1: annB1, "missing-book": annOrphan },
+      bookmarkCount: 4
+    },
+    { now: tvNow }
+  );
+  check("TauriView 校验通过无 validationError", tvParsed.validationError === null);
+  eq("TauriView 解析出 2 本书（含 1 孤儿）", tvParsed.books.length, 2);
+  eq("TauriView 解析出 3 条有效高亮", tvParsed.items.length, 3);
+  check("TauriView 稳定 ID 与 extra 字段正确", tvParsed.items.some(
+    (item) => item.sourceId === "tauriview:highlight:b1:h1"
+      && item.sourceBookId === "tauriview:book:b1"
+      && item.extra.fav === true
+      && item.extra.chapter === "第1章 › 耐心"
+  ));
+  check("TauriView 缺失 id 标记 unstableId 且缺失时间标记 dateFallback", tvParsed.items.some(
+    (item) => item.unstableId === true && item.dateFallback === true
+  ));
+  check("TauriView 孤儿标注标记 isOrphan", tvParsed.books.some((book) => book.isOrphan === true && book.isUnknownMeta === true));
+  eq("TauriView 透明跳过书签 4 + 空内容 1 = 5", tvParsed.summary.skippedCount, 5);
+
+  const missingLib = parseTauriViewDataset({ fileName: "empty", libraryJsonText: null, annotationFiles: {} });
+  check("TauriView 缺少 library.json 返回可读错误", Boolean(missingLib.validationError && missingLib.validationError.includes("library.json")));
+
+  check("extractWikilinkTitle 兼容历史 [[Books/《思考，快与慢》]]", extractWikilinkTitle("[[Books/《思考，快与慢》]]") === normalizeTitleBase("思考，快与慢"));
+
+  // frontmatter source 追加
+  const bookMd = "---\nstart: 2024/01/01\nbook_key: K1\nname: 认知觉醒\nsource:\n  - APPLE\nstatus: 在读\n---\n\n## 读书卡片\n";
+  const appended = appendFrontmatterSource(bookMd, "TauriView");
+  check("appendFrontmatterSource 追加新来源并保留正文", appended.changed && appended.content.includes("- APPLE\n  - TauriView") && appended.content.includes("## 读书卡片"));
+  const appendedAgain = appendFrontmatterSource(appended.content, "tauriview");
+  check("appendFrontmatterSource 大小写不敏感去重", !appendedAgain.changed);
+
+  // 批注与原文合并
+  eq("mergeInsightText 空旧值直接填入", mergeInsightText("", "新批注", "tauriview", "2026/12/20"), "新批注");
+  eq("mergeInsightText 新批注包含旧批注直接升级", mergeInsightText("旧批注", "旧批注\n补充解释", "tauriview", "2026/12/20"), "旧批注\n补充解释");
+  check("mergeInsightText 双端不同时用分隔线追加", mergeInsightText("Apple 想法", "TauriView AI 解释", "tauriview", "2026/12/20").includes("---\n[来自 TauriView · 2026/12/20]\nTauriView AI 解释"));
+  eq("mergeQuoteText 勾选扩展原文", mergeQuoteText("短句", "短句加后缀", true), "短句加后缀");
+  eq("mergeQuoteText 未勾选不改原文", mergeQuoteText("短句", "短句加后缀", false), undefined);
+  const diff = computeQuoteDiffParts("深度学习不是读更多的书。", "深度学习不是读更多的书。而是把新旧知识缝合起来。");
+  check("computeQuoteDiffParts 识别共有段与新增后缀", diff?.shared === "深度学习不是读更多的书。" && diff?.suffix === "而是把新旧知识缝合起来。");
+
+  // 跨源重叠分类与确认门禁
+  const crossShelf = [{ bookKey: "COGKEY", name: "认知觉醒", author: ["周岭"], source: ["APPLE"] }];
+  const crossExcerpts = [
+    { path: "读书卡片/same-no-note.md", bookKey: "COGKEY", quote: "元认知的起点是察觉情绪。", insight: "" },
+    { path: "读书卡片/same-add-note.md", bookKey: "COGKEY", quote: "真正的觉醒是一种发自内心的渴望。", insight: "" },
+    { path: "读书卡片/fuzzy-card.md", bookKey: "COGKEY", quote: "深度学习不是读更多的书，而是把新知识与旧经验缝合起来。", insight: "原感悟" }
+  ];
+  const crossParse = parseTauriViewDataset({
+    fileName: "TauriView",
+    libraryJsonText: JSON.stringify({ version: 1, books: [{ id: "b1", title: "认知觉醒", author: "周岭", kind: "epub" }] }),
+    annotationFiles: {
+      b1: JSON.stringify([
+        { id: "x1", text: "元认知的起点是察觉情绪。", note: "", createdAt: new Date(2026, 11, 20, 8, 0, 0).getTime() },
+        { id: "x2", text: "真正的觉醒是一种发自内心的渴望。", note: "新 AI 批注", createdAt: new Date(2026, 11, 20, 8, 1, 0).getTime() },
+        { id: "x3", text: "深度学习不是读更多的书，而是把新知识与旧经验缝合起来。只有内化才真正属于你。", note: "新感悟", createdAt: new Date(2026, 11, 20, 8, 2, 0).getTime() }
+      ])
+    }
+  }, { now: tvNow });
+  const crossGroups = buildImportBookGroups({
+    source: "tauriview",
+    rawBooks: crossParse.books,
+    books: crossShelf,
+    ledger: emptyImportState(),
+    defaultStatus: "在读"
+  });
+  check("跨源匹配现有书带 existingSources 与默认 appendSourceTag=true", crossGroups[0]?.action === "existing" && crossGroups[0]?.existingSources?.includes("APPLE") && crossGroups[0]?.appendSourceTag === true);
+  const crossPreview = buildImportPreview({
+    parseResult: crossParse,
+    groups: crossGroups,
+    ledger: emptyImportState(),
+    books: crossShelf,
+    existingExcerpts: crossExcerpts,
+    existingPaths: crossExcerpts.map((e) => e.path),
+    excerptsFolder: "读书卡片"
+  });
+  eq("跨源预览：1 条完全相同自动跳过，2 条待确认合并", [crossPreview.summary.importedCount, crossPreview.summary.undecidedMergeCount, crossPreview.summary.mergeCount], [1, 2, 0]);
+  const blockedGate = evaluateImportConfirmation({
+    summary: crossPreview.summary,
+    classified: crossPreview.classified,
+    groups: crossPreview.groups,
+    ledger: emptyImportState(),
+    books: crossShelf
+  });
+  check("有未决断跨源重叠时确认门禁阻断", !blockedGate.allowed && blockedGate.undecidedMergeCount === 2);
+
+  // 多源卡片删除同步墓碑
+  let multiLedger = emptyImportState();
+  multiLedger = recordActiveItem(multiLedger, { ...baseRecord, sourceId: "apple:annotation:u1", source: "apple", cardPath: "读书卡片/merged.md" });
+  multiLedger = recordActiveItem(multiLedger, { ...baseRecord, sourceId: "tauriview:highlight:b1:x2", source: "tauriview", cardPath: "读书卡片/merged.md", merged: true });
+  const deletedMulti = applyCardDeleted(multiLedger, "读书卡片/merged.md", "glean-delete", "2026-12-26T14:00:00.000Z");
+  check("删除已合并卡片时双源 ID 同步转入墓碑", deletedMulti.changed && Object.keys(deletedMulti.state.items).length === 0 && deletedMulti.state.ignored.length === 2);
+  check("formatInsightPreviewText 剥离 Markdown 符号保留可读文本", formatInsightPreviewText("**重点**\n- 第一条\n---\n`code`") === "重点\n• 第一条\ncode");
+
+  // 孤儿书目（拥有独立 sourceBookId）允许勾选「记住跳过此书」并持久化，下次自动跳过
+  const tvOrphanGroups = buildImportBookGroups({
+    source: "tauriview",
+    rawBooks: tvParsed.books,
+    books: crossShelf,
+    ledger: emptyImportState(),
+    defaultStatus: "在读"
+  });
+  const tvOrphan = tvOrphanGroups.find((g) => g.isOrphan)!;
+  const skippedOrphanGroup = { ...tvOrphan, action: "skip" as const, rememberSkip: true };
+  const orphanPersisted = applyGroupPersistence(emptyImportState(), [skippedOrphanGroup], "2026-12-27T11:30:00.000Z");
+  check(
+    "孤儿书目显式勾选记住跳过可写入 skippedBooks",
+    orphanPersisted.skippedBooks.some((entry) => entry.source === "tauriview" && entry.sourceBookId === tvOrphan.sourceBookId)
+  );
+  const tvOrphanRepeat = buildImportBookGroups({
+    source: "tauriview",
+    rawBooks: tvParsed.books,
+    books: crossShelf,
+    ledger: orphanPersisted,
+    defaultStatus: "在读"
+  }).find((g) => g.sourceBookId === tvOrphan.sourceBookId);
+  check(
+    "孤儿书目记住跳过后再次导入自动归入 remembered-skip",
+    tvOrphanRepeat?.action === "skip" && tvOrphanRepeat?.matchOrigin === "remembered-skip" && tvOrphanRepeat?.rememberSkip === true
+  );
 }
 
 /* =====================================================================

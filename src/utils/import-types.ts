@@ -1,10 +1,24 @@
 /**
- * P3 高亮导入（Kindle / Apple Books）共享类型：
- * 解析结果、书目匹配分组、导入账本与预览/执行摘要。
+ * P3 高亮导入（Kindle / Apple Books / TauriView）共享类型：
+ * 解析结果、书目匹配分组、跨源重叠合并、导入账本与预览/执行摘要。
  * 纯数据定义，不依赖 Obsidian。
  */
 
-export type ImportSource = "kindle" | "apple";
+export type ImportSource = "kindle" | "apple" | "tauriview";
+
+/** 来源的中文展示名（用于向导、徽章、账本与导入历史）。 */
+export function importSourceLabel(source: ImportSource): string {
+  if (source === "apple") return "Apple Books";
+  if (source === "tauriview") return "TauriView";
+  return "Kindle";
+}
+
+/** 写入书籍 frontmatter `source` 属性的来源标记。 */
+export function importSourceBookTag(source: ImportSource): string {
+  if (source === "apple") return "APPLE";
+  if (source === "tauriview") return "TauriView";
+  return "Kindle";
+}
 
 export type ImportCheckStatus = "ok" | "warn" | "error";
 
@@ -93,6 +107,7 @@ export interface MatchBook {
   bookKey: string;
   name: string;
   author: string[];
+  source?: string[];
   excerptCount?: number;
   path?: string;
 }
@@ -101,6 +116,7 @@ export interface ImportBookCandidate {
   bookKey: string;
   name: string;
   author: string[];
+  source?: string[];
   excerptCount?: number;
   path?: string;
 }
@@ -138,6 +154,10 @@ export interface ImportBookGroup {
   conflictReason?: string;
   /** 唯一书名自动匹配时对作者写法差异/缺失的轻量提示（不阻塞确认）。 */
   authorHint?: string;
+  /** 目标现有书已有的来源标记（书架 source 属性 + 账本已绑定来源，用于展示跨源同书映射）。 */
+  existingSources?: string[];
+  /** 匹配现有书时，是否将本次来源标记追加到书籍 frontmatter 的 source 列表（默认勾选，不覆盖旧来源）。 */
+  appendSourceTag?: boolean;
   newBookDraft: ImportNewBookDraft;
   /** 批量执行/重试期间记录已创建或复用的新书，避免重复建书。 */
   createdBookKey?: string;
@@ -174,6 +194,7 @@ export interface ImportItemRecord {
   extra?: ImportItemExtra;
   unstableId?: boolean;
   baseline?: boolean;
+  merged?: boolean;
 }
 
 export type ImportIgnoredReason = "glean-delete" | "vault-delete" | "manual-skip";
@@ -205,6 +226,7 @@ export interface ImportRunRecord {
   source: ImportSource;
   fileLabel: string;
   createdCount: number;
+  mergedCount?: number;
   createdBooks: number;
   skippedImported: number;
   skippedIgnored: number;
@@ -222,21 +244,55 @@ export interface ImportState {
   runs: ImportRunRecord[];
 }
 
-/* ============================ 预览/执行 ============================ */
+/* ============================ 预览/合并/执行 ============================ */
+
+export type ImportMergeDecisionAction = "merge" | "skip" | "new" | "undecided";
+
+export interface ImportMergeDecision {
+  action: ImportMergeDecisionAction;
+  /** 局部重叠（原文长度不同）时是否同步扩展原文为更完整片段。 */
+  updateQuote?: boolean;
+}
+
+export type ImportOverlapKind =
+  | "same-quote-new-note"
+  | "same-quote-both-notes"
+  | "fuzzy-quote";
+
+export interface ImportOverlapCandidate {
+  kind: ImportOverlapKind;
+  /** 0-100 整数相似度。 */
+  similarity: number;
+  cardPath: string;
+  bookKey?: string;
+  existingQuote: string;
+  existingInsight: string;
+  existingDate?: string;
+  /** 账本中已绑定到该卡片的来源列表（无账本记录时为空数组）。 */
+  existingSources: ImportSource[];
+  /** 新原文是否比现有原文更完整（用于局部重叠的扩展选项默认提示）。 */
+  incomingQuoteMoreComplete: boolean;
+  recommended: "merge" | "skip";
+}
 
 export interface ClassifiedImportItem {
   item: ImportParsedItem;
   group?: ImportBookGroup;
-  bucket: "new" | "imported" | "ignored" | "skipped";
+  bucket: "new" | "merge" | "imported" | "ignored" | "skipped";
   label: string;
   ignored?: ImportIgnoredRecord;
   baselinePath?: string;
   baselineBookKey?: string;
   baselineNew?: boolean;
+  overlap?: ImportOverlapCandidate;
+  mergeDecision?: ImportMergeDecision;
 }
 
 export interface ImportPreviewSummary {
   newCount: number;
+  mergeCount: number;
+  undecidedMergeCount: number;
+  conflictCount: number;
   importedCount: number;
   ignoredCount: number;
   skippedCount: number;
@@ -260,6 +316,15 @@ export interface ImportFailedItem {
   error: string;
 }
 
+export interface ImportMergedItemResult {
+  sourceId: string;
+  bookName: string;
+  cardPath: string;
+  existingSources: ImportSource[];
+  updatedQuote: boolean;
+  updatedInsight: boolean;
+}
+
 export interface ImportPerBookResult {
   sourceBookId: string;
   title: string;
@@ -268,6 +333,7 @@ export interface ImportPerBookResult {
   isNewBook: boolean;
   isSkippedBook: boolean;
   created: number;
+  merged?: number;
   skippedImported: number;
   skippedIgnored: number;
   skippedInvalid: number;
@@ -279,6 +345,8 @@ export interface ImportExecutionResult {
   fileName: string;
   wasCancelled: boolean;
   createdCount: number;
+  mergedCount: number;
+  mergedItems: ImportMergedItemResult[];
   createdBooksCount: number;
   skippedImported: number;
   skippedIgnored: number;

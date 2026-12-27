@@ -26,6 +26,7 @@ import {
   openApplePrivacySettings,
   type AppleAccessFs
 } from "../src/services/apple-books-access.ts";
+import type { TauriViewAccessFs } from "../src/services/tauriview-reader.ts";
 import { buildAppleAnnotationQuery, buildAppleLibraryQuery } from "../src/utils/apple-import.ts";
 import { formatFilenameTimestampLocal, matchTitleStrength } from "../src/utils/import-normalize.ts";
 import { kindleBookId } from "../src/utils/kindle-import.ts";
@@ -2888,6 +2889,175 @@ console.log("六轮复核回归：卷上/册上/1-2/上中下 待确认拦截与
       && matchTitleStrength("长篇连载（第一〇一卷）", "长篇连载（第101卷）") === 2
       && matchTitleStrength("纳瓦尔宝典：财富与幸福指南", "纳瓦尔宝典") === 2
   );
+}
+
+/* =====================================================================
+   TauriView 本地书库导入与跨源同书合并管线集成测试
+   ===================================================================== */
+console.log("TauriView 本地导入与跨源同书合并管线（探测 / 合并 / source 追加 / 双源删除不复活）");
+{
+  const tvDir = "/mock-appdata/com.tauriview.reader/books";
+  const tvFiles: Record<string, string> = {
+    [`${tvDir}/library.json`]: JSON.stringify({
+      version: 1,
+      books: [
+        { id: "tv-b1", title: "认知觉醒", author: "周岭", kind: "epub", addedAt: 1760000000000 }
+      ],
+      progress: {}
+    }),
+    [`${tvDir}/tv-b1.annotations.json`]: JSON.stringify([
+      {
+        id: "tv-h-same",
+        text: "元认知的起点是察觉自己的念头。",
+        note: "",
+        createdAt: new Date(2026, 11, 20, 10, 0, 0).getTime()
+      },
+      {
+        id: "tv-h-note",
+        text: "真正的觉醒是一种发自内心的渴望。",
+        note: "AI 理解：\n- **核心**：对抗避难趋易",
+        chapter: "第1章 › 耐心",
+        fav: true,
+        createdAt: new Date(2026, 11, 20, 10, 5, 0).getTime()
+      },
+      {
+        id: "tv-h-fuzzy",
+        text: "深度学习不是读更多的书，而是把新知识与旧经验缝合起来。只有内化才真正属于你。",
+        note: "TauriView 补充感悟",
+        createdAt: new Date(2026, 11, 20, 10, 10, 0).getTime()
+      },
+      {
+        id: "tv-h-new",
+        text: "清晰力是把目标拆解到当下可执行的颗粒度。",
+        note: "拆到 20 分钟以内",
+        createdAt: new Date(2026, 11, 20, 10, 15, 0).getTime()
+      }
+    ]),
+    [`${tvDir}/tv-b1.bookmarks.json`]: JSON.stringify([{ id: "bm1", cfi: "epubcfi(/6/2)", percent: 0.1, createdAt: 1760000000000 }])
+  };
+  const normKey = (p: string) => p.replace(/\\/g, "/");
+  const mockTvFs: TauriViewAccessFs = {
+    async exists(targetPath: string) {
+      const k = normKey(targetPath);
+      return k === tvDir || Object.keys(tvFiles).some((f) => normKey(f) === k);
+    },
+    async readdir(dirPath: string) {
+      const k = normKey(dirPath);
+      if (k !== tvDir) throw new Error("ENOENT");
+      return ["library.json", "tv-b1.annotations.json", "tv-b1.bookmarks.json"];
+    },
+    async readTextFile(filePath: string) {
+      const k = normKey(filePath);
+      const hit = Object.entries(tvFiles).find(([f]) => normKey(f) === k);
+      if (!hit) throw new Error(`ENOENT: ${filePath}`);
+      return hit[1];
+    },
+    async statMtimeMs() {
+      return new Date(2026, 11, 26, 21, 0, 0).getTime();
+    }
+  };
+
+  const env = makeEnv(
+    {
+      "Books/《认知觉醒》.md": bookNote({ name: "认知觉醒", key: "COGKEY", author: "周岭", source: "APPLE" }),
+      "读书卡片/apple-same.md": excerptNote({ bookKey: "COGKEY", quote: "元认知的起点是察觉自己的念头。", book: "认知觉醒", insight: "" }),
+      "读书卡片/apple-note.md": `${excerptNote({ bookKey: "COGKEY", quote: "真正的觉醒是一种发自内心的渴望。", book: "认知觉醒", insight: "" })}\n## 思考卡片\n\n> [!note] Topic\n> 觉醒\n`,
+      "读书卡片/apple-fuzzy.md": excerptNote({ bookKey: "COGKEY", quote: "深度学习不是读更多的书，而是把新知识与旧经验缝合起来。", book: "认知觉醒", insight: "Apple 原感悟" })
+    },
+    {},
+    { tauriviewDirs: [tvDir], tauriviewAccessFs: mockTvFs }
+  );
+  await env.service.init();
+
+  // 模拟账本里已有 Apple Books 的书目映射与卡片记录
+  const seededLedger = env.service.getLedgerState();
+  seededLedger.bookMappings.push({
+    source: "apple",
+    sourceBookId: "apple:asset:cog-1",
+    sourceTitle: "认知觉醒",
+    sourceAuthor: "周岭",
+    bookKey: "COGKEY",
+    updatedAt: "2026-08-16T00:00:00.000Z"
+  });
+  seededLedger.items["apple:annotation:u-note"] = {
+    sourceId: "apple:annotation:u-note",
+    sourceHash: "h-apple-note",
+    bookKey: "COGKEY",
+    bookName: "认知觉醒",
+    cardPath: "读书卡片/apple-note.md",
+    importedAt: "2026-08-16T00:00:00.000Z",
+    status: "active",
+    source: "apple",
+    sourceBookId: "apple:asset:cog-1",
+    quotePreview: "真正的觉醒是一种发自内心的渴望。"
+  };
+
+  const tvStatus = await env.service.inspectTauriViewStatus();
+  check("TauriView 自动探测就绪", tvStatus.ready && tvStatus.libraryExists && tvStatus.annotationFileCount === 1);
+
+  const tvParse = await env.service.loadTauriViewAuto();
+  check("TauriView 读取解析成功", tvParse.validationError === null && tvParse.items.length === 4);
+
+  const preview1 = await env.service.prepareImport(tvParse);
+  check(
+    "跨源预览分类准确：1 新增 · 2 待确认合并 · 1 完全相同自动跳过",
+    preview1.summary.newCount === 1
+      && preview1.summary.undecidedMergeCount === 2
+      && preview1.summary.importedCount === 1
+      && preview1.groups[0]?.appendSourceTag === true
+  );
+
+  // 未确认合并时强制执行必须拒绝
+  let forcedErr = "";
+  try {
+    await env.service.executeImport({ parseResult: tvParse, groups: preview1.groups });
+  } catch (err) {
+    forcedErr = err instanceof Error ? err.message : String(err);
+  }
+  check("存在未决断跨源合并时 executeImport 拒绝执行", forcedErr.includes("跨源重叠"));
+
+  // 确认合并决策：两条重叠均合并（局部重叠同时扩展原文）
+  const mergeDecisions = {
+    "tauriview:highlight:tv-b1:tv-h-note": { action: "merge" as const, updateQuote: false },
+    "tauriview:highlight:tv-b1:tv-h-fuzzy": { action: "merge" as const, updateQuote: true }
+  };
+  const preview2 = env.service.buildPreviewWithGroups(tvParse, preview1.groups, mergeDecisions);
+  const gate2 = evaluateImportConfirmation({
+    summary: preview2.summary,
+    classified: preview2.classified,
+    groups: preview2.groups,
+    ledger: env.service.getLedgerState(),
+    books: env.books.listBooks()
+  });
+  check("确认合并决策后门禁放行（1 新增 + 2 合并）", gate2.allowed && gate2.newItemCount === 1 && gate2.mergeItemCount === 2);
+
+  const execRes = await env.service.executeImport({
+    parseResult: tvParse,
+    groups: preview2.groups,
+    mergeDecisions
+  });
+  eq("执行结果统计（1 新增 / 2 合并 / 1 跳过 / 0 失败）", [execRes.createdCount, execRes.mergedCount, execRes.skippedImported, execRes.failedItems.length], [1, 2, 1, 0]);
+  check("书籍 source 已安全追加 TauriView 且保留 APPLE", (env.app.vault.contents.get("Books/《认知觉醒》.md") ?? "").includes("- APPLE\n  - TauriView"));
+  const mergedNoteCard = env.app.vault.contents.get("读书卡片/apple-note.md") ?? "";
+  check("合并填入批注到现有空批注卡且保留思考卡片正文", mergedNoteCard.includes("对抗避难趋易") && mergedNoteCard.includes("## 思考卡片"));
+  const mergedFuzzyCard = env.app.vault.contents.get("读书卡片/apple-fuzzy.md") ?? "";
+  check("局部重叠合并同步扩展原文并追加双端批注", mergedFuzzyCard.includes("只有内化才真正属于你") && mergedFuzzyCard.includes("Apple 原感悟") && mergedFuzzyCard.includes("TauriView 补充感悟"));
+
+  // 再次导入 TauriView：全部命中已导入，不再出现待合并或新增
+  const repeatPreview = await env.service.prepareImport(tvParse);
+  eq("重复导入 TauriView 零新增零待合并（全部已导入跳过）", [repeatPreview.summary.newCount, repeatPreview.summary.undecidedMergeCount, repeatPreview.summary.importedCount], [0, 0, 4]);
+
+  // 删除已合并的卡片：Apple + TauriView 双源同步进入墓碑，两者均不复活
+  env.app.vault.removeFile("读书卡片/apple-note.md");
+  await env.service.handleVaultFileDeleted("读书卡片/apple-note.md");
+  const ledgerAfterDel = env.service.getLedgerState();
+  check(
+    "删除已合并卡片后双源 ID 同步写入墓碑",
+    ledgerAfterDel.ignored.some((r) => r.sourceId === "apple:annotation:u-note")
+      && ledgerAfterDel.ignored.some((r) => r.sourceId === "tauriview:highlight:tv-b1:tv-h-note")
+  );
+  const afterDelPreview = await env.service.prepareImport(tvParse);
+  eq("删除后再次导入 TauriView 不复活（1 条进入 ignored）", afterDelPreview.summary.ignoredCount, 1);
 }
 
 console.log("");

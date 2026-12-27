@@ -3,7 +3,7 @@ import dataviewTemplate from "../assets/book-cards.dataview.txt";
 import { BOOK_CARDS_HEADING } from "../constants";
 import type { Book, BookInput, ZhaiZhaiSettings } from "../types";
 import { todaySlash } from "../utils/date";
-import { replaceFrontmatter, serializeFrontmatter, toStringList } from "../utils/frontmatter";
+import { appendFrontmatterSource, replaceFrontmatter, serializeFrontmatter, toStringList } from "../utils/frontmatter";
 
 const BOOK_FIELD_ORDER = ["start", "book_key", "cover", "name", "author", "description", "score", "category", "source", "status"] as const;
 
@@ -111,6 +111,17 @@ export class BookService {
     };
     const frontmatter = serializeFrontmatter(orderedFields(fields));
     await this.app.vault.process(file, (data) => replaceFrontmatter(data, frontmatter));
+  }
+
+  /** 向既有书籍笔记 frontmatter 的 source 列表安全追加来源标记（去重、不覆盖其他字段与正文）。 */
+  async appendBookSource(file: TFile, sourceTag: string): Promise<boolean> {
+    let changed = false;
+    await this.app.vault.process(file, (data) => {
+      const result = appendFrontmatterSource(data, sourceTag);
+      changed = result.changed;
+      return result.content;
+    });
+    return changed;
   }
 
   /** 生成摘抄卡片的书签 wikilink，如 [[《书名》]]。 */

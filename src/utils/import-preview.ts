@@ -1,32 +1,42 @@
 /**
- * 导入预览分类、基线匹配与文件名规划（纯逻辑）：
- * - 5 桶：预计新增 / 已导入跳过 / 已删除忽略 / 待确认书目（按书）/ 异常或非范围跳过
- * - 基线匹配已有卡片：映射后 book_key + 归一化 quote，必要时书名 wikilink 辅助；
- *   唯一命中 → 跳过并写入 active；不唯一 → 跳过且不静默合并/删除
+ * 导入预览分类、跨源重叠合并、基线匹配与文件名规划（纯逻辑）：
+ * - 5+1 桶：预计新增 / 待确认合并（或已选合并） / 已导入跳过 / 已删除忽略 / 待确认书目（按书）/ 异常或非范围跳过
+ * - 跨源同书去重与合并确认：
+ *   1) 原文一致且无新批注增量 → 自动基线匹配跳过并写入 active（不打扰）
+ *   2) 原文一致但有新批注增量/双端批注不同 → 进入待确认合并
+ *   3) 同书原文高相似/包含重叠 → 进入待确认合并（可勾选扩展为更完整原文）
  * - 预计文件名：来源本地时间戳 + 同秒冲突 -1/-2 后缀，不跳过、不覆盖
  */
-import type {
-  ClassifiedImportItem,
-  ImportBookGroup,
-  ImportParseResult,
-  ImportParsedItem,
-  ImportPerBookResult,
-  ImportPreview,
-  ImportPreviewSummary,
-  ImportState,
-  MatchBook
+import {
+  importSourceLabel,
+  type ClassifiedImportItem,
+  type ImportBookGroup,
+  type ImportMergeDecision,
+  type ImportOverlapCandidate,
+  type ImportParseResult,
+  type ImportParsedItem,
+  type ImportPerBookResult,
+  type ImportPreview,
+  type ImportPreviewSummary,
+  type ImportSource,
+  type ImportState,
+  type MatchBook
 } from "./import-types";
 import {
+  canRememberSkipBook,
   countPendingBooks,
   importBookDisplayBucket,
   isBookGroupPending,
   sortImportBookGroupsForDisplay
 } from "./book-match";
-import { findBookMapping, ignoredReasonLabel } from "./import-ledger";
+import { findBookMapping, findCardSourcesInLedger, ignoredReasonLabel } from "./import-ledger";
 import {
+  cleanRawText,
   formatFilenameTimestampLocal,
   normalizeQuoteForMatch,
   normalizeTitleBase,
+  quoteContains,
+  quoteSimilarity,
   stripBookBrackets
 } from "./import-normalize";
 
@@ -36,6 +46,7 @@ export interface ExistingExcerptLike {
   quote?: string;
   insight?: string;
   book?: string;
+  created?: string;
 }
 
 export interface PreviewContext {
@@ -47,15 +58,92 @@ export interface PreviewContext {
   /** 当前 Vault 中所有文件路径（用于同秒文件名冲突规划）。 */
   existingPaths: readonly string[];
   excerptsFolder: string;
+  /** 跨源重叠条目的用户确认决定（sourceId -> 合并 / 跳过 / 另建新卡 / 待定）。 */
+  mergeDecisions?: Readonly<Record<string, ImportMergeDecision>>;
 }
 
-/** 从摘抄卡片的 book wikilink（如 `[[《书名》]]`）提取归一化书名。 */
+/** 从摘抄卡片的 book wikilink（如 `[[《书名》]]` 或历史 `[[Books/《书名》]]`）提取归一化书名。 */
 export function extractWikilinkTitle(book: string | undefined): string {
   if (!book) return "";
   const trimmed = book.trim();
   const match = /^\[\[([^\]|]+)(?:\|[^\]]+)?\]\]$/.exec(trimmed);
   const raw = match ? match[1] : trimmed;
-  return normalizeTitleBase(stripBookBrackets(raw));
+  const basename = raw.split(/[\\/]/).pop()?.replace(/\.md$/i, "") ?? raw;
+  return normalizeTitleBase(stripBookBrackets(basename));
+}
+
+function belongsToTargetBook(
+  card: ExistingExcerptLike,
+  targetBookKey: string,
+  targetBookName: string
+): boolean {
+  const targetKey = targetBookKey.trim();
+  if (targetKey && card.bookKey && card.bookKey === targetKey) return true;
+  const targetNameKey = normalizeTitleBase(targetBookName);
+  const linkKey = extractWikilinkTitle(card.book);
+  return Boolean(linkKey && targetNameKey && linkKey === targetNameKey);
+}
+
+/** 判断新来源批注是否相对现有卡片存在未覆盖的内容增量。 */
+export function hasInsightIncrement(existingInsight: string | undefined, incomingInsight: string | undefined): boolean {
+  const incomingKey = normalizeQuoteForMatch(incomingInsight);
+  if (!incomingKey) return false;
+  const existingKey = normalizeQuoteForMatch(existingInsight);
+  if (!existingKey) return true;
+  if (existingKey === incomingKey || existingKey.includes(incomingKey)) return false;
+  return true;
+}
+
+/** 无损合并双端批注（保留现有修改；若新来源完全包含旧内容则升级；双端不同则用分隔线追加）。 */
+export function mergeInsightText(
+  existingInsight: string | undefined,
+  incomingInsight: string | undefined,
+  source: ImportSource,
+  incomingDateText?: string
+): string {
+  const existing = cleanRawText(existingInsight);
+  const incoming = cleanRawText(incomingInsight);
+  if (!existing) return incoming;
+  if (!incoming) return existing;
+  const existingKey = normalizeQuoteForMatch(existing);
+  const incomingKey = normalizeQuoteForMatch(incoming);
+  if (existingKey === incomingKey || existingKey.includes(incomingKey)) return existing;
+  if (incomingKey.includes(existingKey)) return incoming;
+  const label = importSourceLabel(source);
+  const header = incomingDateText ? `[来自 ${label} · ${incomingDateText}]` : `[来自 ${label}]`;
+  return `${existing}\n\n---\n${header}\n${incoming}`;
+}
+
+/** 局部重叠时按需扩展原文；未勾选或无差异时返回 undefined（不改动现有 quote）。 */
+export function mergeQuoteText(
+  existingQuote: string | undefined,
+  incomingQuote: string | undefined,
+  updateQuote: boolean
+): string | undefined {
+  if (!updateQuote) return undefined;
+  const incoming = cleanRawText(incomingQuote);
+  const existing = cleanRawText(existingQuote);
+  if (!incoming || incoming === existing) return undefined;
+  return incoming;
+}
+
+/** 简易原文包含差分区段（用于 UI 高亮新增的前后缀范围）。 */
+export function computeQuoteDiffParts(
+  existingQuote: string,
+  incomingQuote: string
+): { prefix: string; shared: string; suffix: string } | null {
+  const existing = cleanRawText(existingQuote);
+  const incoming = cleanRawText(incomingQuote);
+  if (!existing || !incoming || existing === incoming) return null;
+  const idx = incoming.indexOf(existing);
+  if (idx >= 0) {
+    return {
+      prefix: incoming.slice(0, idx),
+      shared: incoming.slice(idx, idx + existing.length),
+      suffix: incoming.slice(idx + existing.length)
+    };
+  }
+  return null;
 }
 
 /** 基线匹配：映射后 book_key + 归一化 quote，必要时书名/链接辅助。 */
@@ -68,19 +156,139 @@ export function findBaselineMatches(
   const quoteKey = normalizeQuoteForMatch(item.quote);
   const noteKey = normalizeQuoteForMatch(item.insight);
   if (!quoteKey && !noteKey) return [];
-  const targetKey = targetBookKey.trim();
-  const targetNameKey = normalizeTitleBase(targetBookName);
   return excerpts.filter((card) => {
+    if (!belongsToTargetBook(card, targetBookKey, targetBookName)) return false;
     const cardQuoteKey = normalizeQuoteForMatch(card.quote);
     const cardInsightKey = normalizeQuoteForMatch(card.insight);
-    const textMatches = quoteKey
+    return quoteKey
       ? cardQuoteKey === quoteKey
       : cardQuoteKey === noteKey || cardInsightKey === noteKey;
-    if (!textMatches) return false;
-    if (targetKey && card.bookKey && card.bookKey === targetKey) return true;
-    const linkKey = extractWikilinkTitle(card.book);
-    return Boolean(linkKey && targetNameKey && linkKey === targetNameKey);
   });
+}
+
+/**
+ * 同书原文高相似/包含重叠匹配（排除精确相同，仅在精确基线未命中时调用）：
+ * - 双方归一化去空白长度至少 8 字符，避免极短语录误判
+ * - Dice 相似度 >= 0.75 或互相包含且长度比 >= 0.45
+ */
+export function findFuzzyOverlapMatches(
+  item: Pick<ImportParsedItem, "quote">,
+  targetBookKey: string,
+  targetBookName: string,
+  excerpts: readonly ExistingExcerptLike[]
+): Array<{ card: ExistingExcerptLike; similarity: number }> {
+  const quote = cleanRawText(item.quote);
+  const compactIncoming = normalizeQuoteForMatch(quote).replace(/[\s\p{P}]+/gu, "");
+  if (compactIncoming.length < 8) return [];
+  const matches: Array<{ card: ExistingExcerptLike; similarity: number }> = [];
+  for (const card of excerpts) {
+    if (!belongsToTargetBook(card, targetBookKey, targetBookName)) continue;
+    const cardQuote = cleanRawText(card.quote);
+    const compactExisting = normalizeQuoteForMatch(cardQuote).replace(/[\s\p{P}]+/gu, "");
+    if (compactExisting.length < 8 || compactExisting === compactIncoming) continue;
+    const sim = quoteSimilarity(quote, cardQuote);
+    const shorter = Math.min(compactIncoming.length, compactExisting.length);
+    const longer = Math.max(compactIncoming.length, compactExisting.length);
+    const ratio = shorter / longer;
+    const containsMatch = quoteContains(quote, cardQuote) && ratio >= 0.45;
+    if (sim >= 0.75 || containsMatch) {
+      const displaySim = containsMatch ? Math.max(sim, ratio) : sim;
+      matches.push({ card, similarity: Math.min(0.99, displaySim) });
+    }
+  }
+  matches.sort((a, b) => b.similarity - a.similarity);
+  return matches;
+}
+
+function classifyWithOverlap(
+  item: ImportParsedItem,
+  group: ImportBookGroup,
+  overlap: ImportOverlapCandidate,
+  context: PreviewContext
+): ClassifiedImportItem {
+  const stored = context.mergeDecisions?.[item.sourceId];
+  const decision: ImportMergeDecision = stored
+    ? {
+        action: stored.action,
+        updateQuote: stored.updateQuote ?? overlap.incomingQuoteMoreComplete
+      }
+    : {
+        action: "undecided",
+        updateQuote: overlap.incomingQuoteMoreComplete
+      };
+
+  if (decision.action === "skip") {
+    return {
+      item,
+      group,
+      bucket: "imported",
+      label: "跨源重叠 · 已选择跳过并保留现有卡片",
+      baselinePath: overlap.cardPath,
+      baselineBookKey: overlap.bookKey,
+      baselineNew: true,
+      overlap,
+      mergeDecision: decision
+    };
+  }
+  if (decision.action === "new") {
+    return {
+      item,
+      group,
+      bucket: "new",
+      label: "跨源重叠 · 已选择另建独立卡片",
+      overlap,
+      mergeDecision: decision
+    };
+  }
+  if (decision.action === "merge") {
+    const label = overlap.kind === "fuzzy-quote" && decision.updateQuote
+      ? "跨源合并 · 扩展原文并合入批注"
+      : !overlap.existingInsight
+        ? "跨源合并 · 填入批注到现有卡片"
+        : "跨源合并 · 追加批注到现有卡片";
+    return {
+      item,
+      group,
+      bucket: "merge",
+      label,
+      overlap,
+      mergeDecision: decision
+    };
+  }
+  return {
+    item,
+    group,
+    bucket: "merge",
+    label: "跨源重叠 · 待确认是否合并",
+    overlap,
+    mergeDecision: decision
+  };
+}
+
+function buildOverlapCandidate(
+  kind: ImportOverlapCandidate["kind"],
+  similarity: number,
+  card: ExistingExcerptLike,
+  item: ImportParsedItem,
+  ledger: ImportState
+): ImportOverlapCandidate {
+  const existingQuote = cleanRawText(card.quote);
+  const existingInsight = cleanRawText(card.insight);
+  const incomingQuote = cleanRawText(item.quote);
+  const incomingMoreComplete = kind === "fuzzy-quote" && incomingQuote.length > existingQuote.length;
+  const hasNewInsight = hasInsightIncrement(existingInsight, item.insight);
+  return {
+    kind,
+    similarity: Math.round(similarity * 100),
+    cardPath: card.path,
+    bookKey: card.bookKey,
+    existingQuote,
+    existingInsight,
+    existingDate: card.created,
+    existingSources: findCardSourcesInLedger(ledger, card.path),
+    incomingQuoteMoreComplete: incomingMoreComplete,
+    recommended: hasNewInsight || incomingMoreComplete ? "merge" : "skip"
+  };
 }
 
 function classifyCandidate(
@@ -123,13 +331,19 @@ function classifyCandidate(
     const targetName = targetBook?.name ?? group.sourceTitle;
     const matches = findBaselineMatches(item, group.targetBookKey, targetName, context.existingExcerpts);
     if (matches.length === 1) {
+      const matchedCard = matches[0];
+      if (hasInsightIncrement(matchedCard.insight, item.insight)) {
+        const kind = cleanRawText(matchedCard.insight) ? "same-quote-both-notes" : "same-quote-new-note";
+        const overlap = buildOverlapCandidate(kind, 1, matchedCard, item, context.ledger);
+        return classifyWithOverlap(item, group, overlap, context);
+      }
       return {
         item,
         group,
         bucket: "imported",
         label: "已有卡片 · 基线匹配跳过",
-        baselinePath: matches[0].path,
-        baselineBookKey: matches[0].bookKey,
+        baselinePath: matchedCard.path,
+        baselineBookKey: matchedCard.bookKey,
         baselineNew: true
       };
     }
@@ -141,6 +355,11 @@ function classifyCandidate(
         label: `已有 ${matches.length} 张相似卡片，基线匹配不唯一（已跳过，未修改现有卡片）`
       };
     }
+    const fuzzy = findFuzzyOverlapMatches(item, group.targetBookKey, targetName, context.existingExcerpts);
+    if (fuzzy.length === 1) {
+      const overlap = buildOverlapCandidate("fuzzy-quote", fuzzy[0].similarity, fuzzy[0].card, item, context.ledger);
+      return classifyWithOverlap(item, group, overlap, context);
+    }
     return { item, group, bucket: "new", label: "将新建摘抄卡片" };
   }
   if (group.action === "new") {
@@ -148,13 +367,19 @@ function classifyCandidate(
     if (draftName) {
       const matches = findBaselineMatches(item, "", draftName, context.existingExcerpts);
       if (matches.length === 1) {
+        const matchedCard = matches[0];
+        if (hasInsightIncrement(matchedCard.insight, item.insight)) {
+          const kind = cleanRawText(matchedCard.insight) ? "same-quote-both-notes" : "same-quote-new-note";
+          const overlap = buildOverlapCandidate(kind, 1, matchedCard, item, context.ledger);
+          return classifyWithOverlap(item, group, overlap, context);
+        }
         return {
           item,
           group,
           bucket: "imported",
           label: "已有卡片 · 基线匹配跳过（书名/链接辅助）",
-          baselinePath: matches[0].path,
-          baselineBookKey: matches[0].bookKey,
+          baselinePath: matchedCard.path,
+          baselineBookKey: matchedCard.bookKey,
           baselineNew: true
         };
       }
@@ -172,7 +397,7 @@ function classifyCandidate(
   return { item, group, bucket: "new", label: "待确认书目归属后新增" };
 }
 
-/** 计算 5 桶统计；待确认书目按「书目」计数，其余桶按条目计数。 */
+/** 计算统计摘要；待确认书目按「书目」计数，其余桶按条目计数。 */
 export function computeImportPreviewSummary(
   parseResult: ImportParseResult,
   classified: readonly ClassifiedImportItem[],
@@ -180,12 +405,19 @@ export function computeImportPreviewSummary(
   books: readonly MatchBook[] = []
 ): ImportPreviewSummary {
   let newCount = 0;
+  let mergeCount = 0;
+  let undecidedMergeCount = 0;
+  let conflictCount = 0;
   let importedCount = 0;
   let ignoredCount = 0;
   let skippedItems = 0;
   for (const entry of classified) {
+    if (entry.overlap) conflictCount += 1;
     if (entry.bucket === "new") newCount += 1;
-    else if (entry.bucket === "imported") importedCount += 1;
+    else if (entry.bucket === "merge") {
+      if (entry.mergeDecision?.action === "merge") mergeCount += 1;
+      else undecidedMergeCount += 1;
+    } else if (entry.bucket === "imported") importedCount += 1;
     else if (entry.bucket === "ignored") ignoredCount += 1;
     else skippedItems += 1;
   }
@@ -198,6 +430,9 @@ export function computeImportPreviewSummary(
   ).length;
   return {
     newCount,
+    mergeCount,
+    undecidedMergeCount,
+    conflictCount,
     importedCount,
     ignoredCount,
     skippedCount: skippedRaw + skippedItems,
@@ -290,6 +525,7 @@ export function buildInitialPerBookResults(
       isNewBook: group.action === "new",
       isSkippedBook: group.action === "skip",
       created: 0,
+      merged: 0,
       skippedImported: 0,
       skippedIgnored: 0,
       skippedInvalid: 0,
@@ -464,6 +700,10 @@ export interface ImportConfirmationGate {
   reason?: string;
   /** 预计新建的摘抄卡片数（queue 长度）。 */
   newItemCount: number;
+  /** 预计合并更新的现有卡片数。 */
+  mergeItemCount: number;
+  /** 尚未确认处理方式的跨源重叠条数。 */
+  undecidedMergeCount: number;
   /** 需要写入账本 active 的基线匹配条目数。 */
   baselineCount: number;
   /** 需要写入/更新账本书目映射的组数。 */
@@ -476,14 +716,20 @@ export interface ImportConfirmationGate {
 
 /**
  * 评估「确认」按钮是否可用及动作：
- * - 有待确认书目 / 预览错误 / 处理中 → 禁用
- * - 有预计新增卡片 → 允许导入（即使同时有基线/映射/跳过落账）
- * - 无新增卡片，但存在基线匹配 active、书目映射、记住跳过等需要落账的确认结果
- *   → 允许执行「确认并写入账本」（不被 newCount === 0 阻断）
+ * - 有待确认书目 / 未决断的跨源重叠 / 预览错误 / 处理中 → 禁用
+ * - 有预计新增卡片或合并更新卡片 → 允许导入
+ * - 无新增与合并卡片，但存在基线匹配 active、书目映射、记住跳过等需要落账的确认结果
+ *   → 允许执行「确认并写入账本」
  * - 确实没有任何可写内容 → 禁用并提示没有可导入的变更
  */
 export function evaluateImportConfirmation(input: ImportConfirmationGateInput): ImportConfirmationGate {
   const newItemCount = input.classified.filter((entry) => entry.bucket === "new").length;
+  const mergeItemCount = input.classified.filter(
+    (entry) => entry.bucket === "merge" && entry.mergeDecision?.action === "merge"
+  ).length;
+  const undecidedMergeCount = input.classified.filter(
+    (entry) => entry.bucket === "merge" && entry.mergeDecision?.action !== "merge"
+  ).length;
   const baselineCount = input.classified.filter(
     (entry) =>
       entry.bucket === "imported"
@@ -506,7 +752,7 @@ export function evaluateImportConfirmation(input: ImportConfirmationGateInput): 
     ) {
       mappingChangeCount += 1;
     }
-    const desiredSkip = group.action === "skip" && group.rememberSkip && !group.isUnknownMeta;
+    const desiredSkip = group.action === "skip" && group.rememberSkip && canRememberSkipBook(group);
     const hasSkipMemo = input.ledger.skippedBooks.some(
       (entry) => entry.source === group.source && entry.sourceBookId === group.sourceBookId
     );
@@ -515,7 +761,13 @@ export function evaluateImportConfirmation(input: ImportConfirmationGateInput): 
 
   const ledgerWorkCount = baselineCount + mappingChangeCount + skipChangeCount;
   const pendingBooks = Math.max(input.summary.pendingBooks, countPendingBooks(input.groups, input.books));
-  const baseLabel = newItemCount > 0 ? `确认并开始导入（${newItemCount} 条）` : "确认并写入账本";
+  const actionLabel = mergeItemCount > 0 && newItemCount > 0
+    ? `确认导入（新增 ${newItemCount} · 合并 ${mergeItemCount}）`
+    : mergeItemCount > 0
+      ? `确认合并更新（${mergeItemCount} 条）`
+      : newItemCount > 0
+        ? `确认并开始导入（${newItemCount} 条）`
+        : "确认并写入账本";
   const liveBookKeys = input.books ? new Set(input.books.map((book) => book.bookKey)) : null;
   const missingTargets = liveBookKeys
     ? input.groups.filter((group) => group.action === "existing" && group.targetBookKey && !liveBookKeys.has(group.targetBookKey))
@@ -525,9 +777,11 @@ export function evaluateImportConfirmation(input: ImportConfirmationGateInput): 
     return {
       allowed: false,
       action: "blocked",
-      label: baseLabel,
+      label: actionLabel,
       reason: `还有 ${pendingBooks} 本书目待确认匹配`,
       newItemCount,
+      mergeItemCount,
+      undecidedMergeCount,
       baselineCount,
       mappingChangeCount,
       skipChangeCount,
@@ -538,9 +792,26 @@ export function evaluateImportConfirmation(input: ImportConfirmationGateInput): 
     return {
       allowed: false,
       action: "blocked",
-      label: baseLabel,
+      label: actionLabel,
       reason: `目标书籍已不存在（${missingTargets.length} 本），请返回上一步重新选择`,
       newItemCount,
+      mergeItemCount,
+      undecidedMergeCount,
+      baselineCount,
+      mappingChangeCount,
+      skipChangeCount,
+      ledgerWorkCount
+    };
+  }
+  if (undecidedMergeCount > 0) {
+    return {
+      allowed: false,
+      action: "blocked",
+      label: actionLabel,
+      reason: `还有 ${undecidedMergeCount} 条跨源重叠未确认是否合并`,
+      newItemCount,
+      mergeItemCount,
+      undecidedMergeCount,
       baselineCount,
       mappingChangeCount,
       skipChangeCount,
@@ -551,9 +822,11 @@ export function evaluateImportConfirmation(input: ImportConfirmationGateInput): 
     return {
       allowed: false,
       action: "blocked",
-      label: baseLabel,
+      label: actionLabel,
       reason: input.previewError,
       newItemCount,
+      mergeItemCount,
+      undecidedMergeCount,
       baselineCount,
       mappingChangeCount,
       skipChangeCount,
@@ -564,21 +837,25 @@ export function evaluateImportConfirmation(input: ImportConfirmationGateInput): 
     return {
       allowed: false,
       action: "blocked",
-      label: baseLabel,
+      label: actionLabel,
       reason: "正在处理中",
       newItemCount,
+      mergeItemCount,
+      undecidedMergeCount,
       baselineCount,
       mappingChangeCount,
       skipChangeCount,
       ledgerWorkCount
     };
   }
-  if (newItemCount > 0) {
+  if (newItemCount > 0 || mergeItemCount > 0) {
     return {
       allowed: true,
       action: "import",
-      label: `确认并开始导入（${newItemCount} 条）`,
+      label: actionLabel,
       newItemCount,
+      mergeItemCount,
+      undecidedMergeCount: 0,
       baselineCount,
       mappingChangeCount,
       skipChangeCount,
@@ -591,6 +868,8 @@ export function evaluateImportConfirmation(input: ImportConfirmationGateInput): 
       action: "ledger-only",
       label: "确认并写入账本",
       newItemCount: 0,
+      mergeItemCount: 0,
+      undecidedMergeCount: 0,
       baselineCount,
       mappingChangeCount,
       skipChangeCount,
@@ -603,6 +882,8 @@ export function evaluateImportConfirmation(input: ImportConfirmationGateInput): 
     label: "没有可导入的变更",
     reason: "当前没有需要新建的摘抄或需要写入账本的确认结果",
     newItemCount: 0,
+    mergeItemCount: 0,
+    undecidedMergeCount: 0,
     baselineCount,
     mappingChangeCount,
     skipChangeCount,
