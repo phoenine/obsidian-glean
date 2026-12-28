@@ -45,12 +45,15 @@ export function validateAiBaseUrl(raw: unknown): AiBaseUrlValidationResult {
   if (parsed.search || parsed.hash || value.includes("?") || value.includes("#")) {
     return { ok: false, value: "", error: "API 地址不能包含查询参数或 # 片段" };
   }
+  if (pathnameContainsHiddenQueryOrHash(parsed.pathname)) {
+    return { ok: false, value: "", error: "API 地址路径不能包含编码后的 ? 或 #" };
+  }
   return { ok: true, value, error: "" };
 }
 
 /**
- * 用于错误/超时文案的安全地址展示：去掉用户名/密码、查询参数与 # 片段，
- * 仅保留协议 + 主机端口 + 路径（非法地址回退为「该地址」）。
+ * 用于错误/超时文案的安全地址展示：只保留协议 + 主机 + 端口，
+ * 不展示用户名/密码、路径、查询参数与 # 片段（非法地址回退为「该地址」）。
  */
 export function formatAiBaseUrlForDisplay(raw: unknown): string {
   const text = typeof raw === "string" ? raw.trim() : "";
@@ -58,11 +61,27 @@ export function formatAiBaseUrlForDisplay(raw: unknown): string {
   try {
     const parsed = new URL(text);
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return "该地址";
-    const path = parsed.pathname.replace(/\/+$/g, "");
-    return `${parsed.protocol}//${parsed.host}${path}`;
+    return `${parsed.protocol}//${parsed.host}`;
   } catch {
     return "该地址";
   }
+}
+
+/** 检查路径中是否藏有字面量或（多重）百分号编码后的 ? / #（大小写不敏感）。 */
+function pathnameContainsHiddenQueryOrHash(pathname: string): boolean {
+  let current = pathname;
+  for (let depth = 0; depth < 3; depth += 1) {
+    if (current.includes("?") || current.includes("#") || /%3f|%23/i.test(current)) return true;
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(current);
+    } catch {
+      return /%3f|%23/i.test(current);
+    }
+    if (decoded === current) return false;
+    current = decoded;
+  }
+  return current.includes("?") || current.includes("#") || /%3f|%23/i.test(current);
 }
 
 export function isAiRuntimeEnabled(runtime: unknown): boolean {

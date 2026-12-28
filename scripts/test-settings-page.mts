@@ -627,6 +627,14 @@ console.log("目录 / 默认状态 / AI 教练与 API Key 显隐");
       && baseUrlInput.classList.contains("is-invalid")
       && (baseUrlError?.textContent ?? "").includes("用户名或密码")
   );
+  setInputValue(baseUrlInput, "https://api.example.com/v1%3Fkey=secret");
+  check(
+    "路径含编码后的 ?/# 的 API 地址被拦截且不保存",
+    plugin.settings.aiModel.apiBaseUrl === "http://127.0.0.1:11434/v1/"
+      && saves() === savesBeforeInvalidUrl + 1
+      && baseUrlInput.classList.contains("is-invalid")
+      && (baseUrlError?.textContent ?? "").includes("编码后的")
+  );
   setInputValue(baseUrlInput, "http://localhost:11434/v1");
 
   // 测试连接：测试中 / 防重复点击 / 成功耗时 / 401 脱敏

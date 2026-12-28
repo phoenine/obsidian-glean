@@ -212,8 +212,8 @@ export function sanitizeAiError(error: unknown, config: Pick<AiModelConfig, "api
 }
 
 /**
- * 统一脱敏：替换配置的 API Key（含 URL 编码形式）与任意 Authorization Bearer 值，
- * 并把文案中出现的 http(s) 地址清洗为去掉凭据/查询参数/# 片段的安全展示值。
+ * 统一脱敏：替换配置的 API Key（含任意大小写百分号编码 / 逐字符编码变体）与任意
+ * Authorization Bearer 值，并把文案中出现的 http(s) 地址清洗为仅协议+主机+端口的安全展示值。
  */
 export function redactSensitiveText(message: string, apiKey?: string | null): string {
   let text = String(message ?? "");
@@ -224,13 +224,63 @@ export function redactSensitiveText(message: string, apiKey?: string | null): st
   }
   for (const secret of secrets) {
     if (!secret) continue;
-    text = text.split(secret).join(REDACTED);
-    const encoded = encodeURIComponent(secret);
-    if (encoded !== secret) text = text.split(encoded).join(REDACTED);
+    const encodedPattern = buildEncodedSecretPattern(secret);
+    if (encodedPattern) {
+      text = text.replace(encodedPattern, REDACTED);
+    } else {
+      text = text.split(secret).join(REDACTED);
+    }
   }
   text = text.replace(/Bearer\s+[^\s"'<>，。；]+/gi, `Bearer ${REDACTED}`);
   text = text.replace(/https?:\/\/[^\s"'<>()[\]{}，。；]+/gi, (url) => formatAiBaseUrlForDisplay(url));
   return text;
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function hexCharClass(hexChar: string): string {
+  const lower = hexChar.toLowerCase();
+  if (/[0-9]/.test(lower)) return lower;
+  return `[${lower}${lower.toUpperCase()}]`;
+}
+
+function percentBytePattern(byteHex: string): string {
+  const normalized = byteHex.toLowerCase();
+  return `%${hexCharClass(normalized[0] ?? "0")}${hexCharClass(normalized[1] ?? "0")}`;
+}
+
+/**
+ * 为每个字符同时匹配字面量与其 UTF-8 字节的百分号编码（hex 大小写不敏感），
+ * 从而覆盖 raw Key、encodeURIComponent/encodeURI、任意大小写混合以及逐字符编码形式。
+ */
+function buildEncodedSecretPattern(secret: string): RegExp | null {
+  if (!secret) return null;
+  try {
+    let pattern = "";
+    for (const char of Array.from(secret)) {
+      const literal = escapeRegExp(char);
+      const codePoint = char.codePointAt(0) ?? 0;
+      let encoded: string;
+      if (codePoint < 128) {
+        encoded = percentBytePattern(codePoint.toString(16).padStart(2, "0"));
+      } else {
+        const percentEncoded = encodeURIComponent(char);
+        const bytes = percentEncoded.match(/%[0-9a-fA-F]{2}/g) ?? [];
+        if (bytes.length === 0) {
+          encoded = literal;
+        } else {
+          encoded = bytes.map((byte) => percentBytePattern(byte.slice(1))).join("");
+        }
+      }
+      pattern += `(?:${literal}|${encoded})`;
+    }
+    // 字面量分支也按大小写不敏感匹配，保守覆盖“把整个编码串大小写变换”的等价/近似泄露形式。
+    return new RegExp(pattern, "gi");
+  } catch {
+    return null;
+  }
 }
 
 function formatTimeoutLabel(timeoutMs: number): string {

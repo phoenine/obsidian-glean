@@ -176,7 +176,11 @@ console.log("Base URL 共享校验");
     "https://user@api.example.com/v1",
     "https://api.example.com/v1?key=secret",
     "https://api.example.com/v1#frag",
-    "http://localhost:11434/v1?"
+    "http://localhost:11434/v1?",
+    "https://api.example.com/v1%3Fkey=secret",
+    "https://api.example.com/v1%3fkey=secret",
+    "https://api.example.com/v1%23frag",
+    "https://api.example.com/v1%2523frag"
   ];
   const results = invalid.map((url) => validateAiBaseUrl(url));
   check(
@@ -194,12 +198,16 @@ console.log("Base URL 共享校验");
       && validateAiBaseUrl("https://user@api.example.com/v1").error.includes("用户名或密码")
       && validateAiBaseUrl("https://api.example.com/v1?key=secret").error.includes("查询参数")
       && validateAiBaseUrl("https://api.example.com/v1#frag").error.includes("查询参数")
+      && validateAiBaseUrl("https://api.example.com/v1%3Fkey=secret").error.includes("编码后的 ?")
+      && validateAiBaseUrl("https://api.example.com/v1%23frag").error.includes("编码后的")
+      && validateAiBaseUrl("http://localhost:11434/v1").ok
   );
   check(
-    "安全展示地址去掉凭据/查询参数/# 片段，非法地址回退为「该地址」",
-    formatAiBaseUrlForDisplay("https://user:pass@api.example.com/v1?key=secret#frag") === "https://api.example.com/v1"
-      && formatAiBaseUrlForDisplay("http://localhost:11434/v1/?x=1") === "http://localhost:11434/v1"
-      && formatAiBaseUrlForDisplay("https://api.openai.com/v1/") === "https://api.openai.com/v1"
+    "安全展示地址只保留协议+主机+端口（不含 pathname/凭据/query/hash），非法地址回退为「该地址」",
+    formatAiBaseUrlForDisplay("https://user:pass@api.example.com/v1?key=secret#frag") === "https://api.example.com"
+      && formatAiBaseUrlForDisplay("http://localhost:11434/v1/?x=1") === "http://localhost:11434"
+      && formatAiBaseUrlForDisplay("https://api.openai.com/v1/") === "https://api.openai.com"
+      && formatAiBaseUrlForDisplay("http://localhost:11434/secretpath/v1") === "http://localhost:11434"
       && formatAiBaseUrlForDisplay("ftp://example.com/v1") === "该地址"
       && formatAiBaseUrlForDisplay("not-a-url") === "该地址"
   );
@@ -210,7 +218,8 @@ console.log("Base URL 共享校验");
   check(
     "脱敏函数同时替换配置 Key（含 URL 编码）、任意 Bearer 值并清洗 URL 凭据/查询参数",
     sanitizedDirect.includes("[REDACTED]")
-      && sanitizedDirect.includes("https://api.example.com/v1")
+      && sanitizedDirect.includes("https://api.example.com")
+      && !sanitizedDirect.includes("/v1")
       && !sanitizedDirect.includes("sk-secret")
       && !sanitizedDirect.includes("sk-other-bearer")
       && !sanitizedDirect.includes("user:pass")
@@ -311,25 +320,33 @@ console.log("testConnection 与 transport 防御校验");
   setRequestUrlHandler(async () => {
     throw new Error("connect ECONNREFUSED for key sk-network-secret");
   });
-  const networkResult = await testConnection(makeAiConfig("ollama", { apiKey: "sk-network-secret" }));
+  const networkResult = await testConnection(makeAiConfig("ollama", {
+    apiBaseUrl: "http://localhost:11434/secretpath/v1",
+    apiKey: "sk-network-secret"
+  }));
   check(
-    "网络错误给简明原因且不回显 API Key",
+    "网络错误给简明原因且不回显 API Key 或 Base URL pathname",
     networkResult.ok === false
       && networkResult.message.includes("无法连接")
       && networkResult.status === undefined
       && !networkResult.message.includes("sk-network-secret")
+      && !networkResult.message.includes("secretpath")
   );
 
   setRequestUrlHandler(() => new Promise(() => undefined));
   const timeoutResult = await testConnection(
-    makeAiConfig("ollama", { apiKey: "sk-timeout-secret" }),
+    makeAiConfig("ollama", {
+      apiBaseUrl: "http://localhost:11434/secretpath/v1",
+      apiKey: "sk-timeout-secret"
+    }),
     { timeoutMs: 25 }
   );
   check(
-    "超时路径返回可读原因且不回显 API Key",
+    "超时路径返回可读原因且不回显 API Key 或 Base URL pathname",
     timeoutResult.ok === false
       && timeoutResult.message.includes("超时")
       && !timeoutResult.message.includes("sk-timeout-secret")
+      && !timeoutResult.message.includes("secretpath")
   );
 
   // 超时后晚到的成功/失败结果必须被安全吞掉，不能二次结算或触发未处理拒绝
@@ -483,6 +500,47 @@ console.log("testConnection 与 transport 防御校验");
     boundaryError.slice(-80)
   );
 
+  // P1 回归：Key 含 / + = ?，响应体分别出现大写/小写/混合大小写/逐字符百分号编码
+  const specialKey = "sk/+=?test-key-123";
+  const encodedUpper = encodeURIComponent(specialKey);
+  const encodedLower = encodedUpper.replace(/%[0-9A-F]{2}/g, (match) => match.toLowerCase());
+  const encodedMixed = encodedUpper
+    .replace("%2F", "%2f")
+    .replace("%2B", "%2b")
+    .replace("%3D", "%3D")
+    .replace("%3F", "%3f");
+  const encodedEveryChar = Array.from(specialKey)
+    .map((char) => `%${char.codePointAt(0)!.toString(16).padStart(2, "0").toUpperCase()}`)
+    .join("");
+  setRequestUrlHandler(async () => ({
+    status: 400,
+    text: `a=${encodedUpper} b=${encodedLower} c=${encodedMixed} d=${encodedEveryChar} raw=${specialKey}`
+  }));
+  let encodedKeyError = "";
+  try {
+    await transport.requestText(
+      makeAiConfig("openai-compatible", { apiKey: specialKey }),
+      [{ role: "user", content: "hello" }]
+    );
+  } catch (error) {
+    encodedKeyError = error instanceof Error ? error.message : String(error);
+  }
+  let decodedEncodedKeyError = encodedKeyError;
+  try {
+    decodedEncodedKeyError = decodeURIComponent(encodedKeyError);
+  } catch {
+    // 解码失败也说明不存在可还原的编码串
+  }
+  const forbiddenKeyForms = [specialKey, encodedUpper, encodedLower, encodedMixed, encodedEveryChar];
+  check(
+    "Key 含 / + = ? 时响应体的大写/小写/混合大小写/逐字符百分号编码均脱敏且不可还原",
+    encodedKeyError.includes("[REDACTED]")
+      && forbiddenKeyForms.every((form) => !encodedKeyError.includes(form))
+      && forbiddenKeyForms.every((form) => !decodedEncodedKeyError.includes(form))
+      && !/%[0-9a-f]{2}/i.test(encodedKeyError),
+    encodedKeyError
+  );
+
   // requestJson 解析错误同样经过脱敏出口
   setRequestUrlHandler(async () => ({
     status: 200,
@@ -509,7 +567,7 @@ console.log("testConnection 与 transport 防御校验");
   try {
     await transport.requestText(
       makeAiConfig("openai-compatible", {
-        apiBaseUrl: "http://localhost:11434/v1/",
+        apiBaseUrl: "http://localhost:11434/secretpath/v1/",
         apiKey: "sk-chat-timeout"
       }),
       [{ role: "user", content: "hello" }],
@@ -520,9 +578,11 @@ console.log("testConnection 与 transport 防御校验");
     chatTimeoutError = error instanceof Error ? error.message : String(error);
   }
   check(
-    "对话超时文案包含安全地址且不含 API Key/查询参数",
+    "对话超时文案仅展示协议+主机+端口，不含 pathname/API Key/查询参数",
     chatTimeoutError.includes("AI 请求超时")
-      && chatTimeoutError.includes("http://localhost:11434/v1")
+      && chatTimeoutError.includes("http://localhost:11434")
+      && !chatTimeoutError.includes("/secretpath")
+      && !chatTimeoutError.includes("/v1")
       && !chatTimeoutError.includes("sk-chat-timeout")
       && !chatTimeoutError.includes("?"),
     chatTimeoutError
@@ -534,15 +594,21 @@ console.log("testConnection 与 transport 防御校验");
   let chatNetworkError = "";
   try {
     await transport.requestText(
-      makeAiConfig("openai-compatible", { apiKey: "sk-net-chat" }),
+      makeAiConfig("openai-compatible", {
+        apiBaseUrl: "http://localhost:11434/secretpath/v1/",
+        apiKey: "sk-net-chat"
+      }),
       [{ role: "user", content: "hello" }]
     );
   } catch (error) {
     chatNetworkError = error instanceof Error ? error.message : String(error);
   }
   check(
-    "对话网络错误给简明原因，不含 Key、Bearer、URL 凭据或查询参数",
+    "对话网络错误仅展示协议+主机+端口，不含 pathname/Key/Bearer/URL 凭据或查询参数",
     chatNetworkError.includes("无法连接")
+      && chatNetworkError.includes("http://localhost:11434")
+      && !chatNetworkError.includes("/secretpath")
+      && !chatNetworkError.includes("/v1")
       && !chatNetworkError.includes("sk-net-chat")
       && !chatNetworkError.includes("sk-net-bearer")
       && !chatNetworkError.includes("user:pass")
@@ -575,6 +641,29 @@ console.log("testConnection 与 transport 防御校验");
       && !chatBadUrlError.includes("key=secret")
       && !chatBadUrlError.includes("sk-bad-url"),
     chatBadUrlError
+  );
+
+  requests = [];
+  let chatEncodedUrlError = "";
+  try {
+    await transport.requestText(
+      makeAiConfig("openai-compatible", {
+        apiBaseUrl: "https://api.example.com/v1%3Fkey=secret",
+        apiKey: "sk-encoded-url"
+      }),
+      [{ role: "user", content: "hello" }]
+    );
+  } catch (error) {
+    chatEncodedUrlError = error instanceof Error ? error.message : String(error);
+  }
+  check(
+    "路径含编码后的 ?/# 的 Base URL 在对话请求前被拒绝且不发请求",
+    chatEncodedUrlError.includes("API 地址无效")
+      && chatEncodedUrlError.includes("编码后的")
+      && requests.length === 0
+      && !chatEncodedUrlError.includes("key=secret")
+      && !chatEncodedUrlError.includes("%3F"),
+    chatEncodedUrlError
   );
   setRequestUrlHandler(null);
 }
@@ -868,6 +957,57 @@ console.log("AI 关闭时摘抄详情与思考卡入口行为");
         && !analogyUiText.includes("sk-ui-bearer-token")
         && uiRequests.length === 2,
       JSON.stringify({ analogyError, analogyUiText: analogyUiText.slice(0, 300) })
+    );
+    setRequestUrlHandler(null);
+  }
+
+  // P1 UI 回归：Key 含 / + = ? 且响应体为小写百分号编码时，点评错误占位不含可还原 Key
+  {
+    const specialUiKey = "sk/ui+=?secret";
+    const specialEncoded = encodeURIComponent(specialUiKey);
+    const specialEncodedLower = specialEncoded.replace(/%[0-9A-F]{2}/g, (match) => match.toLowerCase());
+    const uiSettings = normalizeSettings({
+      aiModel: {
+        runtime: "ollama",
+        apiBaseUrl: "http://localhost:11434/v1",
+        apiKey: specialUiKey,
+        model: "qwen2.5"
+      }
+    });
+    const harness = makeHarness(uiSettings, true);
+    markNotesLoaded(harness, null);
+    (harness.view as unknown as { render: () => void }).render = () => undefined;
+    (harness.view as unknown as { app: unknown }).app = {
+      vault: { getAbstractFileByPath: () => excerpt.file }
+    };
+    setRequestUrlHandler(async () => ({
+      status: 400,
+      text: `invalid key ${specialEncodedLower} raw ${specialUiKey}`
+    }));
+    await harness.view.requestReview(excerpt, { ...EMPTY_THINKING_CARD, topic: "主题" });
+    await flushMicrotasks();
+    const reviewError = harness.view.reviewErrors.get(excerpt.path) ?? "";
+    harness.container.empty();
+    harness.view.renderCoachReviewCard(harness.container, excerpt);
+    const cardText = harness.container.textContent;
+    let decodedError = reviewError;
+    let decodedCardText = cardText;
+    try {
+      decodedError = decodeURIComponent(reviewError);
+      decodedCardText = decodeURIComponent(cardText);
+    } catch {
+      // 无可还原编码时保持原文
+    }
+    const forbidden = [specialUiKey, specialEncoded, specialEncodedLower];
+    check(
+      "点评错误占位对含 / + = ? Key 的大小写百分号编码响应体脱敏且不可还原",
+      reviewError.includes("[REDACTED]")
+        && cardText.includes("[REDACTED]")
+        && forbidden.every((form) => !reviewError.includes(form))
+        && forbidden.every((form) => !cardText.includes(form))
+        && forbidden.every((form) => !decodedError.includes(form))
+        && forbidden.every((form) => !decodedCardText.includes(form)),
+      JSON.stringify({ reviewError, cardText: cardText.slice(0, 300) })
     );
     setRequestUrlHandler(null);
   }
