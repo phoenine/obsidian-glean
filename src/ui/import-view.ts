@@ -2924,11 +2924,19 @@ export class ImportWorkspace {
     this.requestRender();
     const groups = this.state.groups;
     const mergeDecisions = { ...this.state.mergeDecisions };
+    const confirmedPreview: ImportPreview = {
+      parseResult,
+      groups,
+      classified: this.state.classified,
+      summary,
+      plannedPaths: this.state.plannedPaths
+    };
     void this.host.plugin.imports
       .executeImport({
         parseResult,
         groups,
         mergeDecisions,
+        confirmedPreview,
         onProgress: (progress) => {
           this.applyProgress(progress);
         },

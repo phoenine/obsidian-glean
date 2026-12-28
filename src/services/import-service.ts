@@ -142,6 +142,12 @@ interface RunExecutionParams {
   parseResult: ImportParseResult;
   groups: ImportBookGroup[];
   mergeDecisions?: Readonly<Record<string, ImportMergeDecision>>;
+  /**
+   * 用户确认数据预览时的预览结果（含各跨源合并项的目标卡片与 quote/insight/book_key 基线）。
+   * 未显式传入时使用本服务最近一次 prepareImport/refreshPreviewWithGroups/buildPreviewWithGroups
+   * 为该 parseResult 生成的预览快照；executeImport 不会用执行期重算结果替代该基线。
+   */
+  confirmedPreview?: ImportPreview;
   onProgress?: (progress: ImportExecutionProgress) => void;
   shouldCancel?: () => boolean;
 }
@@ -183,6 +189,7 @@ export class ImportService {
   private tauriviewDirsOption?: readonly string[];
   private mutationChain: Promise<unknown> = Promise.resolve();
   private inPluginDeletePaths = new Set<string>();
+  private previewSnapshots = new WeakMap<ImportParseResult, ImportPreview>();
 
   constructor(
     private app: App,
@@ -586,7 +593,7 @@ export class ImportService {
   ): ImportPreview {
     if (this.loadError) throw new Error(this.loadError);
     const { match } = this.listMatchBooks();
-    return buildImportPreview({
+    const preview = buildImportPreview({
       parseResult,
       groups,
       ledger: this.state,
@@ -596,6 +603,17 @@ export class ImportService {
       excerptsFolder: normalizePath(this.getSettings().excerptsFolder),
       mergeDecisions
     });
+    // 保存用户预览/确认时的快照（含目标卡片基线）；executeImport 首次执行只能以该快照为准。
+    this.previewSnapshots.set(parseResult, preview);
+    return preview;
+  }
+
+  private resolveConfirmedPreview(
+    parseResult: ImportParseResult,
+    explicit?: ImportPreview
+  ): ImportPreview | null {
+    if (explicit) return explicit;
+    return this.previewSnapshots.get(parseResult) ?? null;
   }
 
   /* ============================ 批量执行 ============================ */
@@ -606,6 +624,8 @@ export class ImportService {
       const now = this.nowFn();
       const nowIso = now.toISOString();
       const { full, match } = this.listMatchBooks();
+      // 执行期按当前 Vault 重算仅用于分类/新建队列/账本确认；
+      // 合并项的冲突基线必须来自用户确认预览，不能使用这里的重算结果。
       const preview = buildImportPreview({
         parseResult: params.parseResult,
         groups: params.groups,
@@ -616,6 +636,7 @@ export class ImportService {
         excerptsFolder: normalizePath(this.getSettings().excerptsFolder),
         mergeDecisions: params.mergeDecisions
       });
+      const confirmedPreview = this.resolveConfirmedPreview(params.parseResult, params.confirmedPreview);
       const pending = countPendingBooks(params.groups, match);
       if (pending > 0) {
         throw new Error(`还有 ${pending} 本书目待确认匹配，请先在「书目匹配确认」完成归属后再开始导入。`);
@@ -624,6 +645,16 @@ export class ImportService {
         throw new Error(`还有 ${preview.summary.undecidedMergeCount} 条跨源重叠未确认是否合并，请先在数据预览完成确认。`);
       }
       this.validateGroupsForExecution(params.groups, full);
+      const {
+        mergeEntries,
+        mergePreflightErrors,
+        confirmedMergeSourceIds
+      } = this.resolveMergeEntriesForExecution({
+        groups: params.groups,
+        mergeDecisions: params.mergeDecisions,
+        executionPreview: preview,
+        confirmedPreview
+      });
 
       let draft = cloneImportState(this.state);
       draft = applyGroupPersistence(draft, params.groups, nowIso);
@@ -632,6 +663,8 @@ export class ImportService {
       const bookFullByKey = new Map(full.map((book) => [book.bookKey, book]));
       for (const entry of preview.classified) {
         if (entry.bucket !== "imported" || !entry.baselineNew || !entry.baselinePath || !entry.group) continue;
+        // 已确认为合并（或已记为合并失败）的条目由合并流程/失败项管理，不能误记为基线 active。
+        if (confirmedMergeSourceIds.has(entry.item.sourceId)) continue;
         const targetKey = entry.baselineBookKey ?? entry.group.targetBookKey ?? "";
         const targetBook = targetKey ? bookFullByKey.get(targetKey) : undefined;
         const existingRecord = draft.items[entry.item.sourceId];
@@ -669,17 +702,15 @@ export class ImportService {
       }
 
       const perBook = buildInitialPerBookResults(params.groups, match, preview.classified);
-      const mergeEntries = preview.classified.filter(
-        (entry) => entry.bucket === "merge" && entry.mergeDecision?.action === "merge" && Boolean(entry.overlap)
-      );
       const queue = preview.classified
-        .filter((entry) => entry.bucket === "new")
+        .filter((entry) => entry.bucket === "new" && !confirmedMergeSourceIds.has(entry.item.sourceId))
         .map((entry) => entry.item);
       const runId = this.makeRunId(draft, params.parseResult, now);
       const result = await this.runQueue({
         draft,
         preview,
         mergeEntries,
+        mergePreflightErrors,
         queue,
         groups: params.groups,
         perBook,
@@ -694,6 +725,103 @@ export class ImportService {
       });
       return result;
     });
+  }
+
+  /**
+   * 解析首次执行要重放的合并项：以用户确认预览快照中的 overlap 基线与决定为准；
+   * 预览后目标卡片消失、字段变化或不再是同一合并目标时先记为预检错误（由 runQueue 记入失败项），
+   * 绝不退化为新建卡片；确认快照缺失时退回执行期预览以保持旧调用兼容。
+   */
+  private resolveMergeEntriesForExecution(input: {
+    groups: ImportBookGroup[];
+    mergeDecisions?: Readonly<Record<string, ImportMergeDecision>>;
+    executionPreview: ImportPreview;
+    confirmedPreview: ImportPreview | null;
+  }): {
+    mergeEntries: ClassifiedImportItem[];
+    mergePreflightErrors: Map<string, string>;
+    confirmedMergeSourceIds: Set<string>;
+  } {
+    const mergePreflightErrors = new Map<string, string>();
+    const confirmedMergeSourceIds = new Set<string>();
+    const { executionPreview, confirmedPreview, mergeDecisions } = input;
+    if (!confirmedPreview) {
+      const mergeEntries = executionPreview.classified.filter(
+        (entry) => entry.bucket === "merge" && entry.mergeDecision?.action === "merge" && Boolean(entry.overlap)
+      );
+      return { mergeEntries, mergePreflightErrors, confirmedMergeSourceIds };
+    }
+
+    const confirmedBySourceId = new Map<string, ClassifiedImportItem>();
+    for (const entry of confirmedPreview.classified) {
+      confirmedBySourceId.set(entry.item.sourceId, entry);
+    }
+    const executionBySourceId = new Map<string, ClassifiedImportItem>();
+    for (const entry of executionPreview.classified) {
+      executionBySourceId.set(entry.item.sourceId, entry);
+    }
+    const mergeSourceIds = new Set<string>();
+    for (const [sourceId, decision] of Object.entries(mergeDecisions ?? {})) {
+      if (decision.action === "merge") mergeSourceIds.add(sourceId);
+    }
+    for (const entry of confirmedPreview.classified) {
+      if (entry.mergeDecision?.action === "merge") mergeSourceIds.add(entry.item.sourceId);
+    }
+    for (const sourceId of mergeSourceIds) confirmedMergeSourceIds.add(sourceId);
+
+    const executionGroupByBookId = new Map(input.groups.map((group) => [group.sourceBookId, group]));
+    const confirmedGroupByBookId = new Map(confirmedPreview.groups.map((group) => [group.sourceBookId, group]));
+    const mergeEntries: ClassifiedImportItem[] = [];
+    for (const sourceId of mergeSourceIds) {
+      const confirmedEntry = confirmedBySourceId.get(sourceId);
+      const executionEntry = executionBySourceId.get(sourceId);
+      const baselineOverlap = confirmedEntry?.overlap;
+      if (!baselineOverlap) {
+        // 确认快照中没有该条目的合并基线：仅在执行期预览仍是同一合并目标时按旧路径处理，
+        // 避免把已确认合并但基线丢失的条目误当新建。
+        if (
+          executionEntry?.bucket === "merge"
+          && executionEntry.mergeDecision?.action === "merge"
+          && executionEntry.overlap
+        ) {
+          mergeEntries.push(executionEntry);
+        }
+        continue;
+      }
+      const decisionInput = mergeDecisions?.[sourceId]
+        ?? confirmedEntry.mergeDecision
+        ?? { action: "merge" as const };
+      const resolvedDecision = resolveOverlapDecision(baselineOverlap, {
+        ...decisionInput,
+        action: "merge"
+      });
+      const item = executionEntry?.item ?? confirmedEntry.item;
+      const group = executionEntry?.group
+        ?? confirmedEntry.group
+        ?? executionGroupByBookId.get(item.sourceBookId)
+        ?? confirmedGroupByBookId.get(item.sourceBookId);
+      mergeEntries.push({
+        item,
+        group,
+        bucket: "merge",
+        label: "跨源合并 · 按确认预览基线重放",
+        overlap: baselineOverlap,
+        mergeDecision: resolvedDecision
+      });
+      const sameTarget = Boolean(
+        executionEntry?.bucket === "merge"
+          && executionEntry.overlap
+          && normalizePath(executionEntry.overlap.cardPath) === normalizePath(baselineOverlap.cardPath)
+      );
+      if (!sameTarget) {
+        const targetFile = this.app.vault.getAbstractFileByPath(baselineOverlap.cardPath);
+        const reason = targetFile instanceof TFile
+          ? `目标摘抄卡片已变更或不再是同一合并目标，已停止合并（不覆盖本地编辑、不另建卡片）；请返回数据预览重新确认：${baselineOverlap.cardPath}`
+          : `目标摘抄卡片不存在，已停止合并（不新建替代卡片、不覆盖本地编辑）；请返回数据预览重新确认：${baselineOverlap.cardPath}`;
+        mergePreflightErrors.set(sourceId, reason);
+      }
+    }
+    return { mergeEntries, mergePreflightErrors, confirmedMergeSourceIds };
   }
 
   async retryFailedImport(params: {
@@ -824,6 +952,7 @@ export class ImportService {
     draft: ImportState;
     preview: ImportPreview;
     mergeEntries: ClassifiedImportItem[];
+    mergePreflightErrors?: ReadonlyMap<string, string>;
     queue: ImportParsedItem[];
     groups: ImportBookGroup[];
     perBook: ImportPerBookResult[];
@@ -907,6 +1036,8 @@ export class ImportService {
       const bookName = row?.title ?? group?.sourceTitle ?? item.sourceBookTitle;
       emit(`正在合并《${bookName}》· ${overlap.cardPath}`);
       try {
+        const preflightError = input.mergePreflightErrors?.get(item.sourceId);
+        if (preflightError) throw new Error(preflightError);
         const cardFile = this.app.vault.getAbstractFileByPath(overlap.cardPath);
         if (!(cardFile instanceof TFile)) {
           throw new Error(`目标摘抄卡片不存在：${overlap.cardPath}`);
@@ -932,16 +1063,14 @@ export class ImportService {
             `目标摘抄卡片自预览后已被修改，已阻止合并以避免覆盖本地编辑；请返回数据预览重新确认：${overlap.cardPath}`
           );
         }
-        if (overlap.bookKey) {
-          const parsed = parseFrontmatterEntries(await this.app.vault.read(cardFile));
-          const liveBookKey = parsed.ok
-            ? String(parsed.entries.find((field) => field.key === "book_key")?.value ?? "").trim()
-            : "";
-          if (!parsed.ok || liveBookKey !== overlap.bookKey) {
-            throw new Error(
-              `目标摘抄卡片的书目归属已变更，已阻止合并；请返回数据预览重新确认：${overlap.cardPath}`
-            );
-          }
+        const parsed = parseFrontmatterEntries(await this.app.vault.read(cardFile));
+        const liveBookKey = parsed.ok
+          ? String(parsed.entries.find((field) => field.key === "book_key")?.value ?? "").trim()
+          : "";
+        if (!parsed.ok || liveBookKey !== (overlap.bookKey ?? "").trim()) {
+          throw new Error(
+            `目标摘抄卡片的书目归属已变更，已阻止合并；请返回数据预览重新确认：${overlap.cardPath}`
+          );
         }
         const nextInsight = mergeInsightText(liveSnapshot.insight, item.insight, item.source, item.createdText);
         const nextQuote = mergeQuoteText(
