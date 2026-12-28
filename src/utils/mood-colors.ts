@@ -249,6 +249,15 @@ function hasOwn(object: object, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(object, key);
 }
 
+function defineOwnValue<T>(record: Record<string, T>, key: string, value: T): void {
+  Object.defineProperty(record, key, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true
+  });
+}
+
 function lookupColorEntry(
   moodColors: Readonly<Record<string, string>> | undefined,
   name: string
@@ -266,6 +275,45 @@ function hashMoodName(name: string): number {
   return hash >>> 0;
 }
 
+function hslToHex(hue: number, saturation: number, lightness: number): string {
+  const h = ((hue % 360) + 360) % 360 / 360;
+  const s = Math.min(1, Math.max(0, saturation));
+  const l = Math.min(1, Math.max(0, lightness));
+  const hueToRgb = (p: number, q: number, t: number): number => {
+    let value = t;
+    if (value < 0) value += 1;
+    if (value > 1) value -= 1;
+    if (value < 1 / 6) return p + (q - p) * 6 * value;
+    if (value < 1 / 2) return q;
+    if (value < 2 / 3) return p + (q - p) * (2 / 3 - value) * 6;
+    return p;
+  };
+  let r = l;
+  let g = l;
+  let b = l;
+  if (s !== 0) {
+    const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+    const p = 2 * l - q;
+    r = hueToRgb(p, q, h + 1 / 3);
+    g = hueToRgb(p, q, h);
+    b = hueToRgb(p, q, h - 1 / 3);
+  }
+  return rgbToHex({ r: r * 255, g: g * 255, b: b * 255 });
+}
+
+/** 自动色板耗尽时的兜底：按名称哈希在色相环上确定性取色并避让已占用颜色。 */
+function autoMoodFallbackColor(name: string, used: ReadonlySet<string>): string {
+  const hash = hashMoodName(name);
+  const baseHue = hash % 360;
+  const saturation = 0.52 + ((hash >>> 9) % 16) / 100;
+  const lightness = 0.4 + ((hash >>> 15) % 10) / 100;
+  for (let step = 0; step < 360; step += 1) {
+    const candidate = hslToHex(baseHue + step * 17, saturation, lightness);
+    if (!used.has(candidate)) return candidate;
+  }
+  return "#64748b";
+}
+
 /** 未配置自定义心情的确定性自动色：避开默认色与已占用颜色，可读且稳定。 */
 export function autoMoodColor(mood: string, usedColors: readonly string[] = []): string {
   const name = String(mood ?? "").trim();
@@ -280,12 +328,13 @@ export function autoMoodColor(mood: string, usedColors: readonly string[] = []):
     const candidate = CUSTOM_MOOD_PALETTE[(start + offset) % CUSTOM_MOOD_PALETTE.length];
     if (!used.has(candidate)) return candidate;
   }
-  return CUSTOM_MOOD_PALETTE[start];
+  return autoMoodFallbackColor(name, used);
 }
 
 /**
  * 批量解析心情颜色：配置色优先，其次默认 5 色，其余使用确定性自动色；
- * 自动色会避开已配置/已分配颜色，保证同一组心情内不撞色。
+ * 自动色会避开已配置/已分配颜色，且未配置心情按名称规范排序后统一分配，
+ * 因此结果只取决于「名称集合 + 配置色」，与输入顺序无关，保证同一组心情内不撞色且稳定。
  */
 export function resolveMoodColors(
   moods: readonly string[],
@@ -307,34 +356,69 @@ export function resolveMoodColors(
   for (const defaultColor of Object.values(DEFAULT_MOOD_COLORS)) {
     if (!used.includes(defaultColor)) used.push(defaultColor);
   }
-  const result: Record<string, string> = {};
-  const setResult = (name: string, color: string): void => {
-    Object.defineProperty(result, name, {
-      value: color,
-      enumerable: true,
-      writable: true,
-      configurable: true
-    });
-  };
+  const resolved = new Map<string, string>();
+  const pending: string[] = [];
   for (const name of names) {
     const configured = normalizeHexColor(lookupColorEntry(moodColors, name));
     if (configured) {
-      setResult(name, configured);
+      resolved.set(name, configured);
       continue;
     }
     const defaultColor = normalizeHexColor(DEFAULT_MOOD_COLORS[name]);
     if (defaultColor) {
-      setResult(name, defaultColor);
+      resolved.set(name, defaultColor);
       continue;
     }
+    pending.push(name);
+  }
+  const assigned = new Map<string, string>();
+  const sortedPending = [...pending].sort(compareMoodNames);
+  for (const name of sortedPending) {
     const auto = autoMoodColor(name, used);
-    setResult(name, auto);
+    assigned.set(name, auto);
     used.push(auto);
+  }
+  const result: Record<string, string> = {};
+  for (const name of names) {
+    const color = resolved.get(name) ?? assigned.get(name);
+    if (color) defineOwnValue(result, name, color);
   }
   return result;
 }
 
-/** 解析单个心情的最终颜色（用于摘抄卡片等单条渲染场景）。 */
+function compareMoodNames(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
+/**
+ * 一次性解析一组心情的完整浅/深色配色映射：
+ * 所有渲染消费点（卡片/详情/标题/聚合/统计/快切条）共用同一份解析结果，
+ * 避免单名称解析与批量避让撞色产生不一致。
+ */
+export function buildMoodPaletteMap(
+  moodNames: readonly string[],
+  moodColors?: Readonly<Record<string, string>>
+): Record<string, MoodPalettePair> {
+  const resolved = resolveMoodColors(moodNames, moodColors);
+  const map: Record<string, MoodPalettePair> = {};
+  for (const name of Object.keys(resolved)) {
+    defineOwnValue(map, name, getMoodPalettePair(name, resolved[name]));
+  }
+  return map;
+}
+
+/** 从统一配色映射读取某心情配色；未设置/不存在返回 null。 */
+export function lookupMoodPalette(
+  paletteMap: Readonly<Record<string, MoodPalettePair>> | null | undefined,
+  mood: string | null | undefined
+): MoodPalettePair | null {
+  const name = String(mood ?? "").trim();
+  if (!name || !paletteMap || typeof paletteMap !== "object") return null;
+  if (!hasOwn(paletteMap, name)) return null;
+  return paletteMap[name] ?? null;
+}
+
+/** 单名称兜底解析颜色（无全量数据上下文；数据渲染请统一使用 buildMoodPaletteMap / resolveMoodPaletteMap）。 */
 export function resolveMoodColor(
   mood: string | null | undefined,
   moodColors?: Readonly<Record<string, string>>

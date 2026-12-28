@@ -13,6 +13,7 @@ import {
   UNSET_MOOD_DOT_LIGHT,
   autoMoodColor,
   buildMoodColorsRecord,
+  buildMoodPaletteMap,
   contrastRatio,
   defaultMoodOptions,
   deriveMoodPalette,
@@ -20,6 +21,7 @@ import {
   getMoodPalettePairForColor,
   getMoodPalettePairForMood,
   isValidHexColor,
+  lookupMoodPalette,
   mixHexColors,
   moodOptionsFromSettings,
   moodPaletteStyleVars,
@@ -30,7 +32,7 @@ import {
   suggestMoodName,
   validateMoodRows
 } from "../src/utils/mood-colors.ts";
-import { aggregateMoods } from "../src/utils/explore-logic.ts";
+import { aggregateMoods, resolveMoodPaletteMap } from "../src/utils/explore-logic.ts";
 import { buildMoodDistribution, computeReadingStats } from "../src/utils/stats-logic.ts";
 import type { Excerpt } from "../src/types.ts";
 
@@ -269,6 +271,30 @@ check(
     && DEFAULT_SETTINGS.moodColors["冷静"] === "#3e84e6"
     && !Object.prototype.hasOwnProperty.call(DEFAULT_SETTINGS.moodColors, "专注")
 );
+check(
+  "隐藏字段 homeFile 缺键/空值保持基线默认值且保留旧值",
+  DEFAULT_SETTINGS.homeFile === "Database/藏书阁.base"
+    && normalizeSettings({}).homeFile === "Database/藏书阁.base"
+    && normalizeSettings({ homeFile: "   " }).homeFile === "Database/藏书阁.base"
+    && normalizeSettings({ homeFile: "Legacy/Home.base" }).homeFile === "Legacy/Home.base"
+);
+const protoMoodColors: Record<string, string> = {};
+Object.defineProperty(protoMoodColors, "__proto__", {
+  value: "#123456",
+  enumerable: true,
+  writable: true,
+  configurable: true
+});
+protoMoodColors["专注"] = "#ff8800";
+const protoNormalized = normalizeSettings({ moods: ["__proto__", "专注"], moodColors: protoMoodColors });
+check(
+  "__proto__ 心情键颜色不丢失且不污染原型",
+  Object.prototype.hasOwnProperty.call(protoNormalized.moodColors, "__proto__")
+    && protoNormalized.moodColors["__proto__"] === "#123456"
+    && protoNormalized.moodColors["专注"] === "#ff8800"
+    && Object.getPrototypeOf(protoNormalized.moodColors) === Object.prototype
+    && ({} as Record<string, unknown>).polluted === undefined
+);
 
 console.log("自定义自动配色、校验与设置页编辑行");
 check("自动配色确定且为合法 hex", autoMoodColor("专注") === autoMoodColor("专注") && isHex(autoMoodColor("专注")));
@@ -447,6 +473,138 @@ check(
   })()
 );
 
+console.log("跨消费点遗留自定义心情自动色一致性（P1 回归）");
+const legacyConfiguredMoods = [...DEFAULT_MOOD_NAMES, "规划"];
+const legacyMoodColors = { ...DEFAULT_MOOD_COLORS, "规划": "#c94f8a" };
+const legacyMoodNames = ["灵感", "夜读", "专注", "顿悟", "复盘", "反思", "平静", "期待", "focus", "review"];
+const legacyExcerpts: Excerpt[] = [
+  ...legacyMoodNames.map((mood, index) => excerpt({
+    path: `legacy/${index}.md`,
+    mood,
+    bookKey: "L",
+    created: `2026/02/${String(index + 1).padStart(2, "0")}`
+  })),
+  ...DEFAULT_MOOD_NAMES.map((mood, index) => excerpt({
+    path: `default/${index}.md`,
+    mood,
+    bookKey: "D",
+    created: `2026/01/${String(index + 1).padStart(2, "0")}`
+  }))
+];
+const unifiedMap = resolveMoodPaletteMap(legacyConfiguredMoods, legacyExcerpts, legacyMoodColors);
+const unifiedMapReversed = resolveMoodPaletteMap(
+  [...legacyConfiguredMoods].reverse(),
+  [...legacyExcerpts].reverse(),
+  legacyMoodColors
+);
+check(
+  "统一映射覆盖设置心情与全部遗留中英文心情",
+  legacyConfiguredMoods.every((mood) => lookupMoodPalette(unifiedMap, mood) !== null)
+    && legacyMoodNames.every((mood) => lookupMoodPalette(unifiedMap, mood) !== null)
+);
+const legacyPalettes = legacyMoodNames.map((mood) => lookupMoodPalette(unifiedMap, mood)!);
+check(
+  "10 个未配置遗留心情自动色互不撞色并避开默认/已配置颜色",
+  new Set(legacyPalettes.map((palette) => palette.light.dot)).size === legacyMoodNames.length
+    && new Set(legacyPalettes.map((palette) => palette.dark.dot)).size === legacyMoodNames.length
+    && legacyPalettes.every((palette) =>
+      isHex(palette.light.dot)
+      && isHex(palette.dark.dot)
+      && palette.light.dot !== "#c94f8a"
+      && !Object.values(DEFAULT_MOOD_COLORS).includes(palette.light.dot)
+      && contrastRatio(palette.light.text, palette.light.bg) >= 4.5
+      && contrastRatio(palette.dark.text, palette.dark.bg) >= 4.5
+    )
+);
+check(
+  "遗留心情自动色对设置/摘抄顺序变化稳定",
+  legacyMoodNames.every((mood) => {
+    const forward = lookupMoodPalette(unifiedMap, mood);
+    const reversed = lookupMoodPalette(unifiedMapReversed, mood);
+    return forward !== null && reversed !== null && JSON.stringify(forward) === JSON.stringify(reversed);
+  })
+);
+const aggregatedForward = aggregateMoods(legacyConfiguredMoods, legacyExcerpts, legacyMoodColors);
+const aggregatedReversed = aggregateMoods(
+  [...legacyConfiguredMoods].reverse(),
+  [...legacyExcerpts].reverse(),
+  legacyMoodColors
+);
+check(
+  "聚合/快切条配色与统一映射逐项一致（含顺序变化）",
+  legacyMoodNames.every((mood) => {
+    const forward = aggregatedForward.items.find((item) => item.mood === mood);
+    const reversed = aggregatedReversed.items.find((item) => item.mood === mood);
+    const mapPalette = lookupMoodPalette(unifiedMap, mood);
+    return Boolean(forward && reversed && mapPalette)
+      && JSON.stringify(forward!.palette) === JSON.stringify(mapPalette)
+      && JSON.stringify(reversed!.palette) === JSON.stringify(mapPalette)
+      && forward!.color === mapPalette!.light.dot
+      && reversed!.color === mapPalette!.light.dot;
+  })
+);
+const statRowsForward = buildMoodDistribution(legacyConfiguredMoods, legacyExcerpts, legacyMoodColors);
+const statRowsReversed = buildMoodDistribution(
+  [...legacyConfiguredMoods].reverse(),
+  [...legacyExcerpts].reverse(),
+  legacyMoodColors
+);
+check(
+  "统计心情分布色点与统一映射/聚合一致（含顺序变化）",
+  legacyMoodNames.every((mood) => {
+    const forward = statRowsForward.find((row) => row.label === mood);
+    const reversed = statRowsReversed.find((row) => row.label === mood);
+    const mapPalette = lookupMoodPalette(unifiedMap, mood);
+    return Boolean(forward && reversed && mapPalette)
+      && forward!.dotColor === mapPalette!.light.dot
+      && forward!.darkDotColor === mapPalette!.dark.dot
+      && reversed!.dotColor === mapPalette!.light.dot
+      && reversed!.darkDotColor === mapPalette!.dark.dot;
+  })
+);
+const legacyReadingStats = computeReadingStats({
+  books: [],
+  excerpts: legacyExcerpts,
+  configuredMoods: legacyConfiguredMoods,
+  moodColors: legacyMoodColors
+});
+check(
+  "computeReadingStats 心情分布与统一映射一致",
+  legacyMoodNames.every((mood) => {
+    const row = legacyReadingStats.moodRows.find((item) => item.label === mood);
+    const mapPalette = lookupMoodPalette(unifiedMap, mood);
+    return Boolean(row && mapPalette)
+      && row!.dotColor === mapPalette!.light.dot
+      && row!.darkDotColor === mapPalette!.dark.dot;
+  })
+);
+check(
+  "卡片/详情/标题消费的统一映射样式变量与聚合统计一致",
+  legacyMoodNames.every((mood) => {
+    const palette = lookupMoodPalette(unifiedMap, mood)!;
+    const vars = moodPaletteStyleVars(palette);
+    const statRow = statRowsForward.find((row) => row.label === mood)!;
+    return vars["--zz-mood-light-dot"] === statRow.dotColor
+      && vars["--zz-mood-dark-dot"] === statRow.darkDotColor
+      && vars["--zz-mood-light-bg"] === palette.light.bg
+      && vars["--zz-mood-light-border"] === palette.light.border
+      && vars["--zz-mood-light-text"] === palette.light.text
+      && Object.values(vars).every(isHex);
+  })
+);
+check(
+  "buildMoodPaletteMap 与 resolveMoodPaletteMap 对同一列表结果一致",
+  (() => {
+    const direct = buildMoodPaletteMap(
+      [...legacyConfiguredMoods, ...legacyMoodNames],
+      legacyMoodColors
+    );
+    return legacyMoodNames.every((mood) =>
+      JSON.stringify(direct[mood]) === JSON.stringify(unifiedMap[mood])
+    );
+  })()
+);
+
 console.log("设置页移除项与结构静态断言");
 const settingsSource = await readFile("src/settings.ts", "utf8");
 const centerViewSource = await readFile("src/ui/center-view.ts", "utf8");
@@ -456,13 +614,20 @@ const mainSource = await readFile("src/main.ts", "utf8");
 check(
   "设置页不再展示「拾墨主页文件（兼容保留）」",
   !settingsSource.includes("拾墨主页文件")
-    && !settingsSource.includes("Database/藏书阁.base")
     && !settingsSource.includes("保留旧配置项以兼容既有设置")
+    && !settingsSource.includes("setPlaceholder(\"Database/藏书阁.base\")")
 );
 check(
-  "normalizeSettings 仍隐藏保留 homeFile 归一化兼容",
+  "normalizeSettings 仍隐藏保留 homeFile 归一化兼容且默认值保持基线",
   settingsSource.includes("homeFile: normalizePathValue(raw.homeFile, DEFAULT_SETTINGS.homeFile)")
+    && settingsSource.includes("homeFile: \"Database/藏书阁.base\"")
     && normalizeSettings({ homeFile: "Legacy/Home.base" }).homeFile === "Legacy/Home.base"
+    && normalizeSettings({}).homeFile === "Database/藏书阁.base"
+);
+check(
+  "normalizeMoodSettings 使用无原型映射避免 __proto__ 键丢失",
+  settingsSource.includes("const rawColors: Record<string, unknown> = Object.create(null);")
+    && settingsSource.includes("const explicitColors: Record<string, string> = Object.create(null);")
 );
 check(
   "设置页移除整个「高亮导入与账本」分区与两个按钮",
@@ -494,12 +659,23 @@ check(
   "摘抄卡片与详情不再拼接任意 mood 类名，改用安全主题类与 CSS 变量",
   !centerViewSource.includes("zz-mood-${excerpt.mood}")
     && !centerViewSource.includes("var(--mood-")
-    && centerViewSource.includes("zz-excerpt-card${excerptMood ? \" zz-mood-themed\"")
-    && centerViewSource.includes("zz-excerpt-hero-card${excerptMood ? \" zz-mood-themed\"")
+    && centerViewSource.includes("zz-excerpt-card${excerptPalette ? \" zz-mood-themed\"")
+    && centerViewSource.includes("zz-excerpt-hero-card${excerptPalette ? \" zz-mood-themed\"")
     && centerViewSource.includes("aggregateMoods(this.plugin.settings.moods, excerpts, this.plugin.settings.moodColors)")
     && centerViewSource.includes("moodColors: this.plugin.settings.moodColors")
     && centerViewSource.includes("applyMoodPaletteFor")
     && centerViewSource.includes("applyMoodDotColors")
+);
+check(
+  "卡片/详情/标题/聚合/快切条共用统一心情配色映射（无单名称解析残留）",
+  !centerViewSource.includes("getMoodPalettePairForMood")
+    && !centerViewSource.includes("resolveMoodColor(")
+    && centerViewSource.includes("resolveMoodPaletteMap(")
+    && centerViewSource.includes("lookupMoodPalette(this.getMoodPaletteMap(), excerptMood)")
+    && centerViewSource.includes("applyMoodPaletteFor(title, selection.mood, this.getMoodPaletteMap())")
+    && centerViewSource.includes("applyMoodPalettePair(card, item.palette)")
+    && centerViewSource.includes("applyMoodPalettePair(chip, item.palette)")
+    && centerViewSource.includes("this.moodPaletteMap = null;")
 );
 check(
   "styles.css 移除硬编码默认 5 心情类/token，改用主题变量与 .zz-mood-themed",

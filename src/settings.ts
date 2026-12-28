@@ -44,8 +44,8 @@ export const DEFAULT_SETTINGS: ZhaiZhaiSettings = {
   includeThinkingCallouts: true,
   includeDataviewSection: true,
   wrapNameInBookBrackets: true,
-  /** 历史兼容隐藏字段：设置页不再展示，仅保留旧 data.json 读取归一化。 */
-  homeFile: "",
+  /** 历史兼容隐藏字段：设置页不再展示；缺键/空值仍回退基线默认值以兼容旧 data.json。 */
+  homeFile: "Database/藏书阁.base",
   aiModel: { ...DEFAULT_AI_CONFIG }
 };
 
@@ -107,7 +107,7 @@ function normalizeMoodSettings(raw: Record<string, unknown>): { moods: string[];
     for (const item of raw.moods.split(/[,，]/)) addName(item);
   }
   const finalNames = names.length > 0 ? names : [...DEFAULT_MOOD_NAMES];
-  const explicitColors: Record<string, string> = {};
+  const explicitColors: Record<string, string> = Object.create(null);
   for (const name of finalNames) {
     if (!Object.prototype.hasOwnProperty.call(rawColors, name)) continue;
     const normalized = normalizeHexColor(rawColors[name]);

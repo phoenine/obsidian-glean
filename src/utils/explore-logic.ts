@@ -9,8 +9,7 @@ import type { Book, Excerpt } from "../types";
 import { normalizeTagLabel, normalizeTagLabels } from "./tags";
 import { collectMoodOptions } from "./view-logic";
 import {
-  getMoodPalettePair,
-  resolveMoodColors,
+  buildMoodPaletteMap,
   type MoodPalettePair
 } from "./mood-colors";
 
@@ -90,6 +89,18 @@ function normalizeExcerptMood(excerpt: Pick<Excerpt, "mood">): string {
   return String(excerpt.mood ?? "").trim();
 }
 
+/**
+ * 统一心情配色映射：设置 moods + 数据中遗留自定义心情按 collectMoodOptions 全量收集后
+ * 一次性解析（自动色按名称规范排序避让撞色），供聚合/统计/卡片/详情/快切条/标题共用。
+ */
+export function resolveMoodPaletteMap(
+  configuredMoods: readonly string[],
+  excerpts: readonly Pick<Excerpt, "mood">[],
+  moodColors?: Readonly<Record<string, string>>
+): Record<string, MoodPalettePair> {
+  return buildMoodPaletteMap(collectMoodOptions(configuredMoods, excerpts), moodColors);
+}
+
 /** 聚合统计：按设置项 + 数据中的自定义心情动态生成心情分布与未设心情入口。 */
 export function aggregateMoods(
   configuredMoods: readonly string[],
@@ -97,7 +108,7 @@ export function aggregateMoods(
   moodColors?: Readonly<Record<string, string>>
 ): MoodAggregation {
   const moods = collectMoodOptions(configuredMoods, excerpts);
-  const resolvedColors = resolveMoodColors(moods, moodColors);
+  const paletteMap = buildMoodPaletteMap(moods, moodColors);
   const byMood = new Map<string, Excerpt[]>(moods.map((mood) => [mood, []]));
   const unsetList: Excerpt[] = [];
   for (const excerpt of excerpts) {
@@ -112,7 +123,8 @@ export function aggregateMoods(
   const total = excerpts.length;
   const items = moods.map((mood) => {
     const list = byMood.get(mood) ?? [];
-    const color = resolvedColors[mood];
+    const palette = paletteMap[mood];
+    const color = palette.light.dot;
     const latest = [...list].sort((a, b) =>
       String(b.created ?? "").localeCompare(String(a.created ?? ""))
     )[0];
@@ -125,7 +137,7 @@ export function aggregateMoods(
       hint: getMoodHint(mood),
       tone: getMoodTone(mood),
       color,
-      palette: getMoodPalettePair(mood, color)
+      palette
     };
   });
   return {

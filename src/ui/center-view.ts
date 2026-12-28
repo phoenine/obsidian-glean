@@ -50,7 +50,7 @@ import {
 } from "../utils/view-logic";
 import { normalizeTagLabels } from "../utils/tags";
 import {
-  getMoodPalettePairForMood,
+  lookupMoodPalette,
   moodPaletteStyleVars,
   type MoodPalettePair
 } from "../utils/mood-colors";
@@ -78,6 +78,7 @@ import {
   hasExploreSubFilters,
   moodBarPercent,
   removeIntersectTag,
+  resolveMoodPaletteMap,
   sortTagStats,
   tagTier,
   MAX_INTERSECT_TAGS,
@@ -118,8 +119,15 @@ function applyMoodPalettePair(element: HTMLElement, palette: MoodPalettePair): v
   }
 }
 
-function applyMoodPaletteFor(element: HTMLElement, mood: string | null | undefined, moodColors?: Readonly<Record<string, string>>): void {
-  applyMoodPalettePair(element, getMoodPalettePairForMood(mood, moodColors));
+function applyMoodPaletteFor(
+  element: HTMLElement,
+  mood: string | null | undefined,
+  paletteMap: Readonly<Record<string, MoodPalettePair>> | null
+): boolean {
+  const palette = lookupMoodPalette(paletteMap, mood);
+  if (!palette) return false;
+  applyMoodPalettePair(element, palette);
+  return true;
 }
 
 function applyMoodDotColors(element: HTMLElement, lightDot: string, darkDot: string): void {
@@ -197,6 +205,8 @@ export class ZhaiZhaiView extends ItemView {
   private excerptSearch = "";
   private excerptBookFilter = "all";
   private excerptMoodFilter = "all";
+  /** 本次渲染共用的统一心情配色映射（设置 moods + 数据遗留 moods 一次性解析）。 */
+  private moodPaletteMap: Record<string, MoodPalettePair> | null = null;
 
   // P1 聚合浏览（心情与标签）状态
   private exploreView: ExploreView = "overview";
@@ -465,6 +475,7 @@ export class ZhaiZhaiView extends ItemView {
   // ============ 渲染入口 ============
 
   render(): void {
+    this.moodPaletteMap = null;
     const root = this.containerEl.children[1] as HTMLElement;
     this.captureFocus(root);
     this.hideTooltip();
@@ -1169,6 +1180,18 @@ export class ZhaiZhaiView extends ItemView {
     this.renderExploreDrilldown(stage);
   }
 
+  /** 统一心情配色映射：卡片/详情/标题与聚合/统计/快切条共用同一份解析结果。 */
+  private getMoodPaletteMap(): Record<string, MoodPalettePair> {
+    if (!this.moodPaletteMap) {
+      this.moodPaletteMap = resolveMoodPaletteMap(
+        this.plugin.settings.moods,
+        this.plugin.excerpts.listExcerpts(),
+        this.plugin.settings.moodColors
+      );
+    }
+    return this.moodPaletteMap;
+  }
+
   private renderExploreOverview(stage: HTMLElement): void {
     const excerpts = this.plugin.excerpts.listExcerpts();
     const moodAgg = aggregateMoods(this.plugin.settings.moods, excerpts, this.plugin.settings.moodColors);
@@ -1463,8 +1486,10 @@ export class ZhaiZhaiView extends ItemView {
       if (selection.mood === MOOD_UNSET_KEY) {
         contextLeft.createSpan({ cls: "zz-explore-active-title", text: "未设心情" });
       } else {
-        const title = contextLeft.createSpan({ cls: "zz-explore-active-title zz-mood-themed zz-mood-title" });
-        applyMoodPaletteFor(title, selection.mood, this.plugin.settings.moodColors);
+        const title = contextLeft.createSpan({ cls: "zz-explore-active-title" });
+        if (applyMoodPaletteFor(title, selection.mood, this.getMoodPaletteMap())) {
+          title.addClass("zz-mood-themed", "zz-mood-title");
+        }
         const dot = title.createSpan({ cls: "zz-mood-dot" });
         dot.setAttribute("aria-hidden", "true");
         title.createSpan({ text: selection.mood ?? "" });
@@ -2153,10 +2178,11 @@ export class ZhaiZhaiView extends ItemView {
       : null;
     const editing = editingSession !== null;
     const excerptMood = String(excerpt.mood ?? "").trim();
+    const excerptPalette = excerptMood ? lookupMoodPalette(this.getMoodPaletteMap(), excerptMood) : null;
     const card = parent.createEl("article", {
-      cls: `zz-excerpt-card${excerptMood ? " zz-mood-themed" : ""}${options.selected ? " is-selected" : ""}${editing ? " is-editing" : ""}`
+      cls: `zz-excerpt-card${excerptPalette ? " zz-mood-themed" : ""}${options.selected ? " is-selected" : ""}${editing ? " is-editing" : ""}`
     });
-    if (excerptMood) applyMoodPaletteFor(card, excerptMood, this.plugin.settings.moodColors);
+    if (excerptPalette) applyMoodPalettePair(card, excerptPalette);
     card.addEventListener("click", () => {
       if (this.inlineEditExcerptPath === excerpt.path) return;
       if (this.inlineEditExcerptPath) {
@@ -2624,8 +2650,9 @@ export class ZhaiZhaiView extends ItemView {
   private renderExcerptInfoCard(parent: HTMLElement, excerpt: Excerpt): void {
     const sourceBook = excerpt.bookKey ? this.plugin.books.getBookByKey(excerpt.bookKey) : null;
     const excerptMood = String(excerpt.mood ?? "").trim();
-    const card = section(parent, `zz-excerpt-hero-card${excerptMood ? " zz-mood-themed" : ""}`);
-    if (excerptMood) applyMoodPaletteFor(card, excerptMood, this.plugin.settings.moodColors);
+    const excerptPalette = excerptMood ? lookupMoodPalette(this.getMoodPaletteMap(), excerptMood) : null;
+    const card = section(parent, `zz-excerpt-hero-card${excerptPalette ? " zz-mood-themed" : ""}`);
+    if (excerptPalette) applyMoodPalettePair(card, excerptPalette);
     const head = card.createDiv({ cls: "zz-card-head zz-excerpt-info-head" });
 
     if (sourceBook) {
