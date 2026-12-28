@@ -80,14 +80,17 @@ import {
   buildPreviewBookSections,
   buildImportPreview,
   computeQuoteDiffParts,
+  computeQuoteReplaceDiff,
   defaultExpandedPreviewBookIds,
   evaluateImportConfirmation,
   evaluateMatchingNextGate,
   extractWikilinkTitle,
   findBaselineMatches,
+  findFuzzyOverlapMatches,
   mergeInsightText,
   mergeQuoteText,
   planImportFileNames,
+  resolveOverlapDecision,
   sortPerBookResultsForDisplay
 } from "../src/utils/import-preview.ts";
 import { parseTauriViewDataset } from "../src/utils/tauriview-import.ts";
@@ -1715,12 +1718,30 @@ console.log("TauriView 解析、跨源合并与多源墓碑");
 
   // 批注与原文合并
   eq("mergeInsightText 空旧值直接填入", mergeInsightText("", "新批注", "tauriview", "2026/12/20"), "新批注");
-  eq("mergeInsightText 新批注包含旧批注直接升级", mergeInsightText("旧批注", "旧批注\n补充解释", "tauriview", "2026/12/20"), "旧批注\n补充解释");
+  eq("mergeInsightText 新批注包含旧批注时保留旧批注并只追加增量", mergeInsightText("旧批注", "旧批注\n补充解释", "tauriview", "2026/12/20"), "旧批注\n补充解释");
+  const containsInsight = mergeInsightText("旧批注（本地格式）", "旧批注(本地格式)\n补充解释", "tauriview", "2026/12/20");
+  check(
+    "mergeInsightText 包含关系不替换本地标点/排版（保留现有批注原文）",
+    containsInsight.startsWith("旧批注（本地格式）")
+      && containsInsight.includes("补充解释")
+      && containsInsight.includes("---\n[来自 TauriView · 2026/12/20]\n旧批注(本地格式)\n补充解释")
+  );
   check("mergeInsightText 双端不同时用分隔线追加", mergeInsightText("Apple 想法", "TauriView AI 解释", "tauriview", "2026/12/20").includes("---\n[来自 TauriView · 2026/12/20]\nTauriView AI 解释"));
-  eq("mergeQuoteText 勾选扩展原文", mergeQuoteText("短句", "短句加后缀", true), "短句加后缀");
+  eq("mergeQuoteText 包含式扩展（现有原文是子串）允许更新", mergeQuoteText("短句", "短句加后缀", true), "短句加后缀");
+  eq("mergeQuoteText 非包含原文默认不整段替换（即使 updateQuote=true）", mergeQuoteText("深度学习不是读更多的书，而是把新知识与旧经验缝合起来。", "深度学习不是读更多的书，而是把新知识与旧经验融合起来，并持续复盘。", true), undefined);
+  eq("mergeQuoteText 非包含原文显式确认 allowReplace 后才替换", mergeQuoteText("旧原文完全不同", "新原文也完全不一样", true, { allowReplace: true }), "新原文也完全不一样");
   eq("mergeQuoteText 未勾选不改原文", mergeQuoteText("短句", "短句加后缀", false), undefined);
   const diff = computeQuoteDiffParts("深度学习不是读更多的书。", "深度学习不是读更多的书。而是把新旧知识缝合起来。");
   check("computeQuoteDiffParts 识别共有段与新增后缀", diff?.shared === "深度学习不是读更多的书。" && diff?.suffix === "而是把新旧知识缝合起来。");
+  const replaceDiff = computeQuoteReplaceDiff("深度学习不是读更多的书。", "深度阅读不是读更多的书。");
+  check(
+    "computeQuoteReplaceDiff 定位共有前后缀与被替换/新增片段",
+    replaceDiff?.commonPrefix === "深度"
+      && replaceDiff?.removed === "学习"
+      && replaceDiff?.added === "阅读"
+      && replaceDiff?.commonSuffix === "不是读更多的书。"
+  );
+  check("computeQuoteReplaceDiff 对包含式扩展返回 null（由包含 diff 处理）", computeQuoteReplaceDiff("短句", "短句加后缀") === null);
 
   // 跨源重叠分类与确认门禁
   const crossShelf = [{ bookKey: "COGKEY", name: "认知觉醒", author: ["周岭"], source: ["APPLE"] }];
@@ -1766,6 +1787,134 @@ console.log("TauriView 解析、跨源合并与多源墓碑");
     books: crossShelf
   });
   check("有未决断跨源重叠时确认门禁阻断", !blockedGate.allowed && blockedGate.undecidedMergeCount === 2);
+
+  // 默认覆盖语义：包含式扩展默认推荐；非包含 fuzzy 默认保留现有原文，替换需显式确认
+  const quoteBaseExisting = "深度学习不是读更多的书，而是把新知识与旧经验缝合起来。";
+  const quoteNonContainIncoming = "深度学习不是读更多的书，而是把新知识与旧经验融合起来，并持续复盘。";
+  check(
+    "非包含但更长的 fuzzy 原文被判为需显式确认替换而非默认扩展",
+    quoteNonContainIncoming.length > quoteBaseExisting.length
+      && findFuzzyOverlapMatches(
+        { quote: quoteNonContainIncoming },
+        "COGKEY",
+        "认知觉醒",
+        [{ path: "读书卡片/noncontain.md", bookKey: "COGKEY", quote: quoteBaseExisting, insight: "现有批注" }]
+      ).length === 1
+  );
+  const nonContainParse = parseTauriViewDataset({
+    fileName: "TauriView",
+    libraryJsonText: JSON.stringify({ version: 1, books: [{ id: "b1", title: "认知觉醒", author: "周岭", kind: "epub" }] }),
+    annotationFiles: {
+      b1: JSON.stringify([
+        { id: "nc1", text: quoteNonContainIncoming, note: "新来源批注", createdAt: new Date(2026, 11, 20, 8, 3, 0).getTime() }
+      ])
+    }
+  }, { now: tvNow });
+  const nonContainGroups = buildImportBookGroups({
+    source: "tauriview",
+    rawBooks: nonContainParse.books,
+    books: crossShelf,
+    ledger: emptyImportState(),
+    defaultStatus: "在读"
+  });
+  const nonContainExcerpts = [{ path: "读书卡片/noncontain.md", bookKey: "COGKEY", quote: quoteBaseExisting, insight: "现有批注" }];
+  const nonContainPreview = buildImportPreview({
+    parseResult: nonContainParse,
+    groups: nonContainGroups,
+    ledger: emptyImportState(),
+    books: crossShelf,
+    existingExcerpts: nonContainExcerpts,
+    existingPaths: nonContainExcerpts.map((entry) => entry.path),
+    excerptsFolder: "读书卡片"
+  });
+  const nonContainEntry = nonContainPreview.classified[0];
+  check(
+    "非包含 fuzzy 跨源重叠默认不勾选替换原文（仅追加批注）",
+    nonContainEntry?.bucket === "merge"
+      && nonContainEntry.overlap?.kind === "fuzzy-quote"
+      && nonContainEntry.overlap.incomingQuoteMoreComplete === false
+      && nonContainEntry.overlap.incomingQuoteReplacesExisting === true
+      && nonContainEntry.overlap.recommended === "merge"
+      && nonContainEntry.mergeDecision?.action === "undecided"
+      && nonContainEntry.mergeDecision?.updateQuote === false
+      && nonContainEntry.mergeDecision?.replaceQuote === false
+  );
+  const legacyUnsafeDecision = resolveOverlapDecision(nonContainEntry!.overlap!, { action: "merge", updateQuote: true });
+  check(
+    "旧的非包含 updateQuote=true 决定被保守降级为保留现有原文",
+    legacyUnsafeDecision.action === "merge" && legacyUnsafeDecision.updateQuote === false && legacyUnsafeDecision.replaceQuote === false
+  );
+  const explicitReplaceDecision = resolveOverlapDecision(nonContainEntry!.overlap!, { action: "merge", updateQuote: true, replaceQuote: true });
+  check(
+    "非包含替换仅在显式 replaceQuote 确认后生效",
+    explicitReplaceDecision.updateQuote === true && explicitReplaceDecision.replaceQuote === true
+  );
+  const nonContainMergedSafe = buildImportPreview({
+    parseResult: nonContainParse,
+    groups: nonContainGroups,
+    ledger: emptyImportState(),
+    books: crossShelf,
+    existingExcerpts: nonContainExcerpts,
+    existingPaths: nonContainExcerpts.map((entry) => entry.path),
+    excerptsFolder: "读书卡片",
+    mergeDecisions: { "tauriview:highlight:b1:nc1": { action: "merge", updateQuote: true } }
+  });
+  check(
+    "未显式确认的非包含合并决定不更新原文",
+    nonContainMergedSafe.classified[0]?.mergeDecision?.updateQuote === false
+      && nonContainMergedSafe.classified[0]?.mergeDecision?.replaceQuote === false
+  );
+  const nonContainMergedExplicit = buildImportPreview({
+    parseResult: nonContainParse,
+    groups: nonContainGroups,
+    ledger: emptyImportState(),
+    books: crossShelf,
+    existingExcerpts: nonContainExcerpts,
+    existingPaths: nonContainExcerpts.map((entry) => entry.path),
+    excerptsFolder: "读书卡片",
+    mergeDecisions: { "tauriview:highlight:b1:nc1": { action: "merge", updateQuote: true, replaceQuote: true } }
+  });
+  check(
+    "显式确认 replaceQuote 后允许整段替换原文",
+    nonContainMergedExplicit.classified[0]?.mergeDecision?.updateQuote === true
+      && nonContainMergedExplicit.classified[0]?.mergeDecision?.replaceQuote === true
+  );
+
+  // 包含式 fuzzy 仍默认安全扩展（现有原文作为子串保留）
+  const containParse = parseTauriViewDataset({
+    fileName: "TauriView",
+    libraryJsonText: JSON.stringify({ version: 1, books: [{ id: "b1", title: "认知觉醒", author: "周岭", kind: "epub" }] }),
+    annotationFiles: {
+      b1: JSON.stringify([
+        { id: "ct1", text: "深度学习不是读更多的书。而是把新旧知识缝合起来。", note: "", createdAt: new Date(2026, 11, 20, 8, 4, 0).getTime() }
+      ])
+    }
+  }, { now: tvNow });
+  const containGroups = buildImportBookGroups({
+    source: "tauriview",
+    rawBooks: containParse.books,
+    books: crossShelf,
+    ledger: emptyImportState(),
+    defaultStatus: "在读"
+  });
+  const containExcerpts = [{ path: "读书卡片/contain.md", bookKey: "COGKEY", quote: "深度学习不是读更多的书。", insight: "" }];
+  const containPreview = buildImportPreview({
+    parseResult: containParse,
+    groups: containGroups,
+    ledger: emptyImportState(),
+    books: crossShelf,
+    existingExcerpts: containExcerpts,
+    existingPaths: containExcerpts.map((entry) => entry.path),
+    excerptsFolder: "读书卡片"
+  });
+  check(
+    "包含式扩展默认推荐合并并默认勾选更新原文（现有原文作为子串保留）",
+    containPreview.classified[0]?.overlap?.incomingQuoteMoreComplete === true
+      && containPreview.classified[0]?.overlap?.incomingQuoteReplacesExisting === false
+      && containPreview.classified[0]?.overlap?.recommended === "merge"
+      && containPreview.classified[0]?.mergeDecision?.updateQuote === true
+      && containPreview.classified[0]?.mergeDecision?.replaceQuote === false
+  );
 
   // 多源卡片删除同步墓碑
   let multiLedger = emptyImportState();

@@ -8330,6 +8330,14 @@
   padding: 0 2px;
 }
 
+.zz-imp-diff-removed {
+  background: var(--zz-danger-soft);
+  border-bottom: 1.5px solid var(--zz-danger);
+  border-radius: 3px;
+  padding: 0 2px;
+  text-decoration: line-through;
+}
+
 .zz-imp-merge-preview {
   background: var(--zz-accent-softer);
   border-top: 1px dashed var(--zz-border);

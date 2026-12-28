@@ -3202,6 +3202,676 @@ console.log("导入匹配无 key 旧书：补齐 book_key 后绑定");
   );
 }
 
+// ---- Item 59 + Item 60 合并语义兼容：无 key 旧书 + 旧空 key 卡片走确认合并 ----
+console.log("无 key 旧书与旧空 key 卡片合并兼容（补齐 key + 合并基线/冲突保护）");
+{
+  const oldBookPath = "Books/《无钥匙合并书》.md";
+  const oldCardPath = "读书卡片/旧空key合并卡.md";
+  const oldBookContent = [
+    "---",
+    "name: 无钥匙合并书",
+    "author:",
+    "  - 合并作者",
+    "custom_keep: 合并保留",
+    "---",
+    "",
+    "合并书正文保留",
+    ""
+  ].join("\n");
+  const oldCardContent = [
+    "---",
+    "created: 2024/01/01",
+    "book_key:",
+    "quote: 合并原文",
+    'book: "[[《无钥匙合并书》]]"',
+    "insight:",
+    "custom_card_field: 保留",
+    "---",
+    "",
+    "旧合并卡正文保留",
+    ""
+  ].join("\n");
+  const env = makeEnv({
+    [oldBookPath]: oldBookContent,
+    [oldCardPath]: oldCardContent
+  });
+  await env.service.init();
+  const mergeKindleText = [
+    "无钥匙合并书 (合并作者)",
+    "- 您在位置 #1-2的标注 | 添加于 2024年2月2日 上午08:00:00",
+    "合并原文",
+    "",
+    "==========",
+    "无钥匙合并书 (合并作者)",
+    "- 您在位置 #1-2的笔记 | 添加于 2024年2月2日 上午08:05:00",
+    "新来源合并批注",
+    "",
+    "=========="
+  ].join("\n");
+  const parseResult = env.service.parseKindleFile("My Clippings.txt", new TextEncoder().encode(mergeKindleText));
+  const preview = await env.service.prepareImport(parseResult);
+  const mergeEntry = preview.classified.find((entry) => entry.bucket === "merge" && entry.overlap);
+  const mergeBookKey = /^book_key: ([A-F0-9]{32})$/m.exec(env.app.vault.contents.get(oldBookPath) ?? "")?.[1] ?? "";
+  check(
+    "无 key 旧书 + 旧空 key 卡片预览识别为待确认合并且书籍已补齐 key",
+    Boolean(mergeEntry)
+      && mergeEntry!.overlap!.cardPath === oldCardPath
+      && preview.summary.undecidedMergeCount === 1
+      && /^[A-F0-9]{32}$/.test(mergeBookKey),
+    JSON.stringify({ summary: preview.summary, key: mergeBookKey })
+  );
+  const mergeDecisions = {
+    [mergeEntry!.item.sourceId]: { action: "merge" as const, updateQuote: false }
+  };
+  const preview2 = env.service.buildPreviewWithGroups(parseResult, preview.groups, mergeDecisions);
+  const exec = await env.service.executeImport({
+    parseResult,
+    groups: preview2.groups,
+    mergeDecisions
+  });
+  const cardAfter = env.app.vault.contents.get(oldCardPath) ?? "";
+  const bookAfter = env.app.vault.contents.get(oldBookPath) ?? "";
+  const ledgerAfter = env.service.getLedgerState();
+  check(
+    "确认合并后旧空 key 卡片补齐真实 book_key、保留未知字段/正文并写入批注",
+    exec.failedItems.length === 0
+      && exec.mergedCount === 1
+      && cardAfter.includes(`book_key: ${mergeBookKey}`)
+      && cardAfter.includes("custom_card_field: 保留")
+      && cardAfter.includes("新来源合并批注")
+      && cardAfter.endsWith("\n\n旧合并卡正文保留\n")
+      && ledgerAfter.items[mergeEntry!.item.sourceId]?.bookKey === mergeBookKey,
+    JSON.stringify({ exec, cardAfter, ledger: ledgerAfter.items })
+  );
+  check(
+    "合并补齐卡片 key 不改旧书未知字段与正文",
+    bookAfter.includes("custom_keep: 合并保留")
+      && bookAfter.includes(`book_key: ${mergeBookKey}`)
+      && bookAfter.endsWith("\n\n合并书正文保留\n"),
+    bookAfter
+  );
+}
+
+/* =====================================================================
+   跨源合并失败重试 / 冲突保护 / 取消剩余 / 不重复建卡
+   ===================================================================== */
+console.log("跨源合并失败重试（保留合并决定 / 冲突保护 / 取消剩余 / 不重复建卡）");
+{
+  const env = makeEnv({
+    "Books/《认知觉醒》.md": bookNote({ name: "认知觉醒", key: "COGKEY", author: "周岭", source: "APPLE" }),
+    "读书卡片/apple-note.md": excerptNote({ bookKey: "COGKEY", quote: "真正的觉醒是一种发自内心的渴望。", book: "认知觉醒", insight: "" }),
+    "读书卡片/apple-fuzzy.md": excerptNote({ bookKey: "COGKEY", quote: "深度学习不是读更多的书，而是把新知识与旧经验缝合起来。", book: "认知觉醒", insight: "Apple 原感悟" })
+  });
+  await env.service.init();
+  const retryText = [
+    "认知觉醒 (周岭)",
+    "- 您在位置 #10-12的标注 | 添加于 2026年12月20日 上午10:00:00",
+    "真正的觉醒是一种发自内心的渴望。",
+    "",
+    "==========",
+    "认知觉醒 (周岭)",
+    "- 您在位置 #10-12的笔记 | 添加于 2026年12月20日 上午10:05:00",
+    "Kindle 新来源批注",
+    "",
+    "==========",
+    "认知觉醒 (周岭)",
+    "- 您在位置 #20-25的标注 | 添加于 2026年12月20日 上午10:10:00",
+    "深度学习不是读更多的书，而是把新知识与旧经验缝合起来。只有内化才真正属于你。",
+    "",
+    "==========",
+    "认知觉醒 (周岭)",
+    "- 您在位置 #30-35的标注 | 添加于 2026年12月20日 上午10:15:00",
+    "清晰力是把目标拆解到当下可执行的颗粒度。",
+    "",
+    "=========="
+  ].join("\n");
+  const retryParse = env.service.parseKindleFile("My Clippings.txt", new TextEncoder().encode(retryText));
+  const retryNoteItem = retryParse.items.find((item) => item.quote === "真正的觉醒是一种发自内心的渴望。");
+  const retryFuzzyItem = retryParse.items.find((item) => item.quote.startsWith("深度学习不是读更多的书"));
+  const retryNewItem = retryParse.items.find((item) => item.quote.startsWith("清晰力"));
+  check(
+    "合并重试样例解析为 3 条（笔记并入同位置标注）",
+    retryParse.items.length === 3
+      && Boolean(retryNoteItem?.insight.includes("Kindle 新来源批注"))
+      && Boolean(retryFuzzyItem)
+      && Boolean(retryNewItem)
+  );
+
+  const retryPreview1 = await env.service.prepareImport(retryParse);
+  check(
+    "合并重试样例预览：1 新增 · 2 待确认合并 · 0 已导入",
+    retryPreview1.summary.newCount === 1
+      && retryPreview1.summary.undecidedMergeCount === 2
+      && retryPreview1.summary.importedCount === 0
+  );
+  const retryDecisions = {
+    [retryNoteItem!.sourceId]: { action: "merge" as const, updateQuote: false },
+    [retryFuzzyItem!.sourceId]: { action: "merge" as const, updateQuote: true }
+  };
+  const retryPreview2 = env.service.buildPreviewWithGroups(retryParse, retryPreview1.groups, retryDecisions);
+
+  // 首次执行：两条合并写入临时失败，新建卡片成功
+  const realProcess = env.app.vault.process.bind(env.app.vault);
+  const pendingFailPaths = new Set(["读书卡片/apple-note.md", "读书卡片/apple-fuzzy.md"]);
+  env.app.vault.process = async (file, fn) => {
+    if (pendingFailPaths.has(file.path)) {
+      pendingFailPaths.delete(file.path);
+      throw new Error(`temporary merge failure: ${file.path}`);
+    }
+    return realProcess(file, fn);
+  };
+  const firstExec = await env.service.executeImport({
+    parseResult: retryParse,
+    groups: retryPreview2.groups,
+    mergeDecisions: retryDecisions
+  });
+  eq("首次执行：1 新增 / 0 合并 / 2 合并失败", [firstExec.createdCount, firstExec.mergedCount, firstExec.failedItems.length], [1, 0, 2]);
+  const failedNote = firstExec.failedItems.find((entry) => entry.fileHint === "读书卡片/apple-note.md");
+  const failedFuzzy = firstExec.failedItems.find((entry) => entry.fileHint === "读书卡片/apple-fuzzy.md");
+  check(
+    "失败合并项保留合并目标与用户决定元数据",
+    failedNote?.merge?.overlap.cardPath === "读书卡片/apple-note.md"
+      && failedNote?.merge.decision.action === "merge"
+      && failedNote?.merge.decision.updateQuote === false
+      && failedFuzzy?.merge?.overlap.cardPath === "读书卡片/apple-fuzzy.md"
+      && failedFuzzy?.merge.decision.updateQuote === true
+  );
+  check(
+    "首次执行合并失败不新建重复卡/不写合并 active 记录/不重复建书",
+    countFiles(env, "读书卡片/") === 3
+      && Object.keys(env.service.getLedgerState().items).length === 1
+      && bookList(env).length === 1
+  );
+
+  // 重试：处理第 1 条合并后取消，第 2 条失败项应保留原合并元数据
+  let cancelChecks = 0;
+  const cancelledRetry = await env.service.retryFailedImport({
+    result: firstExec,
+    shouldCancel: () => {
+      cancelChecks += 1;
+      return cancelChecks >= 2;
+    }
+  });
+  eq("取消重试：已完成 1 合并，保留剩余 1 条", [cancelledRetry.wasCancelled, cancelledRetry.mergedCount, cancelledRetry.failedItems.length, cancelledRetry.remainingOnCancel], [true, 1, 1, 1]);
+  check(
+    "取消重试保留剩余合并项的目标卡片与决定",
+    cancelledRetry.failedItems[0]?.fileHint === "读书卡片/apple-fuzzy.md"
+      && cancelledRetry.failedItems[0]?.merge?.overlap.cardPath === "读书卡片/apple-fuzzy.md"
+      && cancelledRetry.failedItems[0]?.merge.decision.updateQuote === true
+  );
+  const noteAfterPartial = env.app.vault.contents.get("读书卡片/apple-note.md") ?? "";
+  check(
+    "取消重试已完成的合并已写入原卡片且不新增卡片",
+    noteAfterPartial.includes("Kindle 新来源批注")
+      && countFiles(env, "读书卡片/") === 3
+      && cancelledRetry.createdCount === 1
+  );
+
+  // 目标卡片被本地修改后重试：阻断报错、不覆盖本地编辑、保留失败项
+  const fuzzyOriginal = env.app.vault.contents.get("读书卡片/apple-fuzzy.md") ?? "";
+  const fuzzyEdited = fuzzyOriginal
+    .replace("quote: 深度学习不是读更多的书，而是把新知识与旧经验缝合起来。", "quote: 我在本地改写的原文")
+    .replace("insight: Apple 原感悟", "insight: 我在本地改写的感悟");
+  env.app.vault.addFile("读书卡片/apple-fuzzy.md", fuzzyEdited);
+  const modifiedRetry = await env.service.retryFailedImport({ result: cancelledRetry });
+  check(
+    "目标卡片被本地修改后重试报错且不覆盖本地编辑",
+    modifiedRetry.failedItems.length === 1
+      && modifiedRetry.failedItems[0].error.includes("已被修改")
+      && modifiedRetry.failedItems[0].merge?.overlap.cardPath === "读书卡片/apple-fuzzy.md"
+      && modifiedRetry.failedItems[0].merge.decision.updateQuote === true
+      && env.app.vault.contents.get("读书卡片/apple-fuzzy.md") === fuzzyEdited
+      && modifiedRetry.mergedCount === 1
+      && modifiedRetry.createdCount === 1
+      && countFiles(env, "读书卡片/") === 3
+      && !Object.hasOwn(env.service.getLedgerState().items, retryFuzzyItem!.sourceId)
+  );
+
+  // 目标卡片被删除后重试：阻断报错、不新建重复卡片、保留失败项
+  env.app.vault.removeFile("读书卡片/apple-fuzzy.md");
+  const deletedRetry = await env.service.retryFailedImport({ result: modifiedRetry });
+  check(
+    "目标卡片被删除后重试报错且不另建新卡",
+    deletedRetry.failedItems.length === 1
+      && deletedRetry.failedItems[0].error.includes("目标摘抄卡片不存在")
+      && deletedRetry.failedItems[0].merge?.overlap.cardPath === "读书卡片/apple-fuzzy.md"
+      && countFiles(env, "读书卡片/") === 2
+      && deletedRetry.createdCount === 1
+      && deletedRetry.mergedCount === 1
+  );
+
+  // 恢复原卡片后再次重试：按原合并决定完成，不新建重复卡片/书/来源记录
+  env.app.vault.addFile("读书卡片/apple-fuzzy.md", fuzzyOriginal);
+  const finalRetry = await env.service.retryFailedImport({ result: deletedRetry });
+  const fuzzyFinal = env.app.vault.contents.get("读书卡片/apple-fuzzy.md") ?? "";
+  const noteFinal = env.app.vault.contents.get("读书卡片/apple-note.md") ?? "";
+  const finalLedger = env.service.getLedgerState();
+  check(
+    "恢复目标卡片后重试按原合并决定完成（不新建重复卡片/书）",
+    finalRetry.failedItems.length === 0
+      && finalRetry.createdCount === 1
+      && finalRetry.mergedCount === 2
+      && countFiles(env, "读书卡片/") === 3
+      && bookList(env).length === 1
+      && finalLedger.bookMappings.filter((mapping) => mapping.sourceBookId === retryFuzzyItem!.sourceBookId).length === 1
+      && Object.keys(finalLedger.items).length === 3
+  );
+  check(
+    "重试成功后合并内容写入原卡片并保留旧批注/思考卡片",
+    fuzzyFinal.includes("只有内化才真正属于你")
+      && fuzzyFinal.includes("Apple 原感悟")
+      && noteFinal.includes("Kindle 新来源批注")
+  );
+  check(
+    "重试成功后两个来源 ID 都绑定到原卡片路径",
+    finalLedger.items[retryNoteItem!.sourceId]?.cardPath === "读书卡片/apple-note.md"
+      && finalLedger.items[retryNoteItem!.sourceId]?.merged === true
+      && finalLedger.items[retryFuzzyItem!.sourceId]?.cardPath === "读书卡片/apple-fuzzy.md"
+      && finalLedger.items[retryFuzzyItem!.sourceId]?.merged === true
+      && finalLedger.items[retryNewItem!.sourceId]?.cardPath !== "读书卡片/apple-note.md"
+      && finalLedger.items[retryNewItem!.sourceId]?.cardPath !== "读书卡片/apple-fuzzy.md"
+  );
+}
+
+/* =====================================================================
+   首次执行合并冲突保护（预览后目标卡片被并发本地修改）
+   ===================================================================== */
+console.log("首次执行合并冲突保护（预览后目标卡片被本地修改）");
+{
+  const env = makeEnv({
+    "Books/《认知觉醒》.md": bookNote({ name: "认知觉醒", key: "COGKEY", author: "周岭", source: "APPLE" }),
+    "读书卡片/apple-note.md": excerptNote({ bookKey: "COGKEY", quote: "真正的觉醒是一种发自内心的渴望。", book: "认知觉醒", insight: "" })
+  });
+  await env.service.init();
+  const conflictText = [
+    "认知觉醒 (周岭)",
+    "- 您在位置 #10-12的标注 | 添加于 2026年12月20日 上午10:00:00",
+    "真正的觉醒是一种发自内心的渴望。",
+    "",
+    "==========",
+    "认知觉醒 (周岭)",
+    "- 您在位置 #10-12的笔记 | 添加于 2026年12月20日 上午10:05:00",
+    "首次执行冲突测试批注",
+    "",
+    "=========="
+  ].join("\n");
+  const conflictParse = env.service.parseKindleFile("My Clippings.txt", new TextEncoder().encode(conflictText));
+  const conflictPreview = await env.service.prepareImport(conflictParse);
+  const conflictItem = conflictParse.items[0];
+  check(
+    "首次执行冲突样例预览为 1 条待确认合并",
+    conflictPreview.summary.undecidedMergeCount === 1 && Boolean(conflictItem)
+  );
+  // 模拟 executeImport 内部预览之后、合并写入之前，目标卡片被并发本地修改
+  const realReadSnapshot = env.excerpts.readExcerptEditSnapshot.bind(env.excerpts);
+  let injectedLocalEdit = false;
+  env.excerpts.readExcerptEditSnapshot = async (file) => {
+    if (!injectedLocalEdit && file.path === "读书卡片/apple-note.md") {
+      injectedLocalEdit = true;
+      const current = env.app.vault.contents.get(file.path) ?? "";
+      env.app.vault.addFile(file.path, current.replace("insight:", "insight: 并发本地编辑"));
+    }
+    return realReadSnapshot(file);
+  };
+  const conflictExec = await env.service.executeImport({
+    parseResult: conflictParse,
+    groups: conflictPreview.groups,
+    mergeDecisions: { [conflictItem.sourceId]: { action: "merge", updateQuote: false } }
+  });
+  const conflictCard = env.app.vault.contents.get("读书卡片/apple-note.md") ?? "";
+  check(
+    "首次执行合并前校验预览基线，目标被修改时报错且不覆盖本地编辑",
+    conflictExec.failedItems.length === 1
+      && conflictExec.failedItems[0].error.includes("已被修改")
+      && conflictExec.failedItems[0].merge?.overlap.cardPath === "读书卡片/apple-note.md"
+      && conflictExec.mergedCount === 0
+      && conflictCard.includes("并发本地编辑")
+      && !conflictCard.includes("首次执行冲突测试批注")
+      && countFiles(env, "读书卡片/") === 1
+      && Object.keys(env.service.getLedgerState().items).length === 0
+  );
+}
+
+/* =====================================================================
+   首次执行冲突基线：必须使用用户确认预览时的快照（prepareImport → 修改/删除 → executeImport）
+   ===================================================================== */
+console.log("首次执行合并冲突基线（用户确认预览后修改/删除目标卡片）");
+{
+  const existingQuote = "深度学习不是读更多的书，而是把新知识与旧经验缝合起来。";
+  const incomingQuote = `${existingQuote}只有内化才真正属于你。`;
+  const overwriteKindleText = [
+    "认知觉醒 (周岭)",
+    "- 您在位置 #20-25的标注 | 添加于 2026年12月20日 上午10:10:00",
+    incomingQuote,
+    "",
+    "==========",
+    "认知觉醒 (周岭)",
+    "- 您在位置 #20-25的笔记 | 添加于 2026年12月20日 上午10:11:00",
+    "新来源批注",
+    "",
+    "=========="
+  ].join("\n");
+  const makeFuzzyEnv = () => makeEnv({
+    "Books/《认知觉醒》.md": bookNote({ name: "认知觉醒", key: "COGKEY", author: "周岭", source: "APPLE" }),
+    "读书卡片/apple-fuzzy.md": excerptNote({ bookKey: "COGKEY", quote: existingQuote, book: "认知觉醒", insight: "Apple 原感悟" })
+  });
+
+  // A. 预览确认 replaceQuote 后，把仍 fuzzy 的原文末尾句号改叹号再执行：必须用预览基线拦截
+  const envFuzzy = makeFuzzyEnv();
+  await envFuzzy.service.init();
+  const parseFuzzy = envFuzzy.service.parseKindleFile("My Clippings.txt", new TextEncoder().encode(overwriteKindleText));
+  const fuzzyItem = parseFuzzy.items[0];
+  const previewOld = await envFuzzy.service.prepareImport(parseFuzzy);
+  const replaceDecisions = {
+    [fuzzyItem.sourceId]: { action: "merge" as const, updateQuote: true, replaceQuote: true }
+  };
+  const confirmedPreview = envFuzzy.service.buildPreviewWithGroups(
+    parseFuzzy,
+    previewOld.groups,
+    replaceDecisions
+  );
+  check(
+    "预览确认 replaceQuote 合并基线为原始原文",
+    confirmedPreview.classified[0]?.mergeDecision?.replaceQuote === false
+      && confirmedPreview.classified[0]?.overlap?.existingQuote === existingQuote
+      && confirmedPreview.classified[0]?.overlap?.incomingQuoteMoreComplete === true
+  );
+  const originalFuzzyCard = envFuzzy.app.vault.contents.get("读书卡片/apple-fuzzy.md") ?? "";
+  const editedQuoteCard = originalFuzzyCard.replace(
+    `quote: ${existingQuote}`,
+    `quote: ${existingQuote.slice(0, -1)}！`
+  );
+  envFuzzy.app.vault.addFile("读书卡片/apple-fuzzy.md", editedQuoteCard);
+  const frozenExec = await envFuzzy.service.executeImport({
+    parseResult: parseFuzzy,
+    groups: confirmedPreview.groups,
+    mergeDecisions: replaceDecisions
+  });
+  const cardAfterFrozenExec = envFuzzy.app.vault.contents.get("读书卡片/apple-fuzzy.md") ?? "";
+  check(
+    "预览后仍 fuzzy 原文被改：首次执行按预览基线冲突失败且不整段替换本地叹号原文",
+    frozenExec.failedItems.length === 1
+      && frozenExec.failedItems[0].error.includes("已被修改")
+      && frozenExec.failedItems[0].merge?.overlap.existingQuote === existingQuote
+      && frozenExec.failedItems[0].merge.decision.updateQuote === true
+      && frozenExec.mergedCount === 0
+      && frozenExec.createdCount === 0
+      && cardAfterFrozenExec === editedQuoteCard
+      && cardAfterFrozenExec.includes("！")
+      && !cardAfterFrozenExec.includes("只有内化才真正属于你")
+      && countFiles(envFuzzy, "读书卡片/") === 1
+      && Object.keys(envFuzzy.service.getLedgerState().items).length === 0
+  );
+  const frozenRetry = await envFuzzy.service.retryFailedImport({ result: frozenExec });
+  check(
+    "预览后修改的卡片在重试时仍按用户确认基线拦截",
+    frozenRetry.failedItems.length === 1
+      && frozenRetry.failedItems[0].error.includes("已被修改")
+      && frozenRetry.failedItems[0].merge?.overlap.existingQuote === existingQuote
+      && frozenRetry.mergedCount === 0
+      && frozenRetry.createdCount === 0
+      && envFuzzy.app.vault.contents.get("读书卡片/apple-fuzzy.md") === editedQuoteCard
+      && countFiles(envFuzzy, "读书卡片/") === 1
+      && Object.keys(envFuzzy.service.getLedgerState().items).length === 0
+  );
+  envFuzzy.app.vault.addFile("读书卡片/apple-fuzzy.md", originalFuzzyCard);
+  const restoredFuzzyRetry = await envFuzzy.service.retryFailedImport({ result: frozenRetry });
+  check(
+    "恢复原卡片后重试按原确认决定完成合并且不新建重复卡",
+    restoredFuzzyRetry.failedItems.length === 0
+      && restoredFuzzyRetry.mergedCount === 1
+      && countFiles(envFuzzy, "读书卡片/") === 1
+      && (envFuzzy.app.vault.contents.get("读书卡片/apple-fuzzy.md") ?? "").includes("只有内化才真正属于你")
+  );
+
+  // B. 预览后目标原文被改成完全不再 fuzzy：不得新建替代卡
+  const envNotFuzzy = makeFuzzyEnv();
+  await envNotFuzzy.service.init();
+  const parseNotFuzzy = envNotFuzzy.service.parseKindleFile("My Clippings.txt", new TextEncoder().encode(overwriteKindleText));
+  const notFuzzyItem = parseNotFuzzy.items[0];
+  const notFuzzyPreview = await envNotFuzzy.service.prepareImport(parseNotFuzzy);
+  const notFuzzyDecisions = {
+    [notFuzzyItem.sourceId]: { action: "merge" as const, updateQuote: true }
+  };
+  const notFuzzyConfirmed = envNotFuzzy.service.buildPreviewWithGroups(
+    parseNotFuzzy,
+    notFuzzyPreview.groups,
+    notFuzzyDecisions
+  );
+  const unrelatedCard = excerptNote({
+    bookKey: "COGKEY",
+    quote: "我本地改写成另一段完全不同的摘录内容。",
+    book: "认知觉醒",
+    insight: "本地新感悟"
+  });
+  envNotFuzzy.app.vault.addFile("读书卡片/apple-fuzzy.md", unrelatedCard);
+  const notFuzzyExec = await envNotFuzzy.service.executeImport({
+    parseResult: parseNotFuzzy,
+    groups: notFuzzyConfirmed.groups,
+    mergeDecisions: notFuzzyDecisions
+  });
+  check(
+    "预览后目标不再是 fuzzy：因验收敛失败且不新建替代卡/不覆盖",
+    notFuzzyExec.failedItems.length === 1
+      && (notFuzzyExec.failedItems[0].error.includes("已变更")
+        || notFuzzyExec.failedItems[0].error.includes("不再是同一合并目标"))
+      && notFuzzyExec.failedItems[0].merge?.overlap.cardPath === "读书卡片/apple-fuzzy.md"
+      && notFuzzyExec.failedItems[0].merge?.overlap.existingQuote === existingQuote
+      && notFuzzyExec.mergedCount === 0
+      && notFuzzyExec.createdCount === 0
+      && notFuzzyExec.failedItems.length === 1
+      && envNotFuzzy.app.vault.contents.get("读书卡片/apple-fuzzy.md") === unrelatedCard
+      && countFiles(envNotFuzzy, "读书卡片/") === 1
+      && Object.keys(envNotFuzzy.service.getLedgerState().items).length === 0
+  );
+  const notFuzzyRetry = await envNotFuzzy.service.retryFailedImport({ result: notFuzzyExec });
+  check(
+    "预览后改成非 fuzzy 的卡片在重试时仍按确认基线拦截且不新建",
+    notFuzzyRetry.failedItems.length === 1
+      && notFuzzyRetry.failedItems[0].error.includes("已被修改")
+      && notFuzzyRetry.mergedCount === 0
+      && notFuzzyRetry.createdCount === 0
+      && envNotFuzzy.app.vault.contents.get("读书卡片/apple-fuzzy.md") === unrelatedCard
+      && countFiles(envNotFuzzy, "读书卡片/") === 1
+      && Object.keys(envNotFuzzy.service.getLedgerState().items).length === 0
+  );
+
+  // C. 预览后目标卡片被删除：冲突失败且不新建替代卡
+  const envDeleted = makeFuzzyEnv();
+  await envDeleted.service.init();
+  const parseDeleted = envDeleted.service.parseKindleFile("My Clippings.txt", new TextEncoder().encode(overwriteKindleText));
+  const deletedItem = parseDeleted.items[0];
+  const deletedPreview = await envDeleted.service.prepareImport(parseDeleted);
+  const deletedDecisions = {
+    [deletedItem.sourceId]: { action: "merge" as const, updateQuote: true }
+  };
+  const deletedConfirmed = envDeleted.service.buildPreviewWithGroups(
+    parseDeleted,
+    deletedPreview.groups,
+    deletedDecisions
+  );
+  envDeleted.app.vault.removeFile("读书卡片/apple-fuzzy.md");
+  const deletedExec = await envDeleted.service.executeImport({
+    parseResult: parseDeleted,
+    groups: deletedConfirmed.groups,
+    mergeDecisions: deletedDecisions
+  });
+  check(
+    "预览后删除目标卡：首次执行冲突失败且不新建替代卡",
+    deletedExec.failedItems.length === 1
+      && deletedExec.failedItems[0].error.includes("目标摘抄卡片不存在")
+      && deletedExec.failedItems[0].merge?.overlap.cardPath === "读书卡片/apple-fuzzy.md"
+      && deletedExec.failedItems[0].merge?.overlap.existingQuote === existingQuote
+      && deletedExec.mergedCount === 0
+      && deletedExec.createdCount === 0
+      && countFiles(envDeleted, "读书卡片/") === 0
+      && envDeleted.app.vault.getAbstractFileByPath("读书卡片/apple-fuzzy.md") === null
+      && Object.keys(envDeleted.service.getLedgerState().items).length === 0
+  );
+  const deletedRetry2 = await envDeleted.service.retryFailedImport({ result: deletedExec });
+  check(
+    "预览后删除目标卡的重试仍失败且不新建",
+    deletedRetry2.failedItems.length === 1
+      && deletedRetry2.failedItems[0].error.includes("目标摘抄卡片不存在")
+      && deletedRetry2.mergedCount === 0
+      && deletedRetry2.createdCount === 0
+      && countFiles(envDeleted, "读书卡片/") === 0
+      && Object.keys(envDeleted.service.getLedgerState().items).length === 0
+  );
+
+  // D. 显式 confirmedPreview（UI 确认快照）优先于执行前被重新计算的快照
+  const envExplicit = makeFuzzyEnv();
+  await envExplicit.service.init();
+  const parseExplicit = envExplicit.service.parseKindleFile("My Clippings.txt", new TextEncoder().encode(overwriteKindleText));
+  const explicitItem = parseExplicit.items[0];
+  const explicitPreviewOld = await envExplicit.service.prepareImport(parseExplicit);
+  const explicitDecisions = {
+    [explicitItem.sourceId]: { action: "merge" as const, updateQuote: true, replaceQuote: true }
+  };
+  const explicitConfirmed = envExplicit.service.buildPreviewWithGroups(
+    parseExplicit,
+    explicitPreviewOld.groups,
+    explicitDecisions
+  );
+  const explicitOriginalCard = envExplicit.app.vault.contents.get("读书卡片/apple-fuzzy.md") ?? "";
+  envExplicit.app.vault.addFile(
+    "读书卡片/apple-fuzzy.md",
+    explicitOriginalCard.replace(`quote: ${existingQuote}`, `quote: ${existingQuote.slice(0, -1)}！`)
+  );
+  // 模拟执行前若有重算预览（服务快照被刷新为新基线），首次执行仍须优先使用 UI 传入的确认快照
+  envExplicit.service.buildPreviewWithGroups(parseExplicit, explicitConfirmed.groups, explicitDecisions);
+  const explicitExec = await envExplicit.service.executeImport({
+    parseResult: parseExplicit,
+    groups: explicitConfirmed.groups,
+    mergeDecisions: explicitDecisions,
+    confirmedPreview: explicitConfirmed
+  });
+  const explicitCardAfter = envExplicit.app.vault.contents.get("读书卡片/apple-fuzzy.md") ?? "";
+  check(
+    "显式传入 UI 确认快照时首次执行仍按确认基线拦截（不被执行前重算覆盖）",
+    explicitExec.failedItems.length === 1
+      && explicitExec.failedItems[0].error.includes("已被修改")
+      && explicitExec.mergedCount === 0
+      && explicitCardAfter.includes("！")
+      && !explicitCardAfter.includes("只有内化才真正属于你")
+      && countFiles(envExplicit, "读书卡片/") === 1
+  );
+
+  // E. 预览后目标卡片 book_key 被改：即使 quote/insight 未变也必须拦截
+  const envBookKey = makeFuzzyEnv();
+  await envBookKey.service.init();
+  const parseBookKey = envBookKey.service.parseKindleFile("My Clippings.txt", new TextEncoder().encode(overwriteKindleText));
+  const bookKeyItem = parseBookKey.items[0];
+  const bookKeyPreview = await envBookKey.service.prepareImport(parseBookKey);
+  const bookKeyDecisions = {
+    [bookKeyItem.sourceId]: { action: "merge" as const, updateQuote: true }
+  };
+  const bookKeyConfirmed = envBookKey.service.buildPreviewWithGroups(
+    parseBookKey,
+    bookKeyPreview.groups,
+    bookKeyDecisions
+  );
+  const originalBookKeyCard = envBookKey.app.vault.contents.get("读书卡片/apple-fuzzy.md") ?? "";
+  const changedBookKeyCard = originalBookKeyCard.replace("book_key: COGKEY", "book_key: OTHERKEY");
+  envBookKey.app.vault.addFile("读书卡片/apple-fuzzy.md", changedBookKeyCard);
+  const bookKeyExec = await envBookKey.service.executeImport({
+    parseResult: parseBookKey,
+    groups: bookKeyConfirmed.groups,
+    mergeDecisions: bookKeyDecisions
+  });
+  check(
+    "预览后目标卡片 book_key 变化时首次执行拦截且不覆盖",
+    bookKeyExec.failedItems.length === 1
+      && (bookKeyExec.failedItems[0].error.includes("书目归属已变更")
+        || bookKeyExec.failedItems[0].error.includes("已变更"))
+      && bookKeyExec.mergedCount === 0
+      && bookKeyExec.createdCount === 0
+      && envBookKey.app.vault.contents.get("读书卡片/apple-fuzzy.md") === changedBookKeyCard
+      && countFiles(envBookKey, "读书卡片/") === 1
+      && Object.keys(envBookKey.service.getLedgerState().items).length === 0
+  );
+}
+
+/* =====================================================================
+   合并覆盖语义：非包含 fuzzy 默认保留原文，显式确认后才替换
+   ===================================================================== */
+console.log("合并覆盖语义（非包含 fuzzy 默认保留原文 / 显式确认后才替换）");
+{
+  const existingQuote = "深度学习不是读更多的书，而是把新知识与旧经验缝合起来。";
+  const incomingQuote = "深度学习不是读更多的书，而是把新知识与旧经验融合起来，并持续复盘。";
+  const makeOverwriteEnv = () => makeEnv({
+    "Books/《认知觉醒》.md": bookNote({ name: "认知觉醒", key: "COGKEY", author: "周岭", source: "APPLE" }),
+    "读书卡片/apple-fuzzy.md": excerptNote({ bookKey: "COGKEY", quote: existingQuote, book: "认知觉醒", insight: "Apple 原感悟" })
+  });
+  const overwriteText = [
+    "认知觉醒 (周岭)",
+    "- 您在位置 #20-25的标注 | 添加于 2026年12月20日 上午10:10:00",
+    incomingQuote,
+    "",
+    "==========",
+    "认知觉醒 (周岭)",
+    "- 您在位置 #20-25的笔记 | 添加于 2026年12月20日 上午10:11:00",
+    "新来源批注",
+    "",
+    "=========="
+  ].join("\n");
+
+  const envSafe = makeOverwriteEnv();
+  await envSafe.service.init();
+  const parseSafe = envSafe.service.parseKindleFile("My Clippings.txt", new TextEncoder().encode(overwriteText));
+  const previewSafe = await envSafe.service.prepareImport(parseSafe);
+  const itemSafe = parseSafe.items[0];
+  check(
+    "非包含 fuzzy 重叠默认不勾选替换原文",
+    previewSafe.classified[0]?.overlap?.kind === "fuzzy-quote"
+      && previewSafe.classified[0]?.overlap?.incomingQuoteMoreComplete === false
+      && previewSafe.classified[0]?.overlap?.incomingQuoteReplacesExisting === true
+      && previewSafe.classified[0]?.mergeDecision?.updateQuote === false
+      && previewSafe.classified[0]?.mergeDecision?.replaceQuote === false
+  );
+  const safeExec = await envSafe.service.executeImport({
+    parseResult: parseSafe,
+    groups: previewSafe.groups,
+    mergeDecisions: { [itemSafe.sourceId]: { action: "merge", updateQuote: true } }
+  });
+  const safeCard = envSafe.app.vault.contents.get("读书卡片/apple-fuzzy.md") ?? "";
+  check(
+    "未显式确认替换时默认保留现有原文，只追加批注",
+    safeExec.mergedCount === 1
+      && safeExec.mergedItems[0]?.updatedQuote === false
+      && safeExec.mergedItems[0]?.updatedInsight === true
+      && safeCard.includes(`quote: ${existingQuote}`)
+      && safeCard.includes("Apple 原感悟")
+      && safeCard.includes("新来源批注")
+      && countFiles(envSafe, "读书卡片/") === 1
+  );
+
+  const envReplace = makeOverwriteEnv();
+  await envReplace.service.init();
+  const parseReplace = envReplace.service.parseKindleFile("My Clippings.txt", new TextEncoder().encode(overwriteText));
+  const previewReplace = await envReplace.service.prepareImport(parseReplace);
+  const itemReplace = parseReplace.items[0];
+  const replaceExec = await envReplace.service.executeImport({
+    parseResult: parseReplace,
+    groups: previewReplace.groups,
+    mergeDecisions: {
+      [itemReplace.sourceId]: { action: "merge", updateQuote: true, replaceQuote: true }
+    }
+  });
+  const replaceCard = envReplace.app.vault.contents.get("读书卡片/apple-fuzzy.md") ?? "";
+  check(
+    "显式确认 replaceQuote 后才整段替换原文并保留旧批注",
+    replaceExec.mergedCount === 1
+      && replaceExec.mergedItems[0]?.updatedQuote === true
+      && replaceExec.mergedItems[0]?.updatedInsight === true
+      && replaceCard.includes(incomingQuote)
+      && !replaceCard.includes(`quote: ${existingQuote}`)
+      && replaceCard.includes("Apple 原感悟")
+      && replaceCard.includes("新来源批注")
+      && countFiles(envReplace, "读书卡片/") === 1
+  );
+}
+
 console.log("");
 console.log(`共 ${assertions} 条断言`);
 if (failures > 0) {
