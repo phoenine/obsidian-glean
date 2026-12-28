@@ -2,6 +2,9 @@ import { App, Notice, PluginSettingTab, Setting, normalizePath, setIcon } from "
 import type ZhaiZhaiPlugin from "./main";
 import { BOOK_STATUS_OPTIONS, DEFAULT_BOOKS_FOLDER, DEFAULT_EXCERPTS_FOLDER } from "./constants";
 import type { AiModelConfig, AiRuntime, BookCardsMode, ZhaiZhaiSettings } from "./types";
+import { testConnection } from "./services/ai/ai-transport";
+import { AiEnableConfirmModal } from "./ui/ai-enable-confirm-modal";
+import { AI_RUNTIME_LABELS, isAiRuntimeEnabled, validateAiBaseUrl } from "./utils/ai-config";
 import { normalizeBookCardsMode } from "./utils/book-embed-logic";
 import { normalizeFolderSetting, validateFolderPath } from "./utils/folder-path";
 import {
@@ -31,7 +34,7 @@ const RUNTIME_DEFAULT_BASE_URL: Record<AiRuntime, string> = {
 };
 
 const DEFAULT_AI_CONFIG: AiModelConfig = {
-  runtime: "openai-compatible",
+  runtime: "disabled",
   apiBaseUrl: "https://api.openai.com/v1",
   apiKey: "",
   model: "gpt-4o-mini"
@@ -423,15 +426,55 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
     let apiKeyInputEl: HTMLInputElement | null = null;
     let apiKeyToggleBtn: HTMLButtonElement | null = null;
     let modelInputEl: HTMLInputElement | null = null;
+    let testButtonEl: HTMLButtonElement | null = null;
+    let testResultEl: HTMLElement | null = null;
+    let baseUrlErrorEl: HTMLElement | null = null;
+    let disabledHintEl: HTMLElement | null = null;
+    let aiTestBusy = false;
     const aiFieldRowEls: HTMLElement[] = [];
+    const testRowEls: HTMLElement[] = [];
+
+    const setBaseUrlError = (message: string): void => {
+      if (baseUrlErrorEl) {
+        baseUrlErrorEl.textContent = message;
+        baseUrlErrorEl.classList.toggle("is-visible", Boolean(message));
+      }
+      if (apiBaseUrlInputEl) {
+        apiBaseUrlInputEl.classList.toggle("is-invalid", Boolean(message));
+        apiBaseUrlInputEl.setAttribute("aria-invalid", message ? "true" : "false");
+      }
+    };
 
     const syncAiDisabledState = (): void => {
-      const disabled = this.plugin.settings.aiModel.runtime === "disabled";
+      const disabled = !isAiRuntimeEnabled(this.plugin.settings.aiModel.runtime);
       if (apiBaseUrlInputEl) apiBaseUrlInputEl.disabled = disabled;
       if (apiKeyInputEl) apiKeyInputEl.disabled = disabled;
       if (apiKeyToggleBtn) apiKeyToggleBtn.disabled = disabled;
       if (modelInputEl) modelInputEl.disabled = disabled;
+      if (testButtonEl) testButtonEl.disabled = disabled || aiTestBusy;
       for (const row of aiFieldRowEls) row.classList.toggle("is-disabled", disabled);
+      for (const row of testRowEls) row.classList.toggle("is-disabled", disabled);
+      if (disabledHintEl) {
+        if (disabled) {
+          disabledHintEl.removeAttribute("hidden");
+          disabledHintEl.style.removeProperty("display");
+        } else {
+          disabledHintEl.setAttribute("hidden", "");
+          disabledHintEl.style.setProperty("display", "none");
+        }
+      }
+    };
+
+    const applyRuntimeSelection = async (runtime: AiRuntime): Promise<void> => {
+      this.plugin.settings.aiModel.runtime = runtime;
+      if (runtime !== "disabled") {
+        const defaultUrl = RUNTIME_DEFAULT_BASE_URL[runtime];
+        this.plugin.settings.aiModel.apiBaseUrl = defaultUrl;
+        if (apiBaseUrlInputEl) apiBaseUrlInputEl.value = defaultUrl;
+        setBaseUrlError("");
+      }
+      syncAiDisabledState();
+      await this.plugin.saveSettings();
     };
 
     const runtimeSetting = new Setting(containerEl)
@@ -445,18 +488,28 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
         dropdown.addOption("disabled", "关闭");
         dropdown.setValue(this.plugin.settings.aiModel.runtime);
         dropdown.onChange(async (value) => {
-          const runtime = value as AiRuntime;
-          this.plugin.settings.aiModel.runtime = runtime;
-          if (runtime !== "disabled") {
-            const defaultUrl = RUNTIME_DEFAULT_BASE_URL[runtime];
-            this.plugin.settings.aiModel.apiBaseUrl = defaultUrl;
-            if (apiBaseUrlInputEl) apiBaseUrlInputEl.value = defaultUrl;
+          const nextRuntime = value as AiRuntime;
+          const currentRuntime = this.plugin.settings.aiModel.runtime;
+          if (nextRuntime === currentRuntime) return;
+          if (!isAiRuntimeEnabled(currentRuntime) && isAiRuntimeEnabled(nextRuntime)) {
+            new AiEnableConfirmModal(this.app, {
+              runtimeLabel: AI_RUNTIME_LABELS[nextRuntime],
+              onConfirm: () => applyRuntimeSelection(nextRuntime),
+              onCancel: () => {
+                dropdown.setValue(currentRuntime);
+                syncAiDisabledState();
+              }
+            }).open();
+            return;
           }
-          syncAiDisabledState();
-          await this.plugin.saveSettings();
+          await applyRuntimeSelection(nextRuntime);
         });
       });
     runtimeSetting.settingEl.addClass("zz-setting-ai-runtime");
+    disabledHintEl = runtimeSetting.infoEl.createDiv({
+      cls: "zz-ai-disabled-hint",
+      text: "选择服务商并确认后启用"
+    });
 
     const baseUrlSetting = new Setting(containerEl)
       .setName("API 地址")
@@ -469,17 +522,39 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
           .setPlaceholder(DEFAULT_AI_CONFIG.apiBaseUrl)
           .setValue(this.plugin.settings.aiModel.apiBaseUrl)
           .onChange(async (value) => {
-            this.plugin.settings.aiModel.apiBaseUrl = value.trim();
+            const validation = validateAiBaseUrl(value);
+            if (!validation.ok) {
+              setBaseUrlError(validation.error);
+              return;
+            }
+            setBaseUrlError("");
+            this.plugin.settings.aiModel.apiBaseUrl = validation.value;
             await this.plugin.saveSettings();
           });
+        text.inputEl.addEventListener("blur", () => {
+          const validation = validateAiBaseUrl(text.inputEl.value);
+          if (!validation.ok) {
+            const saved = this.plugin.settings.aiModel.apiBaseUrl;
+            text.inputEl.value = saved;
+            const savedValidation = validateAiBaseUrl(saved);
+            setBaseUrlError(savedValidation.ok ? "" : savedValidation.error);
+            return;
+          }
+          if (text.inputEl.value !== validation.value) text.inputEl.value = validation.value;
+          setBaseUrlError("");
+        });
       });
     baseUrlSetting.settingEl.addClass("zz-ai-field-row", "zz-setting-ai-base-url");
+    baseUrlErrorEl = baseUrlSetting.infoEl.createDiv({
+      cls: "zz-ai-field-error zz-ai-base-url-error",
+      attr: { role: "alert" }
+    });
     aiFieldRowEls.push(baseUrlSetting.settingEl);
 
     const apiKeySetting = new Setting(containerEl);
     apiKeySetting
       .setName("API Key")
-      .setDesc("云端服务需要填写，仅保存在本地；本地模型可留空")
+      .setDesc("仅保存在本地插件配置 data.json，未加密；请勿在共享设备上保存敏感 Key；云端服务需要填写，本地模型可留空")
       .addText((text) => {
         apiKeyInputEl = text.inputEl;
         text.inputEl.type = "password";
@@ -535,6 +610,69 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
       });
     modelSetting.settingEl.addClass("zz-ai-field-row", "zz-setting-ai-model");
     aiFieldRowEls.push(modelSetting.settingEl);
+
+    const runAiConnectionTest = async (): Promise<void> => {
+      if (aiTestBusy) return;
+      if (!isAiRuntimeEnabled(this.plugin.settings.aiModel.runtime)) return;
+      const rawUrl = apiBaseUrlInputEl?.value ?? this.plugin.settings.aiModel.apiBaseUrl;
+      const validation = validateAiBaseUrl(rawUrl);
+      if (!validation.ok) {
+        setBaseUrlError(validation.error);
+        new Notice(`无法测试连接：${validation.error}`);
+        apiBaseUrlInputEl?.focus();
+        return;
+      }
+      setBaseUrlError("");
+      if (apiBaseUrlInputEl) apiBaseUrlInputEl.value = validation.value;
+      const config = { ...this.plugin.settings.aiModel, apiBaseUrl: validation.value };
+      aiTestBusy = true;
+      if (testButtonEl) {
+        testButtonEl.disabled = true;
+        testButtonEl.textContent = "测试中…";
+        testButtonEl.setAttribute("aria-busy", "true");
+      }
+      if (testResultEl) {
+        testResultEl.textContent = "正在测试连接…";
+        testResultEl.classList.remove("is-success", "is-error");
+        testResultEl.classList.add("is-visible", "is-testing");
+      }
+      try {
+        const result = await testConnection(config);
+        if (testResultEl && testResultEl.isConnected) {
+          testResultEl.textContent = result.message;
+          testResultEl.classList.remove("is-testing", "is-success", "is-error");
+          testResultEl.classList.add("is-visible", result.ok ? "is-success" : "is-error");
+        }
+        new Notice(result.message);
+      } finally {
+        aiTestBusy = false;
+        if (testButtonEl) {
+          testButtonEl.textContent = "测试连接";
+          testButtonEl.removeAttribute("aria-busy");
+        }
+        syncAiDisabledState();
+      }
+    };
+
+    const testSetting = new Setting(containerEl)
+      .setName("测试连接")
+      .setDesc("发送一次轻量请求检查 API 地址与 API Key 是否可用，不会发送摘抄内容")
+      .addButton((button) => {
+        testButtonEl = button.buttonEl;
+        button.buttonEl.addClass("zz-ai-test-btn");
+        button
+          .setButtonText("测试连接")
+          .setTooltip("发送一次轻量请求检查连接")
+          .onClick(() => {
+            void runAiConnectionTest();
+          });
+      });
+    testSetting.settingEl.addClass("zz-ai-test-row");
+    testRowEls.push(testSetting.settingEl);
+    testResultEl = containerEl.createDiv({
+      cls: "zz-ai-test-result",
+      attr: { role: "status", "aria-live": "polite" }
+    });
 
     syncAiDisabledState();
   }

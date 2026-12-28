@@ -3512,6 +3512,62 @@
   width: 14px;
 }
 
+/* ===== 启用 AI 服务商隐私确认弹窗 ===== */
+
+.zhaizhai-modal.zz-ai-enable-modal {
+  width: min(492px, calc(100vw - 32px));
+}
+
+.zz-ai-enable-modal .zz-ai-enable-icon {
+  align-items: center;
+  background: var(--zz-danger-soft);
+  border: 1px solid var(--zz-danger-border);
+  border-radius: 8px;
+  color: var(--zz-danger);
+  display: inline-flex;
+  flex-shrink: 0;
+  height: 28px;
+  justify-content: center;
+  width: 28px;
+}
+
+.zz-ai-enable-modal .zz-ai-enable-icon svg {
+  height: 15px;
+  width: 15px;
+}
+
+.zz-ai-enable-modal .zz-ai-enable-intro {
+  color: var(--zz-text);
+  font-size: 13px;
+  line-height: 1.6;
+  margin: 0;
+}
+
+.zz-ai-enable-modal .zz-ai-enable-points {
+  color: var(--zz-text);
+  display: flex;
+  flex-direction: column;
+  font-size: 12.5px;
+  gap: 8px;
+  line-height: 1.6;
+  margin: 0;
+  padding-left: 18px;
+}
+
+.zz-ai-enable-modal .zz-ai-enable-points li {
+  margin: 0;
+}
+
+.zz-ai-enable-modal .zz-btn-primary {
+  background: var(--zz-accent);
+  border-color: var(--zz-accent);
+  color: #ffffff;
+}
+
+.zz-ai-enable-modal .zz-btn-primary:hover {
+  filter: brightness(1.05);
+}
+
 .zz-capture-form .zz-form-section {
   margin-bottom: 0;
   padding-bottom: 14px;
@@ -3789,6 +3845,64 @@
 
 .zhaizhai-settings .zz-ai-field-row.is-disabled :is(input, select, button) {
   cursor: not-allowed;
+}
+
+.zhaizhai-settings .zz-ai-disabled-hint {
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.45;
+  margin-top: 4px;
+}
+
+.zhaizhai-settings .zz-ai-field-error {
+  color: var(--zz-danger);
+  display: none;
+  font-size: 12px;
+  line-height: 1.45;
+  margin-top: 4px;
+}
+
+.zhaizhai-settings .zz-ai-field-error.is-visible {
+  display: block;
+}
+
+.zhaizhai-settings .zz-ai-base-url-input.is-invalid {
+  border-color: var(--zz-danger);
+}
+
+.zhaizhai-settings .zz-ai-test-row.is-disabled {
+  opacity: 0.48;
+}
+
+.zhaizhai-settings .zz-ai-test-row.is-disabled .zz-ai-test-btn {
+  cursor: not-allowed;
+}
+
+.zhaizhai-settings .zz-ai-test-btn {
+  min-width: 92px;
+}
+
+.zhaizhai-settings .zz-ai-test-result {
+  display: none;
+  font-size: 12px;
+  line-height: 1.45;
+  margin: -4px 0 8px;
+}
+
+.zhaizhai-settings .zz-ai-test-result.is-visible {
+  display: block;
+}
+
+.zhaizhai-settings .zz-ai-test-result.is-success {
+  color: var(--zz-accent);
+}
+
+.zhaizhai-settings .zz-ai-test-result.is-error {
+  color: var(--zz-danger);
+}
+
+.zhaizhai-settings .zz-ai-test-result.is-testing {
+  color: var(--text-muted);
 }
 
 /* 高级与兼容折叠分组 */

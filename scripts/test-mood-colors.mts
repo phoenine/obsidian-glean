@@ -275,7 +275,7 @@ check(
     && !Object.prototype.hasOwnProperty.call(legacyNormalized, "includeThinkingCallouts")
     && legacyNormalized.homeFile === "Custom/Home.base"
     && legacyNormalized.includeDataviewSection === true
-    && legacyNormalized.aiModel.runtime === "openai-compatible"
+    && legacyNormalized.aiModel.runtime === "disabled"
 );
 check(
   "设置类型与默认值不再包含 includeThinkingCallouts（旧 data.json 静默忽略）",
