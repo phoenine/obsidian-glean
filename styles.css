@@ -10006,7 +10006,7 @@
   color: var(--zz-be-quote-text);
   display: -webkit-box;
   font-size: 15px;
-  font-weight: 600;
+  font-weight: 500;
   letter-spacing: 0.01em;
   line-height: 1.7;
   margin: 0;
@@ -10027,7 +10027,7 @@
   color: var(--zz-be-insight-text);
   display: block;
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 500;
   line-height: 1.62;
   margin-top: 2px;
   min-width: 0;

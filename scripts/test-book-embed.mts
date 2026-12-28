@@ -954,10 +954,10 @@ console.log("样式作用域与源码静态检查");
       && /\.zz-book-embed \.zz-be-insight-body code\s*\{[^}]*background:\s*var\(--zz-be-insight-code-bg\);[^}]*color:\s*var\(--zz-be-insight-code-text\);/s.test(embedCss)
   );
   check(
-    "v6 原文固定中性墨黑 --zz-be-quote-text 不继承心情色，15px/600/1.7/0.01em",
+    "v6 原文固定中性墨黑 --zz-be-quote-text 不继承心情色，15px/500/1.7/0.01em",
     /\.zz-book-embed \.zz-be-excerpt\s*\{[^}]*color:\s*var\(--zz-be-quote-text\);/s.test(embedCss)
       && /\.zz-book-embed \.zz-be-excerpt\s*\{[^}]*font-size:\s*15px;/s.test(embedCss)
-      && /\.zz-book-embed \.zz-be-excerpt\s*\{[^}]*font-weight:\s*600;/s.test(embedCss)
+      && /\.zz-book-embed \.zz-be-excerpt\s*\{[^}]*font-weight:\s*500;/s.test(embedCss)
       && /\.zz-book-embed \.zz-be-excerpt\s*\{[^}]*line-height:\s*1\.7;/s.test(embedCss)
       && /\.zz-book-embed \.zz-be-excerpt\s*\{[^}]*letter-spacing:\s*0\.01em;/s.test(embedCss)
       && /\.zz-book-embed \.zz-be-excerpt\s*\{[^}]*overflow-wrap:\s*anywhere;/s.test(embedCss)
@@ -994,7 +994,7 @@ console.log("样式作用域与源码静态检查");
       && /\.zz-book-embed \.zz-be-insight\s*\{[^}]*color:\s*var\(--zz-be-insight-text\);/s.test(embedCss)
       && /\.zz-book-embed \.zz-be-insight\s*\{[^}]*display:\s*block;/s.test(embedCss)
       && /\.zz-book-embed \.zz-be-insight\s*\{[^}]*font-size:\s*13px;/s.test(embedCss)
-      && /\.zz-book-embed \.zz-be-insight\s*\{[^}]*font-weight:\s*600;/s.test(embedCss)
+      && /\.zz-book-embed \.zz-be-insight\s*\{[^}]*font-weight:\s*500;/s.test(embedCss)
       && /\.zz-book-embed \.zz-be-insight\s*\{[^}]*line-height:\s*1\.62;/s.test(embedCss)
       && /\.zz-book-embed \.zz-be-insight\s*\{[^}]*margin-top:\s*2px;/s.test(embedCss)
       && /\.zz-book-embed \.zz-be-insight\s*\{[^}]*padding:\s*9px 0 0;/s.test(embedCss)
