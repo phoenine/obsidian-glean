@@ -2,7 +2,7 @@
   "name": "zhaizhai",
   "version": "1.2.0",
   "type": "module",
-  "description": "ZhaiZhai Glean is a local-first Obsidian plugin for books and excerpts, Feynman thinking cards, reading stats, and optional AI coaching.",
+  "description": "Glean is a local-first Obsidian plugin for books and excerpts, Feynman thinking cards, reading stats, and optional AI coaching.",
   "main": "main.js",
   "scripts": {
     "build": "tsc -noEmit -skipLibCheck && node esbuild.config.mjs production",

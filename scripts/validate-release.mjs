@@ -42,6 +42,11 @@ if (releaseTag) {
 assert(manifest.id === "zhaizhai", `manifest.json id must remain "zhaizhai", received: ${manifest.id}`);
 assertBasicLatin(manifest.name, "manifest.json name");
 assert(!/obsidian/i.test(manifest.name), "manifest.json name must not contain \"Obsidian\"");
+// Brand-word check only applies to user-visible name/description; the technical plugin id stays "zhaizhai".
+assert(
+  !/zhai/i.test(manifest.name),
+  "manifest.json name must not contain the legacy brand word \"zhai\" or \"zhaizhai\"",
+);
 assert(!/^this plugin/i.test(manifest.name.trim()), "manifest.json name must not call itself \"This plugin\"");
 assertBasicLatin(manifest.description, "manifest.json description");
 assert(
@@ -53,6 +58,10 @@ assert(
   "manifest.json description must not start with \"This plugin\"",
 );
 assert(!/obsidian/i.test(manifest.description), "manifest.json description must not contain \"Obsidian\"");
+assert(
+  !/zhai/i.test(manifest.description),
+  "manifest.json description must not contain the legacy brand word \"zhai\" or \"zhaizhai\"",
+);
 assert(manifest.description.trim().endsWith("."), "manifest.json description must end with an ASCII period");
 assertHttpUrl(manifest.authorUrl, "manifest.json authorUrl");
 

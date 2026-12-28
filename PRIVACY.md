@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-28
 
-ZhaiZhai Glean ("the plugin") is a local-first Obsidian plugin. It does not operate a server, create accounts, or collect telemetry, analytics, or usage data. This policy explains what the plugin stores, when it accesses local files or the network, and what control you have. The plugin is desktop-only (macOS, Windows, and Linux) and is not available on mobile (iOS and Android); Apple Books import remains macOS desktop only.
+Glean ("the plugin") is a local-first Obsidian plugin. It does not operate a server, create accounts, or collect telemetry, analytics, or usage data. This policy explains what the plugin stores, when it accesses local files or the network, and what control you have. The plugin is desktop-only (macOS, Windows, and Linux) and is not available on mobile (iOS and Android); Apple Books import remains macOS desktop only.
 
 ## Data storage
 

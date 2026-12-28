@@ -1,8 +1,8 @@
-# 拾墨 ZhaiZhai Glean
+# 拾墨 Glean
 
 [English](README.md) | 简体中文
 
-拾墨（ZhaiZhai Glean）是一个本地优先的 Obsidian 读书插件：把书与摘抄保存为 Markdown，用费曼式思考卡整理想法，并统计阅读与思考进展。AI 教练为可选项，默认关闭。本插件为桌面端插件（macOS / Windows / Linux），不支持移动端（iOS / Android）。
+拾墨 Glean 是一个本地优先的 Obsidian 读书插件：把书与摘抄保存为 Markdown，用费曼式思考卡整理想法，并统计阅读与思考进展。AI 教练为可选项，默认关闭。本插件为桌面端插件（macOS / Windows / Linux），不支持移动端（iOS / Android）。
 
 ## 界面截图
 
@@ -36,11 +36,11 @@
 
 ### Obsidian 社区插件（发布后）
 
-打开 Obsidian 设置 → 第三方插件 → 浏览，搜索 **ZhaiZhai Glean**，安装并启用。
+打开 Obsidian 设置 → 第三方插件 → 浏览，搜索 **Glean**，安装并启用。
 
 ### 手动安装（Release 文件）
 
-从 [Releases](https://github.com/phoenine/obsidian-glean/releases) 下载 `main.js`、`manifest.json`、`styles.css`，放入 `<vault>/.obsidian/plugins/zhaizhai/`，重启或重载 Obsidian，并在第三方插件中启用。
+从 [Releases](https://github.com/phoenine/obsidian-glean/releases) 下载 `main.js`、`manifest.json`、`styles.css`，放入 `<vault>/.obsidian/plugins/zhaizhai/`，重启或重载 Obsidian，并在第三方插件中启用。插件 ID 仍为 `zhaizhai` 以保持兼容。
 
 ### 开发安装
 

@@ -1,8 +1,8 @@
-# ZhaiZhai Glean
+# Glean
 
 English | [简体中文](README.zh-CN.md)
 
-ZhaiZhai Glean is a local-first Obsidian plugin for capturing books and highlights as Markdown, turning highlights into Feynman-style thinking cards, and reviewing reading stats. The AI coach is optional and off by default. This is a desktop-only plugin (macOS, Windows, and Linux); mobile (iOS and Android) is not supported.
+Glean is a local-first Obsidian plugin for capturing books and highlights as Markdown, turning highlights into Feynman-style thinking cards, and reviewing reading stats. The AI coach is optional and off by default. This is a desktop-only plugin (macOS, Windows, and Linux); mobile (iOS and Android) is not supported.
 
 ## Screenshots
 
@@ -36,11 +36,11 @@ ZhaiZhai Glean is a local-first Obsidian plugin for capturing books and highligh
 
 ### Obsidian community plugins (after release)
 
-Open Obsidian Settings → Community plugins → Browse, search for **ZhaiZhai Glean**, then Install and Enable.
+Open Obsidian Settings → Community plugins → Browse, search for **Glean**, then Install and Enable.
 
 ### Manual installation (Release files)
 
-Download `main.js`, `manifest.json`, and `styles.css` from [Releases](https://github.com/phoenine/obsidian-glean/releases), place them in `<vault>/.obsidian/plugins/zhaizhai/`, restart or reload Obsidian, and enable the plugin under Community plugins.
+Download `main.js`, `manifest.json`, and `styles.css` from [Releases](https://github.com/phoenine/obsidian-glean/releases), place them in `<vault>/.obsidian/plugins/zhaizhai/`, restart or reload Obsidian, and enable the plugin under Community plugins. The plugin ID remains `zhaizhai` for compatibility.
 
 ### Development installation
 

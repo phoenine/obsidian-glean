@@ -47,10 +47,10 @@ jobs:
         run: npm run release:check -- "$RELEASE_TAG"
 
       - name: Package release
-        run: zip "zhaizhai-${RELEASE_TAG}.zip" main.js manifest.json styles.css
+        run: zip "glean-${RELEASE_TAG}.zip" main.js manifest.json styles.css
 
       - name: Verify packaged release license
-        run: npm run release:check -- "$RELEASE_TAG" --zip "zhaizhai-${RELEASE_TAG}.zip"
+        run: npm run release:check -- "$RELEASE_TAG" --zip "glean-${RELEASE_TAG}.zip"
 
       - name: Publish release assets
         env:
@@ -58,17 +58,17 @@ jobs:
         run: |
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" \
-              "zhaizhai-${RELEASE_TAG}.zip" \
+              "glean-${RELEASE_TAG}.zip" \
               main.js \
               manifest.json \
               styles.css \
               --clobber
           else
             gh release create "$RELEASE_TAG" \
-              "zhaizhai-${RELEASE_TAG}.zip" \
+              "glean-${RELEASE_TAG}.zip" \
               main.js \
               manifest.json \
               styles.css \
               --generate-notes \
-              --title "ZhaiZhai Glean ${RELEASE_TAG}"
+              --title "Glean ${RELEASE_TAG}"
           fi

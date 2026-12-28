@@ -1,6 +1,6 @@
-# Contributing to ZhaiZhai Glean
+# Contributing to Glean
 
-Thanks for helping improve ZhaiZhai Glean.
+Thanks for helping improve Glean.
 
 ## Requirements
 
