@@ -221,6 +221,14 @@ export class MockElement extends MockEventTarget {
     return false;
   }
 
+  get firstElementChild(): MockElement | null {
+    return this.children[0] ?? null;
+  }
+
+  get lastElementChild(): MockElement | null {
+    return this.children[this.children.length - 1] ?? null;
+  }
+
   get textContent(): string {
     return this.ownText + this.children.map((child) => child.textContent).join("");
   }
@@ -375,6 +383,24 @@ export class MockElement extends MockEventTarget {
     return this.createEl("span", info, callback);
   }
 
+  /** Obsidian 在运行时为 HTMLElement 注入 createSvg；测试 mock 用普通元素等价实现。 */
+  createSvg(tag: string, info?: MockDomElementInfo | string, callback?: (el: MockElement) => void): MockElement {
+    return this.createEl(tag, info, callback);
+  }
+
+  /** select.add(option)：接受 mock Option 或 MockElement。 */
+  add(option: unknown): void {
+    if (option instanceof MockElement) {
+      this.appendChild(option);
+      return;
+    }
+    const info = (option ?? {}) as { text?: string; textContent?: string; value?: string };
+    const el = this.ownerDocument.createElement("option");
+    el.textContent = info.text ?? info.textContent ?? "";
+    if (info.value !== undefined) el.value = String(info.value);
+    this.appendChild(el);
+  }
+
   querySelectorAll(selector: string): MockElement[] {
     const groups = selector.split(",").map((part) => part.trim()).filter(Boolean);
     const results: MockElement[] = [];
@@ -504,6 +530,11 @@ export class MockWindow extends MockEventTarget {
 
   clearTimeout(id: unknown): void {
     globalThis.clearTimeout(id as ReturnType<typeof setTimeout>);
+  }
+
+  requestAnimationFrame(handler: (time: number) => void): number {
+    handler(0);
+    return 0;
   }
 }
 

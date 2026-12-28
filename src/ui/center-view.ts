@@ -5,6 +5,8 @@ import { ZHAIZHAI_VIEW_TYPE, type Book, type Excerpt, type ZhaiZhaiViewMode } fr
 import { iconButton, iconTextButton, inlineIconSpan, section, text } from "../utils/dom";
 import { applyClassTokens } from "../utils/class-names";
 import { renderInsightCompact, renderInsightRich } from "../utils/insight-markdown";
+import { getCurrentLocale, t, type TranslationKey, type TranslationVars } from "../i18n";
+import { statusLabel, thinkingFieldHint, thinkingFieldLabel } from "../i18n/labels";
 import {
   collectExcerptEditMoodOptions,
   ExcerptEditSessionStore,
@@ -28,7 +30,6 @@ import {
   coverPaletteIndex,
   decideExcerptNotesLoad,
   decideNotesScanRefresh,
-  excerptPlaceLabel,
   extractReadingYear,
   filterBookExcerpts,
   filterBooks,
@@ -103,6 +104,7 @@ import {
   DEFAULT_STATS_HEATMAP_RANGE,
   DEFAULT_STATS_WEEKLY_RANGE,
   resolveToday,
+  statsMonthLabel,
   STATUS_UNSET_KEY,
   type ReadingStatsResult,
   type StatsHeatmapRange,
@@ -137,6 +139,61 @@ function applyMoodPaletteFor(
 function applyMoodDotColors(element: HTMLElement, lightDot: string, darkDot: string): void {
   element.style.setProperty("--zz-mood-light-dot", lightDot);
   element.style.setProperty("--zz-mood-dark-dot", darkDot);
+}
+
+/** 章节 / 页码展示（本地化；章节 0 视为未填）。 */
+function localizedPlaceLabel(excerpt: Pick<Excerpt, "chapter" | "page">): string {
+  const chapter = excerpt.chapter !== undefined && excerpt.chapter !== null && excerpt.chapter !== 0
+    ? t("common.placeChapter", { chapter: excerpt.chapter })
+    : "";
+  const page = excerpt.page !== undefined && excerpt.page !== null
+    ? t("common.placePage", { page: excerpt.page })
+    : "";
+  return [chapter, page].filter(Boolean).join(t("common.inlineSeparator"));
+}
+
+/** 按数量选择单复数文案 key（zh 两侧相同，en 区分单复数）。 */
+function countText(
+  count: number,
+  oneKey: TranslationKey,
+  manyKey: TranslationKey,
+  vars: TranslationVars = {}
+): string {
+  return t(count === 1 ? oneKey : manyKey, { count, ...vars });
+}
+
+function excerptCountText(count: number): string {
+  return countText(count, "center.unit.excerptOne", "center.unit.excerptMany");
+}
+
+function cardCountText(count: number): string {
+  return countText(count, "center.unit.cardOne", "center.unit.cardMany");
+}
+
+function acrossBooksText(count: number): string {
+  return countText(count, "center.unit.acrossBooksOne", "center.unit.acrossBooksMany");
+}
+
+function bookCountText(count: number): string {
+  return countText(count, "center.unit.bookOne", "center.unit.bookMany");
+}
+
+function bookShortCountText(count: number): string {
+  return countText(count, "center.unit.bookShortOne", "center.unit.bookShortMany");
+}
+
+/** 书名列表：zh 直接连排《书名》，en 用逗号分隔“书名”。 */
+function bookTitlesText(names: readonly string[]): string {
+  const separator = getCurrentLocale() === "zh" ? "" : ", ";
+  return names.map((name) => t("common.bookTitle", { name })).join(separator);
+}
+
+/** tooltip 中「 · 《书名》… 等 N 本」片段。 */
+function booksHintText(names: readonly string[]): string {
+  if (names.length === 0) return "";
+  const shown = bookTitlesText(names.slice(0, 2));
+  const more = names.length > 2 ? t("center.stats.moreBooks", { count: names.length }) : "";
+  return ` · ${shown}${more}`;
 }
 
 /** 无封面 URL 时的书封渐变（绿系为主，与原型一致）。 */
@@ -300,7 +357,7 @@ export class ZhaiZhaiView extends ItemView {
   }
 
   getDisplayText(): string {
-    return "拾墨";
+    return t("center.app.name");
   }
 
   getIcon(): string {
@@ -598,7 +655,7 @@ export class ZhaiZhaiView extends ItemView {
   private renderPendingExcerpt(stage: HTMLElement): void {
     const container = stage.createDiv({ cls: "zz-container" });
     const empty = container.createDiv({ cls: "zz-empty-state" });
-    text(empty, "摘抄加载中…", "zz-muted");
+    text(empty, t("center.pending.loadingExcerpt"), "zz-muted");
   }
 
   // ============ 顶部横向导航栏 ============
@@ -611,22 +668,22 @@ export class ZhaiZhaiView extends ItemView {
     const left = topbar.createDiv({ cls: "zz-topbar-left" });
     const brand = left.createEl("button", {
       cls: "zz-brand",
-      attr: { title: "回到书架", type: "button", "aria-label": "回到书架" }
+      attr: { title: t("center.nav.backToShelf"), type: "button", "aria-label": t("center.nav.backToShelf") }
     });
     const logo = brand.createSpan({ cls: "zz-brand-logo" });
     setIcon(logo, "book-open");
     const brandText = brand.createSpan({ cls: "zz-brand-text" });
-    brandText.createSpan({ cls: "zz-brand-title", text: "拾墨" });
-    brandText.createSpan({ cls: "zz-brand-sub", text: "阅读 · 摘抄 · 思考" });
+    brandText.createSpan({ cls: "zz-brand-title", text: t("center.app.name") });
+    brandText.createSpan({ cls: "zz-brand-sub", text: t("center.brand.subtitle") });
     brand.addEventListener("click", () => this.goBooks());
 
-    const nav = left.createEl("nav", { cls: "zz-nav-tabs", attr: { "aria-label": "拾墨主导航" } });
-    this.renderNavTab(nav, "books", "书架", "library", books.length, activeTab === "books", () => this.goBooks());
-    this.renderNavTab(nav, "excerpts", "全部摘抄", "quote", excerpts.length, activeTab === "excerpts", () => this.goExcerpts());
+    const nav = left.createEl("nav", { cls: "zz-nav-tabs", attr: { "aria-label": t("center.nav.aria") } });
+    this.renderNavTab(nav, "books", t("center.nav.books"), "library", books.length, activeTab === "books", () => this.goBooks());
+    this.renderNavTab(nav, "excerpts", t("center.nav.excerpts"), "quote", excerpts.length, activeTab === "excerpts", () => this.goExcerpts());
     this.renderNavTab(
       nav,
       "explore",
-      "心情与标签",
+      t("center.nav.explore"),
       "tags",
       null,
       activeTab === "explore",
@@ -635,7 +692,7 @@ export class ZhaiZhaiView extends ItemView {
     this.renderNavTab(
       nav,
       "stats",
-      "统计",
+      t("center.nav.stats"),
       "bar-chart",
       null,
       activeTab === "stats",
@@ -643,26 +700,26 @@ export class ZhaiZhaiView extends ItemView {
     );
 
     const actions = topbar.createDiv({ cls: "zz-topbar-actions" });
-    const importButton = iconTextButton(actions, "导入", "download", () => this.openImport("wizard"), {
+    const importButton = iconTextButton(actions, t("center.topbar.import"), "download", () => this.openImport("wizard"), {
       className: "zz-btn-import"
     });
-    importButton.title = "从 Kindle / Apple Books 导入高亮";
-    importButton.setAttribute("aria-label", "从 Kindle / Apple Books 导入高亮");
+    importButton.title = t("center.topbar.importTitle");
+    importButton.setAttribute("aria-label", t("center.topbar.importTitle"));
     if (this.mode === "import") importButton.addClass("is-active");
     if (books.length === 0) {
-      iconTextButton(actions, "新建书籍", "plus", () => new BookFormModal(this.plugin).open(), {
+      iconTextButton(actions, t("center.topbar.newBook"), "plus", () => new BookFormModal(this.plugin).open(), {
         primary: true,
         className: "zz-topbar-new-book"
       });
     } else {
-      iconTextButton(actions, "新建书籍", "plus", () => new BookFormModal(this.plugin).open(), {
+      iconTextButton(actions, t("center.topbar.newBook"), "plus", () => new BookFormModal(this.plugin).open(), {
         className: "zz-topbar-new-book"
       });
-      iconTextButton(actions, "新建摘抄", "plus", () => {
+      iconTextButton(actions, t("center.topbar.newExcerpt"), "plus", () => {
         this.openNewExcerptModal();
       }, { primary: true, className: "zz-topbar-new-excerpt" });
     }
-    const settingsButton = iconButton(actions, "打开拾墨设置", "settings", () => {
+    const settingsButton = iconButton(actions, t("center.topbar.openSettings"), "settings", () => {
       void this.plugin.openSettings();
     });
     settingsButton.addClass("zz-topbar-settings-btn");
@@ -759,16 +816,16 @@ export class ZhaiZhaiView extends ItemView {
     const container = stage.createDiv({ cls: "zz-container" });
 
     const topRow = container.createDiv({ cls: "zz-home-top-row" });
-    const statsCard = topRow.createDiv({ cls: "zz-stats-card", attr: { "aria-label": "阅读统计" } });
-    this.renderStat(statsCard, "library", "藏书", String(books.length));
-    this.renderStat(statsCard, "book-open", "在读", String(countReadingBooks(books)));
-    this.renderStat(statsCard, "quote", "摘抄", String(excerpts.length));
+    const statsCard = topRow.createDiv({ cls: "zz-stats-card", attr: { "aria-label": t("center.books.statsAria") } });
+    this.renderStat(statsCard, "library", t("center.books.statBooks"), String(books.length));
+    this.renderStat(statsCard, "book-open", t("status.reading"), String(countReadingBooks(books)));
+    this.renderStat(statsCard, "quote", t("center.books.statExcerpts"), String(excerpts.length));
 
     const filterBar = topRow.createDiv({ cls: "zz-filter-bar" });
     this.renderSearchInput(
       filterBar,
       "book-search",
-      "搜索书名 / 作者 / 分类 / 年份…",
+      t("center.books.searchPlaceholder"),
       this.bookSearch,
       (value) => {
         this.bookSearch = value;
@@ -781,14 +838,14 @@ export class ZhaiZhaiView extends ItemView {
     const title = header.createDiv({ cls: "zz-library-title" });
     const titleIcon = title.createSpan();
     setIcon(titleIcon, "library");
-    title.createSpan({ text: `我的书架 · ${filtered.length}` });
+    title.createSpan({ text: t("center.books.title", { count: filtered.length }) });
 
-    const pills = header.createDiv({ cls: "zz-status-pills", attr: { role: "group", "aria-label": "按阅读状态筛选" } });
+    const pills = header.createDiv({ cls: "zz-status-pills", attr: { role: "group", "aria-label": t("center.books.statusFilterAria") } });
     const statuses = ["all", ...BOOK_STATUS_OPTIONS];
     for (const status of statuses) {
       const chip = pills.createEl("button", {
         cls: `zz-chip-btn${this.bookStatusFilter === status ? " is-active" : ""}`,
-        text: status === "all" ? "全部" : status,
+        text: status === "all" ? t("center.books.statusAll") : statusLabel(status),
         attr: { "data-status-filter": status }
       });
       chip.addEventListener("click", () => {
@@ -801,11 +858,11 @@ export class ZhaiZhaiView extends ItemView {
       const empty = panel.createDiv({ cls: "zz-empty-state" });
       empty.createDiv({
         text: hasBookFilter
-          ? "没有匹配的书籍。"
-          : "还没有书籍，点击右上角「新建书籍」开始记录。"
+          ? t("center.books.emptyFiltered")
+          : t("center.books.empty")
       });
       if (hasBookFilter) {
-        const reset = empty.createEl("button", { cls: "zz-btn zz-btn-sm", text: "重置筛选" });
+        const reset = empty.createEl("button", { cls: "zz-btn zz-btn-sm", text: t("center.common.resetFilters") });
         reset.addEventListener("click", () => {
           this.bookSearch = "";
           this.bookStatusFilter = "all";
@@ -849,7 +906,7 @@ export class ZhaiZhaiView extends ItemView {
     this.applyTooltip(nameEl, book.name, book.name.length >= 11 ? "always" : "truncated");
     this.renderStatusPill(topLine, book.status);
 
-    const authorText = book.author.join("、") || "—";
+    const authorText = book.author.join(t("common.listSeparator")) || "—";
     const authorEl = mid.createDiv({ cls: "zz-book-author", text: authorText });
     this.applyTooltip(authorEl, authorText, "truncated");
 
@@ -862,7 +919,7 @@ export class ZhaiZhaiView extends ItemView {
       if (year) {
         const yearBadge = metaTags.createSpan({
           cls: "zz-year-badge",
-          attr: { title: `开始阅读于 ${book.start ?? ""}` }
+          attr: { title: t("center.books.readingSince", { date: book.start ?? "" }) }
         });
         const yearIcon = yearBadge.createSpan();
         setIcon(yearIcon, "calendar");
@@ -872,7 +929,10 @@ export class ZhaiZhaiView extends ItemView {
 
     const bottom = mid.createDiv({ cls: "zz-book-bottom-line" });
     this.renderBookRating(bottom, book.score);
-    bottom.createSpan({ cls: "zz-excerpt-count", text: `${book.excerptCount} 摘抄` });
+    bottom.createSpan({
+      cls: "zz-excerpt-count",
+      text: countText(book.excerptCount, "center.books.excerptCountOne", "center.books.excerptCountMany")
+    });
   }
 
   private renderStatusPill(parent: HTMLElement, status: string | undefined): void {
@@ -880,12 +940,12 @@ export class ZhaiZhaiView extends ItemView {
     if (!trimmed) {
       parent.createSpan({
         cls: "zz-pill zz-status-empty",
-        text: "未设状态",
-        attr: { title: "尚未设置阅读状态" }
+        text: t("center.books.statusUnset"),
+        attr: { title: t("center.books.statusUnsetHint") }
       });
       return;
     }
-    parent.createSpan({ cls: `zz-pill zz-status-${trimmed}`, text: trimmed });
+    parent.createSpan({ cls: `zz-pill zz-status-${trimmed}`, text: statusLabel(trimmed) });
   }
 
   /** 5 颗星可视化评分（0.5 步进；半星左半边填充，右半边空底）。 */
@@ -896,14 +956,14 @@ export class ZhaiZhaiView extends ItemView {
   ): void {
     const rating = computeStarRatings(score);
     if (!rating.hasScore) {
-      parent.createSpan({ cls: "zz-rating-empty", text: "未评分" });
+      parent.createSpan({ cls: "zz-rating-empty", text: t("center.books.ratingEmpty") });
       return;
     }
     const wrap = parent.createSpan({
       cls: `zz-rating${options.large ? " is-lg" : ""}`,
       attr: {
-        title: `评分 ${rating.displayScore} / 5（0.5 步进显示 ${rating.effective} 星）`,
-        "aria-label": `评分 ${rating.displayScore} 分`
+        title: t("center.books.ratingTitle", { score: rating.displayScore, effective: rating.effective }),
+        "aria-label": t("center.books.ratingAria", { score: rating.displayScore })
       }
     });
     const stars = wrap.createSpan({ cls: "zz-rating-stars" });
@@ -963,16 +1023,16 @@ export class ZhaiZhaiView extends ItemView {
 
     const subbar = container.createDiv({ cls: "zz-subbar" });
     const breadcrumb = subbar.createDiv({ cls: "zz-breadcrumb" });
-    this.renderCrumbLink(breadcrumb, "书架", "arrow-left", () => this.goBooks());
+    this.renderCrumbLink(breadcrumb, t("center.nav.books"), "arrow-left", () => this.goBooks());
     breadcrumb.createSpan({ cls: "zz-crumb-sep", text: "/" });
     const current = breadcrumb.createSpan({ cls: "zz-crumb-current", text: book.name });
     this.applyTooltip(current, book.name, "truncated");
     this.renderStatusPill(breadcrumb, book.status);
 
     const actions = subbar.createDiv({ cls: "zz-subbar-actions" });
-    this.renderStorageBadge(actions, book.path, "原笔记仅作数据层，修改实时写回");
-    iconTextButton(actions, "编辑书籍", "pencil", () => new BookFormModal(this.plugin, book).open(), { small: true });
-    iconTextButton(actions, "新建摘抄", "plus", () => new ExcerptFormModal(this.plugin, book).open(), { primary: true, small: true });
+    this.renderStorageBadge(actions, book.path, t("center.bookDetail.storageBadge"));
+    iconTextButton(actions, t("bookForm.title.edit"), "pencil", () => new BookFormModal(this.plugin, book).open(), { small: true });
+    iconTextButton(actions, t("center.topbar.newExcerpt"), "plus", () => new ExcerptFormModal(this.plugin, book).open(), { primary: true, small: true });
 
     const layout = container.createDiv({ cls: "zz-book-detail-layout" });
     const infoCard = layout.createEl("aside", { cls: "zz-book-info-card" });
@@ -983,7 +1043,7 @@ export class ZhaiZhaiView extends ItemView {
     const sectionTitle = sectionHead.createDiv({ cls: "zz-section-title" });
     const sectionIcon = sectionTitle.createSpan();
     setIcon(sectionIcon, "quote");
-    sectionTitle.createSpan({ text: `摘抄（${allBookExcerpts.length}）` });
+    sectionTitle.createSpan({ text: t("center.bookDetail.excerptsTitle", { count: allBookExcerpts.length }) });
 
     if (allBookExcerpts.length > 0) {
       const searchWrap = sectionHead.createDiv({ cls: "zz-search-wrap zz-search-wrap-sm" });
@@ -991,7 +1051,7 @@ export class ZhaiZhaiView extends ItemView {
       setIcon(searchIcon, "search");
       const input = searchWrap.createEl("input", {
         cls: "zz-input zz-input-sm",
-        attr: { placeholder: "在书内搜索摘抄…", "data-zz-focus": "book-excerpt-search" }
+        attr: { placeholder: t("center.bookDetail.searchPlaceholder"), "data-zz-focus": "book-excerpt-search" }
       });
       input.value = this.bookDetailExcerptSearch;
       this.bindTextInput(input, (value) => {
@@ -1002,14 +1062,14 @@ export class ZhaiZhaiView extends ItemView {
 
     if (allBookExcerpts.length === 0) {
       const empty = pane.createDiv({ cls: "zz-empty-state" });
-      empty.createDiv({ text: "这本书还没有摘抄，点击「新建摘抄」开始记录。" });
-      iconTextButton(empty, "新建摘抄", "plus", () => new ExcerptFormModal(this.plugin, book).open(), { primary: true, small: true });
+      empty.createDiv({ text: t("center.bookDetail.empty") });
+      iconTextButton(empty, t("center.topbar.newExcerpt"), "plus", () => new ExcerptFormModal(this.plugin, book).open(), { primary: true, small: true });
       return;
     }
 
     if (filtered.length === 0) {
       const empty = pane.createDiv({ cls: "zz-empty-state" });
-      empty.createDiv({ text: "这本书下没有匹配的摘抄。" });
+      empty.createDiv({ text: t("center.bookDetail.emptyFiltered") });
       return;
     }
 
@@ -1034,14 +1094,14 @@ export class ZhaiZhaiView extends ItemView {
     this.renderBookRating(ratingRow, book.score, { large: true, showDenom: true });
 
     const metaTable = parent.createDiv({ cls: "zz-meta-table" });
-    this.renderMetaRow(metaTable, "作者", book.author.join("、") || "—");
-    this.renderMetaRow(metaTable, "分类", book.category || "—");
-    this.renderMetaRow(metaTable, "来源", book.source.join("、") || "—");
-    this.renderMetaRow(metaTable, "开始阅读", book.start || "—");
+    this.renderMetaRow(metaTable, t("bookForm.author"), book.author.join(t("common.listSeparator")) || "—");
+    this.renderMetaRow(metaTable, t("bookForm.category"), book.category || "—");
+    this.renderMetaRow(metaTable, t("bookForm.source"), book.source.join(t("common.listSeparator")) || "—");
+    this.renderMetaRow(metaTable, t("center.bookDetail.metaStarted"), book.start || "—");
 
     if (book.description) {
       const descBox = parent.createDiv({ cls: "zz-book-desc-box" });
-      descBox.createDiv({ cls: "zz-book-desc-label", text: "简介" });
+      descBox.createDiv({ cls: "zz-book-desc-label", text: t("bookForm.desc") });
       descBox.createDiv({ cls: "zz-meta-val", text: book.description });
     }
   }
@@ -1241,42 +1301,42 @@ export class ZhaiZhaiView extends ItemView {
 
     const summary = container.createDiv({
       cls: "zz-explore-summary-bar",
-      attr: { "aria-label": "跨书聚合概览" }
+      attr: { "aria-label": t("center.explore.summaryAria") }
     });
     const summaryHead = summary.createDiv({ cls: "zz-explore-summary-head" });
     const summaryTitle = summaryHead.createDiv({ cls: "zz-explore-summary-title" });
     const summaryIcon = summaryTitle.createSpan();
     setIcon(summaryIcon, "layers");
-    summaryTitle.createSpan({ text: "按心情与标签聚合浏览" });
+    summaryTitle.createSpan({ text: t("center.explore.summaryTitle") });
     summaryHead.createDiv({
       cls: "zz-explore-summary-sub",
-      text: "跳出单本书籍边界，按阅读心境或主题关键词跨书复盘摘抄"
+      text: t("center.explore.summarySub")
     });
     const metrics = summary.createDiv({ cls: "zz-explore-metrics" });
-    this.renderExploreMetric(metrics, excerpts.length, "条摘抄");
-    this.renderExploreMetric(metrics, coveredBooks, "本书");
-    this.renderExploreMetric(metrics, activeMoodCount, "种心情");
-    this.renderExploreMetric(metrics, tagAgg.items.length, "个标签");
+    this.renderExploreMetric(metrics, excerpts.length, countText(excerpts.length, "center.unit.metricExcerptOne", "center.unit.metricExcerptMany"));
+    this.renderExploreMetric(metrics, coveredBooks, countText(coveredBooks, "center.unit.metricBookOne", "center.unit.metricBookMany"));
+    this.renderExploreMetric(metrics, activeMoodCount, countText(activeMoodCount, "center.unit.metricMoodOne", "center.unit.metricMoodMany"));
+    this.renderExploreMetric(metrics, tagAgg.items.length, countText(tagAgg.items.length, "center.unit.metricTagOne", "center.unit.metricTagMany"));
 
     const moodPanel = container.createDiv({
       cls: "zz-library-panel",
-      attr: { "aria-label": "按心情分布" }
+      attr: { "aria-label": t("center.explore.moodPanelAria") }
     });
     const moodHeader = moodPanel.createDiv({ cls: "zz-library-header" });
     const moodTitle = moodHeader.createDiv({ cls: "zz-library-title" });
     const moodTitleIcon = moodTitle.createSpan();
     setIcon(moodTitleIcon, "heart-pulse");
-    moodTitle.createSpan({ text: "按心情浏览" });
+    moodTitle.createSpan({ text: t("center.explore.moodTitle") });
     const moodHeaderRight = moodHeader.createDiv({ cls: "zz-explore-header-right" });
     moodHeaderRight.createSpan({
       cls: "zz-explore-header-hint",
-      text: "点击任意心情卡片，跨书查看对应摘抄"
+      text: t("center.explore.moodHint")
     });
     if (moodAgg.unset.count > 0) {
       const unsetBtn = moodHeaderRight.createEl("button", {
         cls: "zz-subtle-link-btn",
-        text: `未设心情 · ${moodAgg.unset.count}`,
-        attr: { type: "button", title: "查看尚未设置心情的摘抄" }
+        text: t("center.explore.unsetMoodButton", { count: moodAgg.unset.count }),
+        attr: { type: "button", title: t("center.explore.unsetMoodTitle") }
       });
       unsetBtn.addEventListener("click", () => this.openExploreMood(MOOD_UNSET_KEY));
     }
@@ -1285,18 +1345,18 @@ export class ZhaiZhaiView extends ItemView {
 
     const tagPanel = container.createDiv({
       cls: "zz-library-panel",
-      attr: { "aria-label": "按标签聚合" }
+      attr: { "aria-label": t("center.explore.tagPanelAria") }
     });
     const tagHeader = tagPanel.createDiv({ cls: "zz-library-header" });
     const tagTitle = tagHeader.createDiv({ cls: "zz-library-title" });
     const tagTitleIcon = tagTitle.createSpan();
     setIcon(tagTitleIcon, "tags");
-    tagTitle.createSpan({ text: `按标签浏览 · ${tagAgg.items.length}` });
+    tagTitle.createSpan({ text: t("center.explore.tagTitle", { count: tagAgg.items.length }) });
     if (tagAgg.untagged.count > 0) {
       const untaggedBtn = tagTitle.createEl("button", {
         cls: "zz-subtle-link-btn",
-        text: `无标签 · ${tagAgg.untagged.count}`,
-        attr: { type: "button", title: "查看没有标签的摘抄" }
+        text: t("center.explore.untaggedButton", { count: tagAgg.untagged.count }),
+        attr: { type: "button", title: t("center.explore.untaggedTitle") }
       });
       untaggedBtn.addEventListener("click", () => this.openExploreUntagged());
     }
@@ -1304,7 +1364,7 @@ export class ZhaiZhaiView extends ItemView {
     this.renderSearchInput(
       tagToolbar,
       "explore-tag-search",
-      "搜索标签…",
+      t("center.explore.searchTags"),
       this.exploreTagSearch,
       (value) => {
         this.exploreTagSearch = value;
@@ -1314,9 +1374,12 @@ export class ZhaiZhaiView extends ItemView {
     );
     const sortControl = tagToolbar.createDiv({
       cls: "zz-seg-control",
-      attr: { role: "group", "aria-label": "标签排序方式" }
+      attr: { role: "group", "aria-label": t("center.explore.tagSortAria") }
     });
-    const sortOptions: Array<[ExploreTagSort, string]> = [["count", "按频次"], ["name", "按名称"]];
+    const sortOptions: Array<[ExploreTagSort, string]> = [
+      ["count", t("center.explore.tagSortCount")],
+      ["name", t("center.explore.tagSortName")]
+    ];
     for (const [sort, label] of sortOptions) {
       const sortBtn = sortControl.createEl("button", {
         cls: `zz-seg-btn${this.exploreTagSort === sort ? " is-active" : ""}`,
@@ -1331,21 +1394,21 @@ export class ZhaiZhaiView extends ItemView {
 
     if (tagAgg.items.length === 0) {
       const empty = tagPanel.createDiv({ cls: "zz-empty-state" });
-      empty.createDiv({ cls: "zz-empty-title", text: "还没有带标签的摘抄" });
+      empty.createDiv({ cls: "zz-empty-title", text: t("center.explore.tagEmptyTitle") });
       empty.createDiv({
         cls: "zz-empty-sub",
-        text: "在新建摘抄时填入 1–3 个关键词（如「边界感」「精力管理」），这里会自动形成跨书主题索引。"
+        text: t("center.explore.tagEmptySub")
       });
       const actions = empty.createDiv({ cls: "zz-empty-actions" });
       if (tagAgg.untagged.count > 0) {
         const viewUntagged = actions.createEl("button", {
           cls: "zz-btn zz-btn-sm",
-          text: `查看无标签摘抄（${tagAgg.untagged.count}）`,
+          text: t("center.explore.viewUntagged", { count: tagAgg.untagged.count }),
           attr: { type: "button" }
         });
         viewUntagged.addEventListener("click", () => this.openExploreUntagged());
       }
-      iconTextButton(actions, "新建摘抄", "plus", () => this.openNewExcerptModal(), {
+      iconTextButton(actions, t("center.topbar.newExcerpt"), "plus", () => this.openNewExcerptModal(), {
         primary: true,
         small: true
       });
@@ -1353,12 +1416,12 @@ export class ZhaiZhaiView extends ItemView {
       const empty = tagPanel.createDiv({ cls: "zz-empty-state" });
       empty.createDiv({
         cls: "zz-empty-title",
-        text: `没有匹配「${tagQuery}」的标签`
+        text: t("center.explore.tagNoMatch", { query: tagQuery })
       });
       const actions = empty.createDiv({ cls: "zz-empty-actions" });
       const resetSearch = actions.createEl("button", {
         cls: "zz-btn zz-btn-sm",
-        text: "清空标签搜索",
+        text: t("center.explore.clearTagSearch"),
         attr: { type: "button" }
       });
       resetSearch.addEventListener("click", () => {
@@ -1368,21 +1431,21 @@ export class ZhaiZhaiView extends ItemView {
     } else {
       const cloud = tagPanel.createDiv({
         cls: "zz-tag-cloud",
-        attr: { role: "list", "aria-label": "全部标签" }
+        attr: { role: "list", "aria-label": t("center.common.allTags") }
       });
       for (const item of tagOverview.visible) this.renderExploreTagChip(cloud, item);
       if (!tagQuery && tagOverview.matched.length > TAG_COLLAPSE_LIMIT) {
         const footer = tagPanel.createDiv({ cls: "zz-tag-cloud-footer" });
         footer.createSpan({
           text: tagOverview.shouldCollapse
-            ? `已优先展示前 ${TAG_COLLAPSE_LIMIT} 个高频标签，其余 ${tagOverview.hiddenTailCount} 个长尾标签已折叠`
-            : `已展示全部 ${tagOverview.matched.length} 个标签`
+            ? t("center.explore.tagCollapsed", { limit: TAG_COLLAPSE_LIMIT, hidden: tagOverview.hiddenTailCount })
+            : t("center.explore.tagAllShown", { count: tagOverview.matched.length })
         });
         const toggle = footer.createEl("button", {
           cls: "zz-btn zz-btn-sm",
           text: tagOverview.shouldCollapse
-            ? `展开其余 ${tagOverview.hiddenTailCount} 个长尾标签`
-            : "收起长尾标签",
+            ? t("center.explore.tagExpand", { hidden: tagOverview.hiddenTailCount })
+            : t("center.explore.tagCollapse"),
           attr: { type: "button" }
         });
         toggle.addEventListener("click", () => {
@@ -1392,11 +1455,11 @@ export class ZhaiZhaiView extends ItemView {
       } else if (tagQuery) {
         const footer = tagPanel.createDiv({ cls: "zz-tag-cloud-footer" });
         footer.createSpan({
-          text: `匹配到 ${tagOverview.matched.length} 个标签（共 ${tagAgg.items.length} 个）`
+          text: t("center.explore.tagMatchCount", { matched: tagOverview.matched.length, total: tagAgg.items.length })
         });
         const resetSearch = footer.createEl("button", {
           cls: "zz-btn zz-btn-sm",
-          text: "清空搜索",
+          text: t("center.explore.clearSearch"),
           attr: { type: "button" }
         });
         resetSearch.addEventListener("click", () => {
@@ -1432,10 +1495,12 @@ export class ZhaiZhaiView extends ItemView {
     const nums = card.createDiv({ cls: "zz-mood-card-nums" });
     const countWrap = nums.createSpan({ cls: "zz-mood-card-count" });
     countWrap.createEl("strong", { text: String(item.count) });
-    countWrap.createSpan({ text: "条摘抄" });
+    countWrap.createSpan({
+      text: countText(item.count, "center.unit.metricExcerptOne", "center.unit.metricExcerptMany")
+    });
     nums.createSpan({
       cls: "zz-mood-card-books",
-      text: item.bookCount > 0 ? `跨 ${item.bookCount} 本书` : "暂无"
+      text: item.bookCount > 0 ? acrossBooksText(item.bookCount) : t("center.explore.noItems")
     });
     const track = card.createDiv({
       cls: "zz-mood-bar-track",
@@ -1445,7 +1510,7 @@ export class ZhaiZhaiView extends ItemView {
     fill.style.width = `${moodBarPercent(item)}%`;
     card.createDiv({
       cls: "zz-mood-card-preview",
-      text: item.latestQuote ? item.latestQuote : "暂无该心情下的摘抄"
+      text: item.latestQuote ? item.latestQuote : t("center.explore.noExcerptsInMood")
     });
   }
 
@@ -1456,7 +1521,7 @@ export class ZhaiZhaiView extends ItemView {
       cls,
       attr: { type: "button", role: "listitem" }
     });
-    this.applyTooltip(chip, `${item.count} 条摘抄 · 跨 ${item.bookCount} 本书`, "always");
+    this.applyTooltip(chip, `${excerptCountText(item.count)} · ${acrossBooksText(item.bookCount)}`, "always");
     chip.createSpan({ text: item.tag });
     chip.createSpan({ cls: "zz-tag-chip-count", text: String(item.count) });
     chip.addEventListener("click", () => this.openExploreTag(item.tag));
@@ -1509,12 +1574,12 @@ export class ZhaiZhaiView extends ItemView {
     const contextBar = shell.createDiv({ cls: "zz-explore-context-bar" });
     const contextTop = contextBar.createDiv({ cls: "zz-explore-context-top" });
     const contextLeft = contextTop.createDiv({ cls: "zz-explore-context-left" });
-    this.renderCrumbLink(contextLeft, "聚合总览", "arrow-left", () => this.backToExploreOverview());
+    this.renderCrumbLink(contextLeft, t("center.explore.overview"), "arrow-left", () => this.backToExploreOverview());
     contextLeft.createSpan({ cls: "zz-crumb-sep", text: "/" });
 
     if (isMoodMode) {
       if (selection.mood === MOOD_UNSET_KEY) {
-        contextLeft.createSpan({ cls: "zz-explore-active-title", text: "未设心情" });
+        contextLeft.createSpan({ cls: "zz-explore-active-title", text: t("center.mood.unset") });
       } else {
         const title = contextLeft.createSpan({ cls: "zz-explore-active-title" });
         if (applyMoodPaletteFor(title, selection.mood, this.getMoodPaletteMap())) {
@@ -1528,7 +1593,7 @@ export class ZhaiZhaiView extends ItemView {
       const title = contextLeft.createSpan({ cls: "zz-explore-active-title" });
       const titleIcon = title.createSpan();
       setIcon(titleIcon, "tag");
-      title.createSpan({ text: "无标签" });
+      title.createSpan({ text: t("center.tag.untagged") });
     } else {
       selection.tags.forEach((tag, index) => {
         if (index > 0) {
@@ -1544,7 +1609,11 @@ export class ZhaiZhaiView extends ItemView {
         if (removable) {
           const removeBtn = badge.createEl("button", {
             cls: "zz-badge-remove-btn",
-            attr: { type: "button", title: "移除该标签交集", "aria-label": `移除 ${tag}` }
+            attr: {
+              type: "button",
+              title: t("center.explore.removeTagTitle"),
+              "aria-label": t("center.explore.removeTagAria", { tag })
+            }
           });
           setIcon(removeBtn, "x");
           removeBtn.addEventListener("click", (event) => {
@@ -1556,7 +1625,7 @@ export class ZhaiZhaiView extends ItemView {
     }
     contextTop.createSpan({
       cls: "zz-explore-context-meta",
-      text: `${base.length} 条摘抄 · 跨 ${baseBookCount} 本书`
+      text: `${excerptCountText(base.length)} · ${acrossBooksText(baseBookCount)}`
     });
 
     const railWrap = contextBar.createDiv({ cls: "zz-explore-rail-wrap" });
@@ -1564,7 +1633,7 @@ export class ZhaiZhaiView extends ItemView {
       const moodAgg = aggregateMoods(this.plugin.settings.moods, excerpts, this.plugin.settings.moodColors);
       const rail = railWrap.createDiv({
         cls: "zz-explore-rail",
-        attr: { role: "tablist", "aria-label": "快速切换心情" }
+        attr: { role: "tablist", "aria-label": t("center.explore.quickMoodAria") }
       });
       for (const item of moodAgg.items) {
         const active = selection.mood === item.mood;
@@ -1597,7 +1666,7 @@ export class ZhaiZhaiView extends ItemView {
             "aria-selected": active ? "true" : "false"
           }
         });
-        chip.createSpan({ text: "未设心情" });
+        chip.createSpan({ text: t("center.mood.unset") });
         chip.createSpan({ cls: "zz-rail-chip-count", text: String(moodAgg.unset.count) });
         chip.addEventListener("click", () => {
           if (selection.mood === MOOD_UNSET_KEY) return;
@@ -1617,11 +1686,11 @@ export class ZhaiZhaiView extends ItemView {
         const wrap = railWrap.createDiv({ cls: "zz-intersect-wrap" });
         const trigger = wrap.createEl("button", {
           cls: `zz-intersect-trigger${this.exploreIntersectOpen ? " is-open" : ""}`,
-          attr: { type: "button", title: "叠加共现标签查看交集" }
+          attr: { type: "button", title: t("center.explore.intersectTitle") }
         });
         const plusIcon = trigger.createSpan();
         setIcon(plusIcon, "plus");
-        trigger.createSpan({ text: "叠加标签" });
+        trigger.createSpan({ text: t("center.explore.intersectButton") });
         trigger.addEventListener("click", (event) => {
           event.stopPropagation();
           this.exploreIntersectOpen = !this.exploreIntersectOpen;
@@ -1630,13 +1699,13 @@ export class ZhaiZhaiView extends ItemView {
         if (this.exploreIntersectOpen) {
           const popover = wrap.createDiv({
             cls: "zz-intersect-popover",
-            attr: { role: "dialog", "aria-label": "叠加共现标签" }
+            attr: { role: "dialog", "aria-label": t("center.explore.intersectDialogAria") }
           });
           const popTitle = popover.createDiv({ cls: "zz-intersect-popover-title" });
-          popTitle.createSpan({ text: "与当前结果共现的标签（交集）" });
+          popTitle.createSpan({ text: t("center.explore.intersectPopTitle") });
           const closeBtn = popTitle.createEl("button", {
             cls: "zz-icon-btn",
-            attr: { type: "button", title: "关闭", "aria-label": "关闭" }
+            attr: { type: "button", title: t("center.common.close"), "aria-label": t("center.common.close") }
           });
           setIcon(closeBtn, "x");
           closeBtn.addEventListener("click", (event) => {
@@ -1662,7 +1731,7 @@ export class ZhaiZhaiView extends ItemView {
       }
       const rail = railWrap.createDiv({
         cls: "zz-explore-rail",
-        attr: { role: "tablist", "aria-label": "快速切换标签" }
+        attr: { role: "tablist", "aria-label": t("center.explore.quickTagAria") }
       });
       for (const item of hotTags) {
         const active = !selection.untagged && selection.tags.includes(item.tag);
@@ -1687,7 +1756,7 @@ export class ZhaiZhaiView extends ItemView {
             "aria-selected": selection.untagged ? "true" : "false"
           }
         });
-        chip.createSpan({ text: "无标签" });
+        chip.createSpan({ text: t("center.tag.untagged") });
         chip.createSpan({ cls: "zz-rail-chip-count", text: String(tagAgg.untagged.count) });
         chip.addEventListener("click", () => this.openExploreUntagged());
       }
@@ -1697,7 +1766,7 @@ export class ZhaiZhaiView extends ItemView {
     this.renderSearchInput(
       filterbar,
       "explore-detail-search",
-      "在当前聚合内搜索原文 / 感悟 / 书名…",
+      t("center.explore.detailSearchPlaceholder"),
       this.exploreDetailSearch,
       (value) => {
         this.exploreDetailSearch = value;
@@ -1708,11 +1777,11 @@ export class ZhaiZhaiView extends ItemView {
 
     const bookSelect = filterbar.createEl("select", {
       cls: "zz-select",
-      attr: { "aria-label": "按书筛选" }
+      attr: { "aria-label": t("center.explore.bookFilterAria") }
     });
-    bookSelect.add(new Option(`全部书籍（${bookOptions.length} 本）`, "all"));
+    bookSelect.add(new Option(t("center.explore.allBooksWithCount", { count: bookOptions.length }), "all"));
     for (const option of bookOptions) {
-      bookSelect.add(new Option(`${option.name}（${option.count}）`, option.bookKey));
+      bookSelect.add(new Option(t("center.common.optionWithCount", { name: option.name, count: option.count }), option.bookKey));
     }
     bookSelect.value = this.exploreDetailBookFilter;
     bookSelect.addEventListener("change", () => {
@@ -1722,23 +1791,23 @@ export class ZhaiZhaiView extends ItemView {
 
     const crossSelect = filterbar.createEl("select", {
       cls: "zz-select",
-      attr: { "aria-label": isMoodMode ? "按标签二次筛选" : "按心情二次筛选" }
+      attr: { "aria-label": isMoodMode ? t("center.explore.crossTagFilterAria") : t("center.explore.crossMoodFilterAria") }
     });
     if (isMoodMode) {
-      crossSelect.add(new Option("全部标签", "all"));
+      crossSelect.add(new Option(t("center.common.allTags"), "all"));
       for (const option of tagCross.options) {
-        crossSelect.add(new Option(`${option.tag}（${option.count}）`, option.tag));
+        crossSelect.add(new Option(t("center.common.optionWithCount", { name: option.tag, count: option.count }), option.tag));
       }
       if (tagCross.untaggedCount > 0) {
-        crossSelect.add(new Option(`无标签（${tagCross.untaggedCount}）`, TAG_UNSET_KEY));
+        crossSelect.add(new Option(t("center.explore.untaggedOption", { count: tagCross.untaggedCount }), TAG_UNSET_KEY));
       }
     } else {
-      crossSelect.add(new Option("全部心情", "all"));
+      crossSelect.add(new Option(t("center.common.allMoods"), "all"));
       for (const option of moodCross.options) {
-        crossSelect.add(new Option(`${option.mood}（${option.count}）`, option.mood));
+        crossSelect.add(new Option(t("center.common.optionWithCount", { name: option.mood, count: option.count }), option.mood));
       }
       if (moodCross.unsetCount > 0) {
-        crossSelect.add(new Option(`未设心情（${moodCross.unsetCount}）`, MOOD_UNSET_KEY));
+        crossSelect.add(new Option(t("center.explore.unsetMoodOption", { count: moodCross.unsetCount }), MOOD_UNSET_KEY));
       }
     }
     crossSelect.value = this.exploreDetailCrossFilter;
@@ -1749,11 +1818,11 @@ export class ZhaiZhaiView extends ItemView {
 
     const sortSelect = filterbar.createEl("select", {
       cls: "zz-select",
-      attr: { "aria-label": "排序方式" }
+      attr: { "aria-label": t("center.explore.sortAria") }
     });
-    sortSelect.add(new Option("最新创建", "newest"));
-    sortSelect.add(new Option("最早创建", "oldest"));
-    sortSelect.add(new Option("按书名排序", "book"));
+    sortSelect.add(new Option(t("center.explore.sortNewest"), "newest"));
+    sortSelect.add(new Option(t("center.explore.sortOldest"), "oldest"));
+    sortSelect.add(new Option(t("center.explore.sortBook"), "book"));
     sortSelect.value = this.exploreDetailSort;
     sortSelect.addEventListener("change", () => {
       this.exploreDetailSort = sortSelect.value as ExploreDetailSort;
@@ -1763,7 +1832,7 @@ export class ZhaiZhaiView extends ItemView {
     if (hasExploreSubFilters(filters)) {
       const clearBtn = filterbar.createEl("button", {
         cls: "zz-btn zz-btn-sm",
-        text: "清空筛选",
+        text: t("center.common.clearFilters"),
         attr: { type: "button" }
       });
       clearBtn.addEventListener("click", () => {
@@ -1771,7 +1840,7 @@ export class ZhaiZhaiView extends ItemView {
         this.render();
       });
     }
-    filterbar.createSpan({ cls: "zz-filter-count", text: `${filtered.length} 张卡片` });
+    filterbar.createSpan({ cls: "zz-filter-count", text: cardCountText(filtered.length) });
 
     const masterDetail = shell.createDiv({ cls: "zz-master-detail" });
     const masterPane = masterDetail.createDiv({ cls: "zz-master-pane" });
@@ -1781,11 +1850,11 @@ export class ZhaiZhaiView extends ItemView {
       const empty = masterPane.createDiv({ cls: "zz-empty-state zz-empty-span" });
       empty.createDiv({
         cls: "zz-empty-title",
-        text: `「${exploreGroupName(selection)}」下暂无摘抄卡片`
+        text: t("center.explore.drillEmptyTitle", { group: exploreGroupName(selection) })
       });
       empty.createDiv({
         cls: "zz-empty-sub",
-        text: "该分组的摘抄已清空或尚未录入，你可以返回聚合总览切换其他心情与标签，或立即新建一条。"
+        text: t("center.explore.drillEmptySub")
       });
       const actions = empty.createDiv({ cls: "zz-empty-actions" });
       const backBtn = actions.createEl("button", {
@@ -1794,9 +1863,9 @@ export class ZhaiZhaiView extends ItemView {
       });
       const backIcon = backBtn.createSpan({ cls: "zz-btn-icon" });
       setIcon(backIcon, "arrow-left");
-      backBtn.createSpan({ cls: "zz-btn-label", text: "返回聚合总览" });
+      backBtn.createSpan({ cls: "zz-btn-label", text: t("center.explore.backToOverview") });
       backBtn.addEventListener("click", () => this.backToExploreOverview());
-      iconTextButton(actions, "新建摘抄", "plus", () => this.openNewExcerptModal(), {
+      iconTextButton(actions, t("center.topbar.newExcerpt"), "plus", () => this.openNewExcerptModal(), {
         primary: true,
         small: true
       });
@@ -1804,16 +1873,16 @@ export class ZhaiZhaiView extends ItemView {
       const empty = masterPane.createDiv({ cls: "zz-empty-state zz-empty-span" });
       empty.createDiv({
         cls: "zz-empty-title",
-        text: "当前筛选条件下没有匹配的摘抄"
+        text: t("center.explore.filteredEmptyTitle")
       });
       empty.createDiv({
         cls: "zz-empty-sub",
-        text: "可以放宽关键词或清除书名 / 交叉维度筛选。"
+        text: t("center.explore.filteredEmptySub")
       });
       const actions = empty.createDiv({ cls: "zz-empty-actions" });
       const resetBtn = actions.createEl("button", {
         cls: "zz-btn zz-btn-sm",
-        text: "清空筛选条件",
+        text: t("center.explore.clearFilterConditions"),
         attr: { type: "button" }
       });
       resetBtn.addEventListener("click", () => {
@@ -1826,9 +1895,9 @@ export class ZhaiZhaiView extends ItemView {
       });
       const backIcon = backBtn.createSpan({ cls: "zz-btn-icon" });
       setIcon(backIcon, "arrow-left");
-      backBtn.createSpan({ cls: "zz-btn-label", text: "返回聚合总览" });
+      backBtn.createSpan({ cls: "zz-btn-label", text: t("center.explore.backToOverview") });
       backBtn.addEventListener("click", () => this.backToExploreOverview());
-      iconTextButton(actions, "新建摘抄", "plus", () => this.openNewExcerptModal(), {
+      iconTextButton(actions, t("center.topbar.newExcerpt"), "plus", () => this.openNewExcerptModal(), {
         primary: true,
         small: true
       });
@@ -1850,14 +1919,14 @@ export class ZhaiZhaiView extends ItemView {
       const detailBar = inner.createDiv({ cls: "zz-detail-pane-bar" });
       detailBar.createSpan({
         cls: "zz-detail-hint",
-        text: "跨书聚合详情 · 点击标签可直达对应标签聚合"
+        text: t("center.explore.detailHint")
       });
       const detailActions = detailBar.createDiv({ cls: "zz-detail-pane-actions" });
-      const masterDeleteBtn = iconTextButton(detailActions, "删除", "trash", () => {
+      const masterDeleteBtn = iconTextButton(detailActions, t("center.common.delete"), "trash", () => {
         void this.openDeleteExcerptModal(activeExcerpt);
       }, { small: true, className: "zz-btn-danger-ghost" });
-      masterDeleteBtn.title = "删除当前摘抄卡片";
-      iconTextButton(detailActions, "双栏精读对照", "maximize", () => {
+      masterDeleteBtn.title = t("center.excerpt.deleteCurrentTitle");
+      iconTextButton(detailActions, t("center.excerpt.openSplitReading"), "maximize", () => {
         this.excerptReturnTo = "explore";
         this.selectedExcerptPath = activeExcerpt.path;
         this.mode = "excerpt-detail";
@@ -1871,13 +1940,13 @@ export class ZhaiZhaiView extends ItemView {
       const empty = inner.createDiv({ cls: "zz-empty-state" });
       empty.createDiv({
         cls: "zz-empty-title",
-        text: base.length === 0 ? "当前分组已清空" : "没有可预览的摘抄"
+        text: base.length === 0 ? t("center.explore.detailEmptyCleared") : t("center.explore.detailEmptyNoPreview")
       });
       empty.createDiv({
         cls: "zz-empty-sub",
         text: base.length === 0
-          ? "所有计数与目录已同步更新，可点击上方快切条切换其他心情或标签。"
-          : "调整筛选条件或从左侧选择一张卡片即可站内查看与思考。"
+          ? t("center.explore.detailEmptyClearedSub")
+          : t("center.explore.detailEmptyNoPreviewSub")
       });
     }
   }
@@ -1914,7 +1983,7 @@ export class ZhaiZhaiView extends ItemView {
     this.renderSearchInput(
       filterbar,
       "excerpt-search",
-      "搜索摘抄内容…",
+      t("center.excerpts.searchPlaceholder"),
       this.excerptSearch,
       (value) => {
         this.excerptSearch = value;
@@ -1923,8 +1992,8 @@ export class ZhaiZhaiView extends ItemView {
       "zz-search-wrap-lg"
     );
 
-    const bookSelect = filterbar.createEl("select", { cls: "zz-select", attr: { "aria-label": "按书籍筛选" } });
-    bookSelect.add(new Option("全部书籍", "all"));
+    const bookSelect = filterbar.createEl("select", { cls: "zz-select", attr: { "aria-label": t("center.excerpts.bookFilterAria") } });
+    bookSelect.add(new Option(t("center.common.allBooks"), "all"));
     for (const book of books) {
       if (!book.bookKey.trim()) continue;
       bookSelect.add(new Option(book.name, book.bookKey));
@@ -1939,8 +2008,8 @@ export class ZhaiZhaiView extends ItemView {
       this.render();
     });
 
-    const moodSelect = filterbar.createEl("select", { cls: "zz-select", attr: { "aria-label": "按心情筛选" } });
-    moodSelect.add(new Option("全部心情", "all"));
+    const moodSelect = filterbar.createEl("select", { cls: "zz-select", attr: { "aria-label": t("center.excerpts.moodFilterAria") } });
+    moodSelect.add(new Option(t("center.common.allMoods"), "all"));
     for (const mood of moodOptions) {
       moodSelect.add(new Option(mood, mood));
     }
@@ -1954,7 +2023,7 @@ export class ZhaiZhaiView extends ItemView {
       this.render();
     });
 
-    filterbar.createSpan({ cls: "zz-filter-count", text: `${filtered.length} 张卡片` });
+    filterbar.createSpan({ cls: "zz-filter-count", text: cardCountText(filtered.length) });
 
     const masterDetail = shell.createDiv({ cls: "zz-master-detail" });
     const masterPane = masterDetail.createDiv({ cls: "zz-master-pane" });
@@ -1963,11 +2032,11 @@ export class ZhaiZhaiView extends ItemView {
     if (filtered.length === 0) {
       const empty = masterPane.createDiv({ cls: "zz-empty-state zz-empty-span" });
       if (excerpts.length === 0) {
-        empty.createDiv({ text: "还没有摘抄卡片。先在书架里选一本书，点击「新建摘抄」。" });
-        iconTextButton(empty, "新建摘抄", "plus", () => new ExcerptFormModal(this.plugin).open(), { primary: true, small: true });
+        empty.createDiv({ text: t("center.excerpts.empty") });
+        iconTextButton(empty, t("center.topbar.newExcerpt"), "plus", () => new ExcerptFormModal(this.plugin).open(), { primary: true, small: true });
       } else {
-        empty.createDiv({ text: "没有匹配的摘抄。" });
-        const reset = empty.createEl("button", { cls: "zz-btn zz-btn-sm", text: "重置筛选" });
+        empty.createDiv({ text: t("center.excerpts.emptyFiltered") });
+        const reset = empty.createEl("button", { cls: "zz-btn zz-btn-sm", text: t("center.common.resetFilters") });
         reset.addEventListener("click", () => {
           this.excerptSearch = "";
           this.excerptBookFilter = "all";
@@ -1988,13 +2057,13 @@ export class ZhaiZhaiView extends ItemView {
     if (activeExcerpt) {
       const inner = detailPane.createDiv({ cls: "zz-detail-pane-inner" });
       const detailBar = inner.createDiv({ cls: "zz-detail-pane-bar" });
-      detailBar.createSpan({ cls: "zz-detail-hint", text: "站内详情 · 点击右侧可删除或进入双栏精读" });
+      detailBar.createSpan({ cls: "zz-detail-hint", text: t("center.excerpts.detailHint") });
       const detailActions = detailBar.createDiv({ cls: "zz-detail-pane-actions" });
-      const masterDeleteBtn = iconTextButton(detailActions, "删除", "trash", () => {
+      const masterDeleteBtn = iconTextButton(detailActions, t("center.common.delete"), "trash", () => {
         void this.openDeleteExcerptModal(activeExcerpt);
       }, { small: true, className: "zz-btn-danger-ghost" });
-      masterDeleteBtn.title = "删除当前摘抄卡片";
-      iconTextButton(detailActions, "双栏精读对照", "maximize", () => {
+      masterDeleteBtn.title = t("center.excerpt.deleteCurrentTitle");
+      iconTextButton(detailActions, t("center.excerpt.openSplitReading"), "maximize", () => {
         this.excerptReturnTo = "excerpts";
         this.selectedExcerptPath = activeExcerpt.path;
         this.mode = "excerpt-detail";
@@ -2006,7 +2075,7 @@ export class ZhaiZhaiView extends ItemView {
     } else {
       const inner = detailPane.createDiv({ cls: "zz-detail-pane-inner" });
       const empty = inner.createDiv({ cls: "zz-empty-state" });
-      empty.createDiv({ text: "在左侧选择一张摘抄卡片即可站内查看与思考。" });
+      empty.createDiv({ text: t("center.excerpts.selectCard") });
     }
   }
 
@@ -2057,10 +2126,10 @@ export class ZhaiZhaiView extends ItemView {
     const backLabel = this.excerptReturnTo === "explore"
       ? exploreBreadcrumbLabel(this.exploreSelection())
       : this.excerptReturnTo === "excerpts"
-        ? "全部摘抄"
+        ? t("center.nav.excerpts")
         : sourceBook
           ? sourceBook.name
-          : "书架";
+          : t("center.nav.books");
 
     const container = stage.createDiv({ cls: "zz-container" });
 
@@ -2068,11 +2137,11 @@ export class ZhaiZhaiView extends ItemView {
     const breadcrumb = subbar.createDiv({ cls: "zz-breadcrumb" });
     this.renderCrumbLink(breadcrumb, backLabel, "arrow-left", () => this.goBackFromExcerpt(excerpt, sourceBook));
     breadcrumb.createSpan({ cls: "zz-crumb-sep", text: "/" });
-    breadcrumb.createSpan({ cls: "zz-crumb-current", text: "摘抄详情" });
+    breadcrumb.createSpan({ cls: "zz-crumb-current", text: t("center.excerptDetail.crumb") });
 
     const actions = subbar.createDiv({ cls: "zz-subbar-actions" });
-    this.renderStorageBadge(actions, excerpt.path, "站内保存后自动写回该 Markdown 文件");
-    iconButton(actions, "上一张", "chevron-left", () => {
+    this.renderStorageBadge(actions, excerpt.path, t("center.excerptDetail.storageBadge"));
+    iconButton(actions, t("center.excerptDetail.prev"), "chevron-left", () => {
       if (nav.prev) this.stepExcerpt(nav.prev);
     });
     const prevBtn = actions.lastElementChild as HTMLButtonElement;
@@ -2081,16 +2150,16 @@ export class ZhaiZhaiView extends ItemView {
       cls: "zz-nav-position",
       text: `${nav.index >= 0 ? nav.index + 1 : 0} / ${nav.total}`
     });
-    iconButton(actions, "下一张", "chevron-right", () => {
+    iconButton(actions, t("center.excerptDetail.next"), "chevron-right", () => {
       if (nav.next) this.stepExcerpt(nav.next);
     });
     const nextBtn = actions.lastElementChild as HTMLButtonElement;
     nextBtn.disabled = !nav.next;
     actions.createSpan({ cls: "zz-subbar-divider", attr: { "aria-hidden": "true" } });
-    const deleteBtn = iconTextButton(actions, "删除", "trash", () => {
+    const deleteBtn = iconTextButton(actions, t("center.common.delete"), "trash", () => {
       void this.openDeleteExcerptModal(excerpt);
     }, { small: true, className: "zz-btn-danger-ghost" });
-    deleteBtn.title = "删除当前摘抄卡片";
+    deleteBtn.title = t("center.excerpt.deleteCurrentTitle");
 
     const readingGrid = container.createDiv({ cls: "zz-reading-grid" });
     const main = readingGrid.createDiv({ cls: "zz-reading-main" });
@@ -2186,7 +2255,7 @@ export class ZhaiZhaiView extends ItemView {
       text: tag,
       attr: {
         type: "button",
-        title: `查看「${tag}」标签下的全部摘抄`
+        title: t("center.excerpt.tagPillTitle", { tag })
       }
     });
     btn.addEventListener("click", (event) => {
@@ -2230,7 +2299,7 @@ export class ZhaiZhaiView extends ItemView {
       const tagsWrap = top.createDiv({ cls: "zz-excerpt-tags" });
       const tags = normalizeTagLabels(excerpt.tags).slice(0, 3);
       if (tags.length === 0) {
-        tagsWrap.createSpan({ cls: "zz-mini-badge", text: "摘抄" });
+        tagsWrap.createSpan({ cls: "zz-mini-badge", text: t("center.excerpt.badge") });
       } else {
         for (const tag of tags) {
           this.renderTagPill(tagsWrap, tag, highlightTags.includes(tag));
@@ -2240,20 +2309,24 @@ export class ZhaiZhaiView extends ItemView {
 
     const topRight = top.createDiv({ cls: "zz-excerpt-top-right" });
     if (editing) {
-      topRight.createSpan({ cls: "zz-editing-pill", text: "编辑中" });
+      topRight.createSpan({ cls: "zz-editing-pill", text: t("center.excerpt.editingPill") });
     }
     const actions = topRight.createDiv({
       cls: "zz-card-actions",
-      attr: { role: "group", "aria-label": "摘抄卡片操作" }
+      attr: { role: "group", "aria-label": t("center.excerpt.cardActionsAria") }
     });
-    const editBtn = iconButton(actions, editing ? "取消就地编辑" : "就地编辑摘抄", editing ? "x" : "pencil", (event) => {
+    const editBtn = iconButton(
+      actions,
+      editing ? t("center.excerpt.cancelInlineEdit") : t("center.excerpt.inlineEdit"),
+      editing ? "x" : "pencil",
+      (event) => {
       event.stopPropagation();
       this.toggleExcerptEditor(excerpt);
     });
     editBtn.addClass("zz-card-action-btn");
     if (editing) editBtn.addClass("is-active");
     if (!editing) {
-      const deleteBtn = iconButton(actions, "删除摘抄卡片", "trash", (event) => {
+      const deleteBtn = iconButton(actions, t("center.excerpt.deleteCardAria"), "trash", (event) => {
         event.stopPropagation();
         void this.openDeleteExcerptModal(excerpt);
       });
@@ -2280,7 +2353,7 @@ export class ZhaiZhaiView extends ItemView {
     }
 
     const footer = card.createDiv({ cls: "zz-excerpt-footer" });
-    const place = excerptPlaceLabel(excerpt);
+    const place = localizedPlaceLabel(excerpt);
     footer.createSpan({ text: [place, excerpt.created].filter(Boolean).join(" · ") || "—" });
 
     const indicators = footer.createSpan({ cls: "zz-card-indicators" });
@@ -2290,7 +2363,7 @@ export class ZhaiZhaiView extends ItemView {
       const badge = indicators.createSpan({ cls: "zz-mini-badge is-done" });
       const badgeIcon = badge.createSpan();
       setIcon(badgeIcon, "brain");
-      badge.createSpan({ text: "已思考" });
+      badge.createSpan({ text: t("center.excerpt.thoughtBadge") });
     }
     const review = saved?.review;
     if (review) {
@@ -2301,7 +2374,7 @@ export class ZhaiZhaiView extends ItemView {
   private startExcerptEdit(excerpt: Excerpt, scope: "inline" | "detail"): void {
     const existing = this.excerptEditSessions.get(excerpt.path);
     if (existing?.saving) {
-      new Notice("摘抄正在保存，请稍候");
+      new Notice(t("center.notice.excerptSaving"));
       return;
     }
     const requestId = ++this.editOpenSeq;
@@ -2313,14 +2386,14 @@ export class ZhaiZhaiView extends ItemView {
       if (this.closed || requestId !== this.editOpenSeq) return;
       const current = this.excerptEditSessions.get(excerpt.path);
       if (current?.saving) {
-        new Notice("摘抄正在保存，请稍候");
+        new Notice(t("center.notice.excerptSaving"));
         return;
       }
       if (!current) this.excerptEditSessions.open(excerpt.path, snapshot);
       this.activateExcerptEdit(excerpt, scope);
     }).catch((error) => {
       if (this.closed || requestId !== this.editOpenSeq) return;
-      new Notice(`摘抄编辑打开失败：${error instanceof Error ? error.message : String(error)}`);
+      new Notice(t("center.notice.excerptEditOpenFailed", { error: error instanceof Error ? error.message : String(error) }));
     });
   }
 
@@ -2385,10 +2458,10 @@ export class ZhaiZhaiView extends ItemView {
     const draft = session.draft;
 
     const quoteField = panel.createDiv({ cls: "zz-field" });
-    quoteField.createEl("label", { cls: "zz-field-label", text: "摘抄内容（原文）" });
+    quoteField.createEl("label", { cls: "zz-field-label", text: t("center.excerpt.fieldQuote") });
     const quoteArea = quoteField.createEl("textarea", {
       cls: "zz-textarea",
-      attr: { rows: "3", placeholder: "输入摘抄原文…", "data-zz-focus": `inline-quote:${excerpt.path}` }
+      attr: { rows: "3", placeholder: t("center.excerpt.quotePlaceholder"), "data-zz-focus": `inline-quote:${excerpt.path}` }
     });
     quoteArea.value = draft.quote;
     quoteArea.addEventListener("input", () => {
@@ -2396,10 +2469,10 @@ export class ZhaiZhaiView extends ItemView {
     });
 
     const insightField = panel.createDiv({ cls: "zz-field" });
-    insightField.createEl("label", { cls: "zz-field-label", text: "个人感悟" });
+    insightField.createEl("label", { cls: "zz-field-label", text: t("excerptForm.insight") });
     const insightArea = insightField.createEl("textarea", {
       cls: "zz-textarea",
-      attr: { rows: "3", placeholder: "可选，写下此刻感悟…", "data-zz-focus": `inline-insight:${excerpt.path}` }
+      attr: { rows: "3", placeholder: t("center.excerpt.insightPlaceholder"), "data-zz-focus": `inline-insight:${excerpt.path}` }
     });
     insightArea.value = draft.insight;
     insightArea.addEventListener("input", () => {
@@ -2411,14 +2484,14 @@ export class ZhaiZhaiView extends ItemView {
     });
 
     const foot = panel.createDiv({ cls: "zz-inline-editor-foot" });
-    foot.createSpan({ cls: "zz-inline-hint", text: "Esc 取消 · ⌘/Ctrl+Enter 保存" });
+    foot.createSpan({ cls: "zz-inline-hint", text: t("center.excerpt.editorHint") });
     const actions = foot.createDiv({ cls: "zz-inline-actions" });
-    const cancel = actions.createEl("button", { cls: "zz-btn zz-btn-sm", text: "取消" });
+    const cancel = actions.createEl("button", { cls: "zz-btn zz-btn-sm", text: t("common.cancel") });
     cancel.addEventListener("click", (event) => {
       event.stopPropagation();
       this.cancelExcerptEdit(excerpt, "inline");
     });
-    const save = actions.createEl("button", { cls: "zz-btn zz-btn-primary zz-btn-sm", text: "保存" });
+    const save = actions.createEl("button", { cls: "zz-btn zz-btn-primary zz-btn-sm", text: t("center.common.save") });
     save.addEventListener("click", (event) => {
       event.stopPropagation();
       void this.commitExcerptEdit(excerpt, session, "inline");
@@ -2451,7 +2524,7 @@ export class ZhaiZhaiView extends ItemView {
     if (validation.changes.changed.length === 0) {
       const result = this.excerptEditSessions.finishSave(session, {});
       if (result === "cleared") clearPointersForSession();
-      new Notice("摘抄已保存");
+      new Notice(t("center.notice.excerptSaved"));
       if (!this.closed) this.render();
       return;
     }
@@ -2463,16 +2536,16 @@ export class ZhaiZhaiView extends ItemView {
       );
       const result = this.excerptEditSessions.finishSave(session, validation.changes.updates);
       if (result === "kept-newer-draft") {
-        new Notice("摘抄已保存，保存期间的新修改已保留，请再次保存");
+        new Notice(t("center.notice.excerptSavedNewerKept"));
         return;
       }
       if (result === "cleared") clearPointersForSession();
-      new Notice("摘抄已保存");
+      new Notice(t("center.notice.excerptSaved"));
       if (!this.closed) this.render();
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.excerptEditSessions.failSave(session, message);
-      new Notice(`摘抄保存失败：${message}`);
+      new Notice(t("center.notice.excerptSaveFailed", { message }));
     }
   }
 
@@ -2492,14 +2565,14 @@ export class ZhaiZhaiView extends ItemView {
     const grid = parent.createDiv({ cls: "zz-excerpt-meta-grid" });
 
     const chapterField = grid.createDiv({ cls: "zz-field" });
-    chapterField.createEl("label", { cls: "zz-field-label", text: "章节" });
+    chapterField.createEl("label", { cls: "zz-field-label", text: t("common.chapterLabel") });
     const chapterInput = chapterField.createEl("input", {
       cls: "zz-inline-input",
       attr: {
         type: "text",
         inputmode: "numeric",
         pattern: "[0-9]*",
-        placeholder: "如 4，留空清空",
+        placeholder: t("center.excerpt.chapterPlaceholder"),
         "data-zz-focus": `${scope}-chapter:${excerpt.path}`
       }
     });
@@ -2507,14 +2580,14 @@ export class ZhaiZhaiView extends ItemView {
     chapterInput.addEventListener("input", () => onChange({ chapter: chapterInput.value }));
 
     const pageField = grid.createDiv({ cls: "zz-field" });
-    pageField.createEl("label", { cls: "zz-field-label", text: "页码" });
+    pageField.createEl("label", { cls: "zz-field-label", text: t("common.pageLabel") });
     const pageInput = pageField.createEl("input", {
       cls: "zz-inline-input",
       attr: {
         type: "text",
         inputmode: "numeric",
         pattern: "[0-9]*",
-        placeholder: "如 23，留空清空",
+        placeholder: t("center.excerpt.pagePlaceholder"),
         "data-zz-focus": `${scope}-page:${excerpt.path}`
       }
     });
@@ -2522,12 +2595,12 @@ export class ZhaiZhaiView extends ItemView {
     pageInput.addEventListener("input", () => onChange({ page: pageInput.value }));
 
     const tagsField = grid.createDiv({ cls: "zz-field" });
-    tagsField.createEl("label", { cls: "zz-field-label", text: "标签" });
+    tagsField.createEl("label", { cls: "zz-field-label", text: t("excerptForm.tags") });
     const tagsInput = tagsField.createEl("input", {
       cls: "zz-inline-input",
       attr: {
         type: "text",
-        placeholder: "ADHD, 育儿",
+        placeholder: t("excerptForm.tags.placeholder"),
         "data-zz-focus": `${scope}-tags:${excerpt.path}`
       }
     });
@@ -2535,12 +2608,12 @@ export class ZhaiZhaiView extends ItemView {
     tagsInput.addEventListener("input", () => onChange({ tags: tagsInput.value }));
 
     const moodField = grid.createDiv({ cls: "zz-field" });
-    moodField.createEl("label", { cls: "zz-field-label", text: "心情" });
+    moodField.createEl("label", { cls: "zz-field-label", text: t("excerptForm.mood") });
     const moodSelect = moodField.createEl("select", {
       cls: "zz-inline-input",
-      attr: { "aria-label": "心情", "data-zz-focus": `${scope}-mood:${excerpt.path}` }
+      attr: { "aria-label": t("excerptForm.mood"), "data-zz-focus": `${scope}-mood:${excerpt.path}` }
     });
-    moodSelect.createEl("option", { text: "（无）", attr: { value: "" } });
+    moodSelect.createEl("option", { text: t("excerptForm.moodNone"), attr: { value: "" } });
     const moodOptions = collectExcerptEditMoodOptions(
       this.plugin.settings.moods,
       this.plugin.excerpts.listExcerpts(),
@@ -2557,7 +2630,7 @@ export class ZhaiZhaiView extends ItemView {
     if (legacyWarnings.length > 0) {
       parent.createDiv({
         cls: "zz-excerpt-legacy-hint",
-        text: legacyWarnings.join("；")
+        text: legacyWarnings.join(t("center.excerpt.legacySeparator"))
       });
     }
   }
@@ -2628,19 +2701,19 @@ export class ZhaiZhaiView extends ItemView {
       await this.plugin.excerpts.deleteExcerpt(excerpt.file);
     } catch (error) {
       this.plugin.imports.endInPluginDelete(path);
-      new Notice(`删除失败：${error instanceof Error ? error.message : String(error)}`);
+      new Notice(t("center.notice.deleteFailed", { error: error instanceof Error ? error.message : String(error) }));
       return false;
     }
     try {
       await this.plugin.imports.recordDeletedCard(path, "glean-delete");
     } catch (error) {
-      new Notice(`已删除摘抄，但写入导入账本失败：${error instanceof Error ? error.message : String(error)}`);
+      new Notice(t("center.notice.deleteLedgerFailed", { error: error instanceof Error ? error.message : String(error) }));
     } finally {
       this.plugin.imports.endInPluginDelete(path);
     }
     if (this.closed) return true;
     this.applyExcerptDeleted(path, plan, wasSelected);
-    new Notice("已移至废纸篓");
+    new Notice(t("center.notice.movedToTrash"));
     this.render();
     return true;
   }
@@ -2688,7 +2761,7 @@ export class ZhaiZhaiView extends ItemView {
     if (sourceBook) {
       const link = head.createEl("button", {
         cls: "zz-book-link-btn",
-        attr: { title: "站内切换到该书详情（不跳转原笔记）" }
+        attr: { title: t("center.excerptInfo.bookLinkTitle") }
       });
       const linkIcon = link.createSpan();
       setIcon(linkIcon, "book-open");
@@ -2715,7 +2788,7 @@ export class ZhaiZhaiView extends ItemView {
     const detailEditing = detailSession !== null;
     const editBtn = iconButton(
       metaGroup,
-      detailEditing ? "取消编辑" : "站内编辑摘抄信息",
+      detailEditing ? t("center.excerpt.cancelEdit") : t("center.excerptInfo.editAria"),
       detailEditing ? "x" : "pencil",
       () => this.toggleDetailExcerptEdit(excerpt)
     );
@@ -2725,10 +2798,10 @@ export class ZhaiZhaiView extends ItemView {
       const draft = detailSession.draft;
       const fields = card.createDiv({ cls: "zz-field-grid" });
       const quoteField = fields.createDiv({ cls: "zz-field" });
-      quoteField.createEl("label", { cls: "zz-field-label", text: "摘抄内容（原文）" });
+      quoteField.createEl("label", { cls: "zz-field-label", text: t("center.excerpt.fieldQuote") });
       const quoteInput = quoteField.createEl("textarea", {
         cls: "zz-textarea",
-        attr: { rows: "4", placeholder: "输入摘抄原文…", "data-zz-focus": `detail-quote:${excerpt.path}` }
+        attr: { rows: "4", placeholder: t("center.excerpt.quotePlaceholder"), "data-zz-focus": `detail-quote:${excerpt.path}` }
       });
       quoteInput.value = draft.quote;
       quoteInput.addEventListener("input", () => {
@@ -2736,10 +2809,10 @@ export class ZhaiZhaiView extends ItemView {
       });
 
       const insightField = fields.createDiv({ cls: "zz-field" });
-      insightField.createEl("label", { cls: "zz-field-label", text: "个人感悟" });
+      insightField.createEl("label", { cls: "zz-field-label", text: t("excerptForm.insight") });
       const insightInput = insightField.createEl("textarea", {
         cls: "zz-textarea",
-        attr: { rows: "2", placeholder: "可选，写下此刻感悟…", "data-zz-focus": `detail-insight:${excerpt.path}` }
+        attr: { rows: "2", placeholder: t("center.excerpt.insightPlaceholder"), "data-zz-focus": `detail-insight:${excerpt.path}` }
       });
       insightInput.value = draft.insight;
       insightInput.addEventListener("input", () => {
@@ -2751,25 +2824,25 @@ export class ZhaiZhaiView extends ItemView {
       });
 
       const actions = card.createDiv({ cls: "zz-detail-actions" });
-      const cancel = actions.createEl("button", { cls: "zz-btn zz-btn-sm", text: "取消" });
+      const cancel = actions.createEl("button", { cls: "zz-btn zz-btn-sm", text: t("common.cancel") });
       cancel.addEventListener("click", () => {
         this.cancelExcerptEdit(excerpt, "detail");
       });
-      const save = actions.createEl("button", { cls: "zz-btn zz-btn-primary zz-btn-sm", text: "保存" });
+      const save = actions.createEl("button", { cls: "zz-btn zz-btn-primary zz-btn-sm", text: t("center.common.save") });
       save.addEventListener("click", () => void this.commitExcerptEdit(excerpt, detailSession, "detail"));
       return;
     }
 
     card.createDiv({ cls: "zz-detail-divider" });
     text(card, excerpt.quote ?? "", "zz-hero-quote");
-    const place = excerptPlaceLabel(excerpt);
+    const place = localizedPlaceLabel(excerpt);
     const metaLine = card.createDiv({ cls: "zz-excerpt-meta-line" });
     metaLine.createSpan({ text: place });
     metaLine.createSpan({ text: excerpt.created ?? "" });
     if (excerpt.insight) {
       renderInsightRich(card, excerpt.insight, {
         prefix: "✦ ",
-        multiLineHeading: "感悟与批注",
+        multiLineHeading: t("center.excerptInfo.insightHeading"),
         cls: "zz-insight-line zz-insight-rich"
       });
     }
@@ -2808,7 +2881,7 @@ export class ZhaiZhaiView extends ItemView {
       this.notesData.set(path, { thinking, review });
       this.notesStates.set(path, { status: "loaded", mtime: currentMtime, requestId });
       if (hadDraftConflict) {
-        new Notice("文件已在外部更新，已重新读取；未保存的思考草稿仍保留");
+        new Notice(t("center.notice.externalUpdateReloaded"));
       }
       this.render();
     }).catch((error) => {
@@ -2831,13 +2904,13 @@ export class ZhaiZhaiView extends ItemView {
 
   private renderNotesLoadError(parent: HTMLElement, excerpt: Excerpt, message: string): void {
     const box = parent.createDiv({ cls: "zz-notes-error" });
-    box.createDiv({ cls: "zz-ai-error-text", text: `摘抄正文读取失败：${message}` });
-    iconTextButton(box, "重试", "refresh-cw", () => {
+    box.createDiv({ cls: "zz-ai-error-text", text: t("center.notes.loadFailed", { message }) });
+    iconTextButton(box, t("center.common.retry"), "refresh-cw", () => {
       this.ensureExcerptNotes(excerpt, { retry: true });
       this.render();
     }, { small: true });
     if (this.thinkingDrafts.has(excerpt.path)) {
-      box.createDiv({ cls: "zz-thinking-hint", text: "未保存的思考草稿已保留，重试成功后可继续编辑。" });
+      box.createDiv({ cls: "zz-thinking-hint", text: t("center.notes.draftKept") });
     }
   }
 
@@ -2856,35 +2929,41 @@ export class ZhaiZhaiView extends ItemView {
     const titleGroup = head.createDiv({ cls: "zz-card-head-title" });
     const brain = titleGroup.createSpan();
     setIcon(brain, "brain");
-    titleGroup.createSpan({ text: "思考卡片" });
+    titleGroup.createSpan({ text: t("center.thinking.title") });
     if (status === "loading") {
-      titleGroup.createSpan({ cls: "zz-mini-badge", text: "加载中" });
+      titleGroup.createSpan({ cls: "zz-mini-badge", text: t("center.thinking.badgeLoading") });
     } else if (status === "error") {
-      titleGroup.createSpan({ cls: "zz-mini-badge is-error", text: "读取失败" });
+      titleGroup.createSpan({ cls: "zz-mini-badge is-error", text: t("center.thinking.badgeError") });
     } else {
       titleGroup.createSpan({
         cls: `zz-mini-badge${editing ? (draftDirty ? " is-warn" : " is-active") : " is-done"}`,
-        text: editing ? (draftDirty ? "未保存草稿" : "编辑态") : "已保存"
+        text: editing
+          ? (draftDirty ? t("center.thinking.badgeUnsaved") : t("center.thinking.badgeEditing"))
+          : t("center.thinking.badgeSaved")
       });
     }
 
     if (status === "loaded") {
-      const editBtn = iconButton(head, editing ? "取消编辑" : "编辑思考卡片", editing ? "x" : "pen-line", () => {
+      const editBtn = iconButton(
+        head,
+        editing ? t("center.excerpt.cancelEdit") : t("center.thinking.editAria"),
+        editing ? "x" : "pen-line",
+        () => {
         this.toggleThinkingEditing(excerpt);
       });
       if (editing) editBtn.addClass("is-active");
     }
 
     if (status === "loading") {
-      card.createDiv({ cls: "zz-coach-loading", text: "正在读取摘抄正文…" });
+      card.createDiv({ cls: "zz-coach-loading", text: t("center.notes.loading") });
       return;
     }
     if (status === "error" || !isExcerptNotesReady(status)) {
-      this.renderNotesLoadError(card, excerpt, state?.error ?? "摘抄正文尚未就绪");
+      this.renderNotesLoadError(card, excerpt, state?.error ?? t("center.notes.notReady"));
       return;
     }
     if (!data) {
-      this.renderNotesLoadError(card, excerpt, "摘抄正文缓存缺失");
+      this.renderNotesLoadError(card, excerpt, t("center.notes.cacheMissing"));
       return;
     }
 
@@ -2893,13 +2972,13 @@ export class ZhaiZhaiView extends ItemView {
       if (!draft) this.thinkingDrafts.set(path, editDraft);
       this.renderThinkingFields(card, excerpt, editDraft);
       const actions = card.createDiv({ cls: "zz-detail-actions" });
-      const cancel = actions.createEl("button", { cls: "zz-btn zz-btn-sm", text: "取消" });
+      const cancel = actions.createEl("button", { cls: "zz-btn zz-btn-sm", text: t("common.cancel") });
       cancel.addEventListener("click", () => {
         this.editingThinkingPath = null;
         this.thinkingDrafts.delete(path);
         this.render();
       });
-      const save = actions.createEl("button", { cls: "zz-btn zz-btn-primary zz-btn-sm", text: "保存思考" });
+      const save = actions.createEl("button", { cls: "zz-btn zz-btn-primary zz-btn-sm", text: t("center.thinking.save") });
       save.addEventListener("click", () => void this.saveThinking(excerpt));
       return;
     }
@@ -2933,9 +3012,9 @@ export class ZhaiZhaiView extends ItemView {
       const emptyRow = parent.createDiv({ cls: "zz-thinking-empty-row" });
       emptyRow.createSpan({
         cls: "zz-thinking-empty-text",
-        text: "这张卡片还没有思考内容，点右侧开始写费曼六步。"
+        text: t("center.thinking.emptyText")
       });
-      iconTextButton(emptyRow, "开始填写", "pencil", () => {
+      iconTextButton(emptyRow, t("center.thinking.start"), "pencil", () => {
         this.toggleThinkingEditing(excerpt);
       }, { small: true });
       return;
@@ -2948,7 +3027,7 @@ export class ZhaiZhaiView extends ItemView {
 
     const steps = THINKING_FIELDS
       .filter((field) => field.key !== "topic" && field.key !== "final")
-      .map((field) => ({ label: field.label, value: draft[field.key].trim() }))
+      .map((field) => ({ label: thinkingFieldLabel(field.key), value: draft[field.key].trim() }))
       .filter((step) => step.value !== "");
 
     if (steps.length > 0) {
@@ -2969,10 +3048,10 @@ export class ZhaiZhaiView extends ItemView {
       const label = finalBox.createDiv({ cls: "zz-final-label" });
       const iconEl = label.createSpan();
       setIcon(iconEl, "circle-check");
-      label.createSpan({ text: "最终解释" });
+      label.createSpan({ text: thinkingFieldLabel("final") });
       finalBox.createDiv({ cls: "zz-final-text", text: finalText });
     } else {
-      text(parent, "还没写下最终解释，点右上角铅笔补充。", "zz-thinking-hint");
+      text(parent, t("center.thinking.finalMissing"), "zz-thinking-hint");
     }
   }
 
@@ -2995,12 +3074,14 @@ export class ZhaiZhaiView extends ItemView {
     if (!field) return;
     const head = fieldEl.createDiv({ cls: "zz-field-head" });
     const label = head.createEl("label", { cls: "zz-field-label" });
-    label.createSpan({ text: field.label });
-    label.createSpan({ cls: "zz-field-en", text: `· ${field.title}` });
+    label.createSpan({ text: thinkingFieldLabel(field.key) });
+    if (getCurrentLocale() === "zh") {
+      label.createSpan({ cls: "zz-field-en", text: `· ${field.title}` });
+    }
 
     const activeAi = this.ai.excerptPath === excerpt.path;
     if (field.key === "analogy" && isAiConfigEnabled(this.plugin.settings.aiModel)) {
-      const aiBtn = iconTextButton(head, "推荐类比", "sparkles", () => {
+      const aiBtn = iconTextButton(head, t("center.thinking.suggestAnalogies"), "sparkles", () => {
         void this.requestAnalogies(excerpt, { ...draft });
       }, { small: true, className: "zz-ai-inline-btn" });
       aiBtn.disabled = activeAi && this.ai.analogyBusy;
@@ -3011,7 +3092,7 @@ export class ZhaiZhaiView extends ItemView {
       cls: "zz-textarea",
       attr: {
         rows: "2",
-        placeholder: field.hint,
+        placeholder: thinkingFieldHint(field.key),
         "data-field": field.key,
         "data-zz-focus": `thinking:${excerpt.path}:${field.key}`
       }
@@ -3032,7 +3113,7 @@ export class ZhaiZhaiView extends ItemView {
 
     if (this.ai.analogyBusy) {
       const loading = parent.createDiv({ cls: "zz-ai-suggestions" });
-      loading.createSpan({ cls: "zz-muted", text: "AI 思考中…" });
+      loading.createSpan({ cls: "zz-muted", text: t("center.thinking.aiThinking") });
       return;
     }
     if (this.ai.analogyError) {
@@ -3043,8 +3124,8 @@ export class ZhaiZhaiView extends ItemView {
     if (this.ai.analogies && this.ai.analogies.length > 0) {
       const panel = parent.createDiv({ cls: "zz-ai-suggestions" });
       const panelHead = panel.createDiv({ cls: "zz-ai-sug-label" });
-      panelHead.createSpan({ text: "候选类比 · 点击填入" });
-      const closeBtn = iconButton(panelHead, "关闭候选类比", "x", () => {
+      panelHead.createSpan({ text: t("center.thinking.candidates") });
+      const closeBtn = iconButton(panelHead, t("center.thinking.closeCandidates"), "x", () => {
         this.ai.analogies = null;
         this.render();
       });
@@ -3057,7 +3138,7 @@ export class ZhaiZhaiView extends ItemView {
           current.analogy = analogy;
           this.thinkingDrafts.set(excerpt.path, current);
           this.ai.analogies = null;
-          new Notice("已填入「类比」字段");
+          new Notice(t("center.notice.analogyFilled"));
           this.render();
         });
       }
@@ -3078,7 +3159,7 @@ export class ZhaiZhaiView extends ItemView {
       const title = head.createDiv({ cls: "zz-card-head-title" });
       const iconEl = title.createSpan();
       setIcon(iconEl, "sparkles");
-      title.createSpan({ text: "教练点评" });
+      title.createSpan({ text: t("center.review.title") });
       return { card, head };
     };
 
@@ -3090,18 +3171,18 @@ export class ZhaiZhaiView extends ItemView {
       const headRight = head.createDiv({ cls: "zz-coach-head-right" });
       this.renderStarScore(headRight, persistedReview.score);
       this.renderCoachReviewBody(card, persistedReview);
-      this.renderCoachFootnote(card, "苏格拉底式引导 · 不代写", "已保存的点评");
+      this.renderCoachFootnote(card, t("center.review.footnote.left"), t("center.review.footnote.saved"));
       return;
     }
 
     const { card, head } = createCard();
 
     if (status === "loading") {
-      card.createDiv({ cls: "zz-coach-loading", text: "正在读取摘抄正文…" });
+      card.createDiv({ cls: "zz-coach-loading", text: t("center.notes.loading") });
       return;
     }
     if (status === "error" || !isExcerptNotesReady(status)) {
-      this.renderNotesLoadError(card, excerpt, state?.error ?? "摘抄正文尚未就绪");
+      this.renderNotesLoadError(card, excerpt, state?.error ?? t("center.notes.notReady"));
       return;
     }
 
@@ -3121,13 +3202,13 @@ export class ZhaiZhaiView extends ItemView {
     } else if (persisted) {
       const headRight = head.createDiv({ cls: "zz-coach-head-right" });
       this.renderStarScore(headRight, persisted.score);
-      iconButton(headRight, "重新生成 AI 点评", "wand-sparkles", () => runCoach());
+      iconButton(headRight, t("center.review.regenerate"), "wand-sparkles", () => runCoach());
     } else {
-      iconTextButton(head, "AI 点评", "wand-sparkles", () => runCoach(), { small: true });
+      iconTextButton(head, t("center.review.run"), "wand-sparkles", () => runCoach(), { small: true });
     }
 
     if (busy) {
-      card.createDiv({ cls: "zz-coach-loading", text: "AI 思考中…" });
+      card.createDiv({ cls: "zz-coach-loading", text: t("center.thinking.aiThinking") });
       return;
     }
     if (error) {
@@ -3135,13 +3216,13 @@ export class ZhaiZhaiView extends ItemView {
     }
     if (persisted) {
       this.renderCoachReviewBody(card, persisted);
-      this.renderCoachFootnote(card, "苏格拉底式引导 · 不代写", "编辑时可实时对照");
+      this.renderCoachFootnote(card, t("center.review.footnote.left"), t("center.review.footnote.live"));
     } else {
       card.createDiv({
         cls: "zz-coach-empty-text",
-        text: "点击右上角魔杖，AI 教练会围绕你的六步思考给出「亮点 / 可再深挖 / 可以想想」与星标评分（苏格拉底式提问，不代写）。"
+        text: t("center.review.empty")
       });
-      this.renderCoachFootnote(card, "写入文末 quote callout", "宽屏右侧对照");
+      this.renderCoachFootnote(card, t("center.review.footnote.savedToNote"), t("center.review.footnote.wide"));
     }
   }
 
@@ -3154,7 +3235,7 @@ export class ZhaiZhaiView extends ItemView {
   private renderStarScore(parent: HTMLElement, score: number): void {
     const wrap = parent.createDiv({
       cls: "zz-stars",
-      attr: { "aria-label": `评分 ${score} 分` }
+      attr: { "aria-label": t("center.books.ratingAria", { score }) }
     });
     const halves = Math.round(score * 2);
     for (let i = 0; i < 5; i += 1) {
@@ -3169,17 +3250,17 @@ export class ZhaiZhaiView extends ItemView {
   private renderCoachReviewBody(parent: HTMLElement, review: CoachReview): void {
     if (review.praise) {
       const block = parent.createDiv({ cls: "zz-review-section" });
-      block.createSpan({ cls: "zz-review-tag", text: "亮点" });
+      block.createSpan({ cls: "zz-review-tag", text: t("center.review.praise") });
       block.createDiv({ cls: "zz-review-text", text: review.praise });
     }
     if (review.gaps) {
       const block = parent.createDiv({ cls: "zz-review-section" });
-      block.createSpan({ cls: "zz-review-tag", text: "可再深挖" });
+      block.createSpan({ cls: "zz-review-tag", text: t("center.review.gaps") });
       block.createDiv({ cls: "zz-review-text", text: review.gaps });
     }
     if (review.questions.length > 0) {
       const block = parent.createDiv({ cls: "zz-review-section" });
-      block.createSpan({ cls: "zz-review-tag", text: "可以想想" });
+      block.createSpan({ cls: "zz-review-tag", text: t("center.review.questions") });
       const list = block.createEl("ul", { cls: "zz-review-list" });
       for (const question of review.questions) {
         list.createEl("li", { text: question });
@@ -3189,7 +3270,7 @@ export class ZhaiZhaiView extends ItemView {
 
   private async requestAnalogies(excerpt: Excerpt, draft: ThinkingCard): Promise<void> {
     if (!isAiConfigEnabled(this.plugin.settings.aiModel)) {
-      new Notice("AI 教练未启用，可在设置中开启");
+      new Notice(t("center.notice.aiCoachDisabled"));
       return;
     }
     const bookName = this.plugin.books.getBookByKey(excerpt.bookKey ?? "")?.name ?? "";
@@ -3248,7 +3329,7 @@ export class ZhaiZhaiView extends ItemView {
    */
   private async requestReview(excerpt: Excerpt, submittedThinking: ThinkingCard): Promise<void> {
     if (!isAiConfigEnabled(this.plugin.settings.aiModel)) {
-      new Notice("AI 教练未启用，可在设置中开启");
+      new Notice(t("center.notice.aiCoachDisabled"));
       return;
     }
     const targetPath = excerpt.path;
@@ -3294,9 +3375,13 @@ export class ZhaiZhaiView extends ItemView {
       const viewing = this.isViewingExcerpt(targetPath);
       if (wrote) {
         if (viewing) {
-          new Notice("点评已写入笔记");
+          new Notice(t("center.notice.reviewWritten"));
         } else {
-          new Notice(`AI 点评已写回${bookName ? `《${bookName}》` : ""}对应笔记`);
+          new Notice(
+            bookName
+              ? t("center.notice.reviewWrittenBook", { name: bookName })
+              : t("center.notice.reviewWrittenNoBook")
+          );
         }
       }
       if (viewing) {
@@ -3310,12 +3395,12 @@ export class ZhaiZhaiView extends ItemView {
     const state = this.notesStates.get(path);
     const data = this.notesData.get(path);
     if (!isExcerptNotesReady(state?.status) || !data) {
-      new Notice("摘抄正文尚未加载完成，无法保存思考卡片");
+      new Notice(t("center.notice.thinkingNotReady"));
       return;
     }
     const draft = this.thinkingDrafts.get(path);
     if (!draft) {
-      new Notice("没有可保存的内容");
+      new Notice(t("center.notice.nothingToSave"));
       return;
     }
     const snapshot: ThinkingCard = { ...draft };
@@ -3330,10 +3415,10 @@ export class ZhaiZhaiView extends ItemView {
       this.thinkingDrafts.delete(path);
       this.editingThinkingPath = null;
       this.ai.analogies = null;
-      new Notice("思考卡片已保存");
+      new Notice(t("center.notice.thinkingSaved"));
       if (!this.closed) this.render();
     } catch (error) {
-      new Notice(`思考卡片保存失败：${error instanceof Error ? error.message : String(error)}`);
+      new Notice(t("center.notice.thinkingSaveFailed", { error: error instanceof Error ? error.message : String(error) }));
     }
   }
 
@@ -3457,7 +3542,7 @@ export class ZhaiZhaiView extends ItemView {
   private updateStatsProgressText(): void {
     const state = this.statsProgressState;
     if (!state) return;
-    const text = `正在读取摘抄正文（已读取 ${state.done} 条）…`;
+    const text = t("center.stats.readingNotesProgress", { done: state.done });
     const progress = this.containerEl.querySelector<HTMLElement>("[data-zz-stats-thinking-progress]");
     if (progress) progress.textContent = text;
     const kpiSub = this.containerEl.querySelector<HTMLElement>("[data-zz-stats-kpi-thinking-sub]");
@@ -3568,32 +3653,38 @@ export class ZhaiZhaiView extends ItemView {
   private renderStatsHeader(container: HTMLElement, stats: ReadingStatsResult, showPills: boolean): void {
     const header = container.createDiv({
       cls: "zz-stats-header-bar",
-      attr: { "aria-label": "读书统计总览说明" }
+      attr: { "aria-label": t("center.stats.headerAria") }
     });
     const left = header.createDiv({ cls: "zz-stats-header-left" });
     const title = left.createDiv({ cls: "zz-stats-title" });
     const iconEl = title.createSpan();
     setIcon(iconEl, "bar-chart");
-    title.createSpan({ text: "读书统计" });
+    title.createSpan({ text: t("center.stats.title") });
     left.createDiv({
       cls: "zz-stats-sub",
-      text: "基于既有书目与摘抄实时派生 · 零额外录入，无需手动记录阅读时长"
+      text: t("center.stats.subtitle")
     });
     if (!showPills) return;
 
     const right = header.createDiv({ cls: "zz-stats-header-right" });
     if (stats.abnormalDateCount > 0) {
       const parts: string[] = [];
-      if (stats.missingDateCount > 0) parts.push(`${stats.missingDateCount} 条缺少有效 created 日期`);
-      if (stats.futureDateCount > 0) parts.push(`${stats.futureDateCount} 条 created 晚于今日（${stats.todayKey}）`);
-      const abnormalTip = `日期口径说明：${parts.join("，")}；已自动排除出周趋势与活跃日历，但仍计入总摘抄数、心情、标签与思考卡统计。`;
+      if (stats.missingDateCount > 0) {
+        parts.push(t("center.stats.missingDatePart", { count: stats.missingDateCount }));
+      }
+      if (stats.futureDateCount > 0) {
+        parts.push(t("center.stats.futureDatePart", { count: stats.futureDateCount, today: stats.todayKey }));
+      }
+      const abnormalTip = t("center.stats.abnormalTip", {
+        parts: parts.join(t("common.inlineSeparator"))
+      });
       const pill = right.createSpan({
         cls: "zz-data-note-pill is-warn",
         attr: { tabindex: "0" }
       });
       const icon = pill.createSpan();
       setIcon(icon, "alert-circle");
-      pill.createSpan({ text: `${stats.abnormalDateCount} 条日期异常未计入趋势` });
+      pill.createSpan({ text: t("center.stats.abnormalPill", { count: stats.abnormalDateCount }) });
       this.applyTooltip(pill, abnormalTip, "always");
     }
     const notePill = right.createSpan({
@@ -3602,10 +3693,13 @@ export class ZhaiZhaiView extends ItemView {
     });
     const noteIcon = notePill.createSpan();
     setIcon(noteIcon, "database");
-    notePill.createSpan({ text: `统计截至 ${stats.todayKey}` });
+    notePill.createSpan({ text: t("center.stats.asOf", { date: stats.todayKey }) });
     this.applyTooltip(
       notePill,
-      `全部指标均由 ${this.plugin.settings.booksFolder}/ 与 ${this.plugin.settings.excerptsFolder}/ 的既有 frontmatter 及正文 callout 纯前端派生，不新增字段、不改原笔记格式。`,
+      t("center.stats.asOfTip", {
+        booksFolder: this.plugin.settings.booksFolder,
+        excerptsFolder: this.plugin.settings.excerptsFolder
+      }),
       "always"
     );
   }
@@ -3615,16 +3709,16 @@ export class ZhaiZhaiView extends ItemView {
     const badge = empty.createDiv({ cls: "zz-stats-empty-icon" });
     const icon = badge.createSpan();
     setIcon(icon, "bar-chart");
-    empty.createDiv({ cls: "zz-empty-title", text: "还没有可供统计的阅读数据" });
+    empty.createDiv({ cls: "zz-empty-title", text: t("center.stats.emptyTitle") });
     empty.createDiv({
       cls: "zz-empty-sub",
-      text: "在「拾墨」中录入第一本书或摘抄卡片后，这里会自动生成每周摘抄节奏、活跃日历热力图、书目分布与思考沉淀统计，无需手动打卡或填写阅读时长。"
+      text: t("center.stats.emptySub")
     });
     const actions = empty.createDiv({ cls: "zz-empty-actions" });
-    iconTextButton(actions, "新建书籍", "plus", () => new BookFormModal(this.plugin).open());
-    iconTextButton(actions, "新建摘抄", "plus", () => {
+    iconTextButton(actions, t("center.topbar.newBook"), "plus", () => new BookFormModal(this.plugin).open());
+    iconTextButton(actions, t("center.topbar.newExcerpt"), "plus", () => {
       if (this.plugin.books.listBooks().length === 0) {
-        new Notice("请先新建至少一本书籍，再录入摘抄");
+        new Notice(t("center.notice.createBookFirst"));
         new BookFormModal(this.plugin).open();
         return;
       }
@@ -3674,44 +3768,63 @@ export class ZhaiZhaiView extends ItemView {
   ): void {
     const grid = container.createDiv({
       cls: "zz-kpi-grid",
-      attr: { "aria-label": "核心阅读指标" }
+      attr: { "aria-label": t("center.stats.kpiGridAria") }
     });
 
-    const total = this.createKpiCard(grid, "总摘抄数", "quote", String(stats.totalEx), "条");
+    const total = this.createKpiCard(grid, t("center.stats.kpi.total"), "quote", String(stats.totalEx), t("center.stats.kpi.totalUnit"));
     if (stats.thisWeekCount > 0) {
-      total.sub.createSpan({ text: "本周 " });
+      total.sub.createSpan({ text: t("center.stats.kpi.thisWeekPrefix") });
       total.sub.createSpan({ cls: "zz-kpi-delta", text: `+${stats.thisWeekCount}` });
-      total.sub.createSpan({ text: " 条" });
+      total.sub.createSpan({
+        text: t(stats.thisWeekCount === 1 ? "center.stats.kpi.countSuffixOne" : "center.stats.kpi.countSuffixMany")
+      });
       if (stats.weekDelta !== 0) {
         const deltaText = stats.weekDelta > 0 ? `+${stats.weekDelta}` : String(stats.weekDelta);
-        total.sub.createSpan({ text: ` · 较上周 ${deltaText}` });
+        total.sub.createSpan({ text: t("center.stats.kpi.vsLastWeek", { delta: deltaText }) });
       } else {
-        total.sub.createSpan({ text: " · 与上周持平" });
+        total.sub.createSpan({ text: t("center.stats.kpi.sameAsLastWeek") });
       }
     } else {
-      total.sub.createSpan({ text: "本周暂无新摘抄" });
+      total.sub.createSpan({ text: t("center.stats.kpi.noNewThisWeek") });
     }
 
-    const booksCard = this.createKpiCard(grid, "藏书与状态", "library", String(stats.totalBooks), "本");
+    const booksCard = this.createKpiCard(
+      grid,
+      t("center.stats.kpi.books"),
+      "library",
+      String(stats.totalBooks),
+      t(stats.totalBooks === 1 ? "center.stats.kpi.booksUnitOne" : "center.stats.kpi.booksUnitMany")
+    );
     const statusSummary = stats.statusItems.length > 0
       ? stats.statusItems.map((item) => `${item.label} ${item.count}`).join(" · ")
       : stats.totalBooks > 0
-        ? "均尚未设置阅读状态"
-        : "暂无书籍";
+        ? t("center.stats.kpi.statusUnset")
+        : t("center.stats.kpi.noBooks");
     booksCard.sub.createSpan({ text: statusSummary });
     this.applyTooltip(booksCard.sub, statusSummary, "truncated");
 
-    const activeCard = this.createKpiCard(grid, "近 12 月活跃天数", "flame", String(stats.rolling12mActiveDays), "天");
-    activeCard.sub.createSpan({ text: "当前连续 " });
+    const activeCard = this.createKpiCard(
+      grid,
+      t("center.stats.kpi.activeDays"),
+      "flame",
+      String(stats.rolling12mActiveDays),
+      t(stats.rolling12mActiveDays === 1 ? "center.stats.kpi.activeDaysUnitOne" : "center.stats.kpi.activeDaysUnitMany")
+    );
+    activeCard.sub.createSpan({ text: t("center.stats.kpi.currentStreakPrefix") });
     activeCard.sub.createEl("strong", { cls: "zz-kpi-accent", text: String(stats.currentStreak) });
-    activeCard.sub.createSpan({ text: ` 天 · 最长 ${stats.longestStreak} 天` });
+    activeCard.sub.createSpan({
+      text: t(stats.currentStreak === 1 ? "center.stats.kpi.daySuffixOne" : "center.stats.kpi.daySuffixMany")
+        + t("center.stats.kpi.streakLongestPrefix")
+        + String(stats.longestStreak)
+        + t(stats.longestStreak === 1 ? "center.stats.kpi.daySuffixOne" : "center.stats.kpi.daySuffixMany")
+    });
 
-    const thinkingCard = this.createKpiCard(grid, "思考卡完成率", "brain", "", "");
+    const thinkingCard = this.createKpiCard(grid, t("center.stats.kpi.thinking"), "brain", "", "");
     if (notesInfo.pendingCount > 0) {
       thinkingCard.valueEl.setText("…");
-      thinkingCard.unitEl.setText("读取正文中");
+      thinkingCard.unitEl.setText(t("center.stats.kpi.readingNotes"));
       thinkingCard.sub.createSpan({
-        text: `正在读取摘抄正文（已读取 ${notesInfo.loadedCount} 条）…`,
+        text: t("center.stats.readingNotesProgress", { done: notesInfo.loadedCount }),
         attr: { "data-zz-stats-kpi-thinking-sub": "" }
       });
     } else {
@@ -3719,14 +3832,19 @@ export class ZhaiZhaiView extends ItemView {
       thinkingCard.unitEl.setText("");
       const subText = stats.reviewedCount > 0
         ? stats.avgCoachScore !== null
-          ? `教练点评 ${stats.reviewedCount} 条 · 均分 ${stats.avgCoachScore}★`
-          : `教练点评 ${stats.reviewedCount} 条 · 暂无星级`
-        : "暂无 AI 教练点评记录";
+          ? t("center.stats.kpi.reviewAvg", { count: stats.reviewedCount, score: stats.avgCoachScore })
+          : t("center.stats.kpi.reviewNoScore", { count: stats.reviewedCount })
+        : t("center.stats.kpi.noReviews");
       thinkingCard.sub.createSpan({ text: subText });
-      const fullTip = `思考卡：至少填 1 步完成率 ${stats.thinkingRate}% · 六步全填 ${stats.thinkingFullCount} 条 · 部分填写 ${stats.thinkingPartialCount} 条`
+      const fullTip = t("center.stats.kpi.thinkingTip", {
+        rate: stats.thinkingRate,
+        full: stats.thinkingFullCount,
+        partial: stats.thinkingPartialCount
+      })
         + (stats.reviewedCount > 0
-          ? ` · 教练点评 ${stats.reviewedCount} 条${stats.avgCoachScore !== null ? ` · 均分 ${stats.avgCoachScore}★` : ""}`
-          : " · 暂无 AI 教练点评记录");
+          ? t("center.stats.kpi.thinkingTipReviews", { count: stats.reviewedCount })
+            + (stats.avgCoachScore !== null ? t("center.stats.kpi.thinkingTipAvg", { score: stats.avgCoachScore }) : "")
+          : t("center.stats.kpi.thinkingTipNoReviews"));
       this.applyTooltip(thinkingCard.card, fullTip, "always");
     }
   }
@@ -3738,7 +3856,7 @@ export class ZhaiZhaiView extends ItemView {
   ): void {
     const panel = container.createDiv({
       cls: "zz-chart-panel",
-      attr: { "aria-label": "每周摘抄数趋势" }
+      attr: { "aria-label": t("center.stats.weekly.panelAria") }
     });
     const weeks = stats.weeklySeries;
     const rangeSum = weeks.reduce((sum, week) => sum + week.count, 0);
@@ -3748,20 +3866,22 @@ export class ZhaiZhaiView extends ItemView {
       null
     );
     const zeroWeeks = weeks.filter((week) => week.count === 0).length;
-    const subtitle = `区间共 ${rangeSum} 条 · 周均 ${rangeAvg} 条`
-      + (peakWeek && peakWeek.count > 0 ? ` · 峰值 ${peakWeek.count} 条（${peakWeek.rangeText}）` : "")
-      + (zeroWeeks > 0 ? ` · 空周 ${zeroWeeks} 周` : "");
-    const head = this.renderStatsChartHeader(panel, "trending-up", "每周摘抄趋势", subtitle);
+    const subtitle = t("center.stats.weekly.subtitle", { sum: rangeSum, avg: rangeAvg })
+      + (peakWeek && peakWeek.count > 0
+        ? t("center.stats.weekly.peak", { count: peakWeek.count, range: peakWeek.rangeText })
+        : "")
+      + (zeroWeeks > 0 ? t("center.stats.weekly.zeroWeeks", { count: zeroWeeks }) : "");
+    const head = this.renderStatsChartHeader(panel, "trending-up", t("center.stats.weekly.title"), subtitle);
     const controls = head.createDiv({ cls: "zz-chart-controls" });
     const seg = controls.createDiv({
       cls: "zz-seg-control",
-      attr: { role: "group", "aria-label": "周趋势时间范围" }
+      attr: { role: "group", "aria-label": t("center.stats.weekly.rangeAria") }
     });
     const yearLabel = stats.todayKey.slice(0, 4);
     const rangeOptions: Array<[StatsWeeklyRange, string]> = [
-      ["1m", "近一月"],
-      ["3m", "近三月"],
-      ["year", `今年 (${yearLabel})`]
+      ["1m", t("center.stats.weekly.range1m")],
+      ["3m", t("center.stats.weekly.range3m")],
+      ["year", t("center.stats.weekly.rangeYear", { year: yearLabel })]
     ];
     for (const [value, label] of rangeOptions) {
       const btn = seg.createEl("button", {
@@ -3784,10 +3904,12 @@ export class ZhaiZhaiView extends ItemView {
       const ribbon = panel.createDiv({ cls: "zz-week-detail-ribbon", attr: { role: "status" } });
       const left = ribbon.createDiv({ cls: "zz-week-detail-left" });
       left.createEl("strong", {
-        text: `${selectedWeek.isCurrent ? "本周 · " : ""}${selectedWeek.rangeText}`
+        text: `${selectedWeek.isCurrent ? t("center.stats.weekly.thisWeekPrefix") : ""}${selectedWeek.rangeText}`
       });
       left.createSpan({
-        text: `${selectedWeek.count} 条摘抄${selectedWeek.bookKeys.length > 0 ? ` · 涉及 ${selectedWeek.bookKeys.length} 本书` : "（该周无摘抄记录）"}`
+        text: `${excerptCountText(selectedWeek.count)}${selectedWeek.bookKeys.length > 0
+          ? countText(selectedWeek.bookKeys.length, "center.stats.weekly.weekBooksOne", "center.stats.weekly.weekBooksMany")
+          : t("center.stats.weekly.weekNoExcerpts")}`
       });
       if (selectedWeek.bookKeys.length > 0) {
         const booksWrap = left.createDiv({ cls: "zz-week-detail-books" });
@@ -3796,15 +3918,15 @@ export class ZhaiZhaiView extends ItemView {
           if (!book) continue;
           const pill = booksWrap.createEl("button", {
             cls: "zz-week-book-pill",
-            text: `《${book.name}》`,
-            attr: { type: "button", title: `站内打开《${book.name}》详情` }
+            text: t("common.bookTitle", { name: book.name }),
+            attr: { type: "button", title: t("center.stats.weekly.openBook", { name: book.name }) }
           });
           pill.addEventListener("click", () => this.openBook({ key: book.bookKey }));
         }
       }
       const clear = ribbon.createEl("button", {
         cls: "zz-btn zz-btn-sm",
-        text: "收起详情",
+        text: t("center.stats.weekly.hideDetails"),
         attr: { type: "button" }
       });
       clear.addEventListener("click", () => {
@@ -3815,12 +3937,14 @@ export class ZhaiZhaiView extends ItemView {
 
     const footer = panel.createDiv({ cls: "zz-chart-footer" });
     footer.createSpan({
-      text: "按周一至周日自然周统计 · 空周保留 0 刻度 · 点击或聚焦任意柱条可查看该周涉及书目"
+      text: t("center.stats.weekly.footer")
     });
     const thisWeek = footer.createSpan();
-    thisWeek.createSpan({ text: "本周高亮：" });
+    thisWeek.createSpan({ text: t("center.stats.weekly.highlightPrefix") });
     thisWeek.createEl("strong", { text: String(stats.thisWeekCount) });
-    thisWeek.createSpan({ text: " 条" });
+    thisWeek.createSpan({
+      text: t(stats.thisWeekCount === 1 ? "center.stats.weekly.highlightSuffixOne" : "center.stats.weekly.highlightSuffixMany")
+    });
   }
 
   private renderWeeklySvg(
@@ -3849,7 +3973,7 @@ export class ZhaiZhaiView extends ItemView {
       attr: {
         viewBox: `0 0 ${svgW} ${svgH}`,
         role: "img",
-        "aria-label": "每周摘抄数趋势柱状图"
+        "aria-label": t("center.stats.weekly.svgAria")
       }
     });
     applyClassTokens(svg, "zz-weekly-svg");
@@ -3891,19 +4015,17 @@ export class ZhaiZhaiView extends ItemView {
       const bookNames = week.bookKeys
         .map((key) => bookByKey.get(key)?.name)
         .filter((name): name is string => Boolean(name));
-      const tipBooks = bookNames.length > 0
-        ? ` · ${bookNames.slice(0, 2).map((name) => `《${name}》`).join("")}${bookNames.length > 2 ? ` 等 ${bookNames.length} 本` : ""}`
-        : "";
-      const tip = `${week.isCurrent ? "本周 · " : ""}${week.rangeText}：${week.count} 条摘抄${tipBooks}`;
+      const tipBooks = booksHintText(bookNames);
+      const tip = `${week.isCurrent ? t("center.stats.weekly.thisWeekPrefix") : ""}${week.rangeText}${t("center.stats.tipSeparator")}${excerptCountText(week.count)}${tipBooks}`;
 
       let showXLabel = true;
       let xLabelText = week.label;
       if (isYear) {
         const month = week.start.getMonth() + 1;
         if (week.isCurrent) {
-          xLabelText = "本周";
+          xLabelText = t("center.stats.weekCurrent");
         } else if (month !== lastYearMonth && index < count - 2) {
-          xLabelText = `${month}月`;
+          xLabelText = statsMonthLabel(month);
           lastYearMonth = month;
         } else {
           showXLabel = false;
@@ -4003,36 +4125,49 @@ export class ZhaiZhaiView extends ItemView {
   private renderHeatmapPanel(container: HTMLElement, stats: ReadingStatsResult): void {
     const panel = container.createDiv({
       cls: "zz-chart-panel",
-      attr: { "aria-label": "摘抄活跃日历热力图" }
+      attr: { "aria-label": t("center.stats.heatmap.panelAria") }
     });
-    const rangeLabel = this.statsHeatmapRange === "rolling12m" ? "近 12 个月" : `${this.statsHeatmapRange} 年`;
-    const head = this.renderStatsChartHeader(panel, "calendar", "活跃日历热力图", "");
+    const rangeLabel = this.statsHeatmapRange === "rolling12m"
+      ? t("center.stats.heatmap.rangeRolling")
+      : t("center.stats.heatmap.rangeYear", { year: this.statsHeatmapRange });
+    const head = this.renderStatsChartHeader(panel, "calendar", t("center.stats.heatmap.title"), "");
     const subtitle = head.querySelector<HTMLElement>(".zz-chart-subtitle");
     if (subtitle) {
       subtitle.empty();
-      subtitle.createSpan({ text: `${rangeLabel}共 ` });
+      subtitle.createSpan({ text: t("center.stats.heatmap.subtitlePrefix", { range: rangeLabel }) });
       subtitle.createEl("strong", { text: String(stats.heatmap.activeDays) });
-      subtitle.createSpan({ text: ` 个活跃日 · 合计 ${stats.heatmap.totalInRange} 条摘抄` });
+      subtitle.createSpan({
+        text: t(
+          stats.heatmap.activeDays === 1
+            ? "center.stats.heatmap.subtitleSuffixOne"
+            : "center.stats.heatmap.subtitleSuffixMany",
+          { total: stats.heatmap.totalInRange }
+        )
+      });
     }
     const controls = head.createDiv({ cls: "zz-chart-controls" });
     const badges = controls.createDiv({ cls: "zz-streak-badges" });
     const currentBadge = badges.createSpan({ cls: "zz-streak-badge", attr: { tabindex: "0" } });
-    currentBadge.createSpan({ text: "当前连续 " });
+    currentBadge.createSpan({ text: t("center.stats.streak.currentPrefix") });
     currentBadge.createEl("strong", { text: String(stats.currentStreak) });
-    currentBadge.createSpan({ text: " 天" });
-    this.applyTooltip(currentBadge, `截至今日（${stats.todayKey}）连续有摘抄的自然日数`, "always");
+    currentBadge.createSpan({
+      text: t(stats.currentStreak === 1 ? "center.stats.streak.daysSuffixOne" : "center.stats.streak.daysSuffixMany")
+    });
+    this.applyTooltip(currentBadge, t("center.stats.streak.currentTip", { today: stats.todayKey }), "always");
     const longestBadge = badges.createSpan({ cls: "zz-streak-badge", attr: { tabindex: "0" } });
-    longestBadge.createSpan({ text: "最长连续 " });
+    longestBadge.createSpan({ text: t("center.stats.streak.longestPrefix") });
     longestBadge.createEl("strong", { text: String(stats.longestStreak) });
-    longestBadge.createSpan({ text: " 天" });
-    this.applyTooltip(longestBadge, "历史所有有效日期中，最长连续有摘抄的自然日数", "always");
+    longestBadge.createSpan({
+      text: t(stats.longestStreak === 1 ? "center.stats.streak.daysSuffixOne" : "center.stats.streak.daysSuffixMany")
+    });
+    this.applyTooltip(longestBadge, t("center.stats.streak.longestTip"), "always");
 
     const seg = controls.createDiv({
       cls: "zz-seg-control",
-      attr: { role: "group", "aria-label": "热力图年份范围" }
+      attr: { role: "group", "aria-label": t("center.stats.heatmap.rangeAria") }
     });
     const heatOptions: Array<[StatsHeatmapRange, string]> = [
-      ["rolling12m", "近 12 月"],
+      ["rolling12m", t("center.stats.heatmap.rangeRollingShort")],
       ...stats.heatmapYears.map((year): [StatsHeatmapRange, string] => [year, year])
     ];
     for (const [value, label] of heatOptions) {
@@ -4066,22 +4201,28 @@ export class ZhaiZhaiView extends ItemView {
       cls: "zz-heatmap-weekdays",
       attr: { "aria-hidden": "true" }
     });
-    for (const dayLabel of ["一", "", "三", "", "五", "", ""]) {
+    for (const dayLabel of [
+      t("center.stats.heatmap.weekdayMon"),
+      "",
+      t("center.stats.heatmap.weekdayWed"),
+      "",
+      t("center.stats.heatmap.weekdayFri"),
+      "",
+      ""
+    ]) {
       weekdays.createSpan({ text: dayLabel });
     }
     const grid = body.createDiv({
       cls: "zz-heatmap-grid",
-      attr: { role: "grid", "aria-label": "每日摘抄活跃热力图" }
+      attr: { role: "grid", "aria-label": t("center.stats.heatmap.gridAria") }
     });
     for (const cell of stats.heatmap.cells) {
       if (!cell.inRange) {
         grid.createSpan({ cls: "zz-heat-cell is-out", attr: { "aria-hidden": "true" } });
         continue;
       }
-      const bookHint = cell.booksTouched.length > 0
-        ? ` · ${cell.booksTouched.slice(0, 2).map((name) => `《${name}》`).join("")}${cell.booksTouched.length > 2 ? ` 等 ${cell.booksTouched.length} 本` : ""}`
-        : "";
-      const tip = `${cell.key} ${cell.weekday}${cell.isToday ? "（今天）" : ""} · ${cell.count > 0 ? `${cell.count} 条摘抄${bookHint}` : "无摘抄"}`;
+      const bookHint = booksHintText(cell.booksTouched);
+      const tip = `${cell.key} ${cell.weekday}${cell.isToday ? t("center.stats.heatmap.todaySuffix") : ""} · ${cell.count > 0 ? `${excerptCountText(cell.count)}${bookHint}` : t("center.stats.heatmap.noExcerpts")}`;
       const cellEl = grid.createEl("button", {
         cls: `zz-heat-cell${cell.isToday ? " is-today" : ""}`,
         attr: {
@@ -4097,22 +4238,30 @@ export class ZhaiZhaiView extends ItemView {
     const footer = panel.createDiv({ cls: "zz-chart-footer" });
     footer.createSpan({
       text: stats.heatmap.maxDay
-        ? `单日最高：${stats.heatmap.maxDay.key} ${stats.heatmap.maxDay.weekday}（${stats.heatmap.maxDay.count} 条）`
-        : "所选范围内暂无摘抄记录"
+        ? t(stats.heatmap.maxDay.count === 1 ? "center.stats.heatmap.maxDayOne" : "center.stats.heatmap.maxDayMany", {
+            date: stats.heatmap.maxDay.key,
+            weekday: stats.heatmap.maxDay.weekday,
+            count: stats.heatmap.maxDay.count
+          })
+        : t("center.stats.heatmap.maxDayNone")
     });
     const legend = footer.createDiv({
       cls: "zz-heat-legend",
-      attr: { "aria-label": "热力图色阶图例：0 条到 4 条及以上" }
+      attr: { "aria-label": t("center.stats.heatmap.legendAria") }
     });
-    legend.createSpan({ text: "少" });
+    legend.createSpan({ text: t("center.stats.heatmap.legendLess") });
     for (let level = 0; level <= 4; level += 1) {
       const box = legend.createSpan({
         cls: "zz-heat-legend-box",
-        attr: { title: level === 4 ? "4 条及以上" : `${level} 条` }
+        attr: {
+          title: level === 4
+            ? t("center.stats.heatmap.legendMax")
+            : t(level === 1 ? "center.stats.heatmap.legendLevelOne" : "center.stats.heatmap.legendLevelMany", { level })
+        }
       });
       box.style.background = `var(--zz-heat-${level})`;
     }
-    legend.createSpan({ text: "多" });
+    legend.createSpan({ text: t("center.stats.heatmap.legendMore") });
   }
 
   private statsStatusColorVar(key: string): string {
@@ -4131,7 +4280,7 @@ export class ZhaiZhaiView extends ItemView {
         height: "116",
         viewBox: "0 0 116 116",
         role: "img",
-        "aria-label": `书目状态分布环形图，共 ${total} 本书`
+        "aria-label": t("center.stats.donutAria", { total })
       }
     });
     const radius = 44;
@@ -4173,7 +4322,7 @@ export class ZhaiZhaiView extends ItemView {
   private renderBookDistributionGrid(container: HTMLElement, stats: ReadingStatsResult): void {
     const grid = container.createDiv({
       cls: "zz-dist-3grid",
-      attr: { "aria-label": "书目元数据分布" }
+      attr: { "aria-label": t("center.stats.distGridAria") }
     });
 
     // 书目状态分布
@@ -4181,18 +4330,21 @@ export class ZhaiZhaiView extends ItemView {
     this.renderStatsChartHeader(
       statusPanel,
       "pie-chart",
-      "书目状态分布",
-      `读取 Book.status${stats.legacyBoolStatusCount > 0 ? ` · 含 ${stats.legacyBoolStatusCount} 本布尔值归一化` : ""}`
+      t("center.stats.status.title"),
+      t("center.stats.status.subtitle")
+        + (stats.legacyBoolStatusCount > 0
+          ? t("center.stats.status.legacySuffix", { count: stats.legacyBoolStatusCount })
+          : "")
     );
     if (stats.totalBooks === 0) {
-      statusPanel.createDiv({ cls: "zz-inline-empty", text: "暂无书目数据" });
+      statusPanel.createDiv({ cls: "zz-inline-empty", text: t("center.stats.status.empty") });
     } else {
       const layout = statusPanel.createDiv({ cls: "zz-donut-layout" });
       const donutWrap = layout.createDiv({ cls: "zz-donut-wrap" });
       this.renderStatusDonutSvg(donutWrap, stats.statusItems, stats.totalBooks);
       const center = donutWrap.createDiv({ cls: "zz-donut-center" });
       center.createSpan({ cls: "zz-donut-num", text: String(stats.totalBooks) });
-      center.createSpan({ cls: "zz-donut-lbl", text: "本藏书" });
+      center.createSpan({ cls: "zz-donut-lbl", text: t("center.stats.status.donutCenter") });
       const legend = layout.createDiv({ cls: "zz-donut-legend" });
       for (const item of stats.statusItems) {
         const row = legend.createEl("button", {
@@ -4200,8 +4352,8 @@ export class ZhaiZhaiView extends ItemView {
           attr: { type: "button" }
         });
         const tip = item.isStandard
-          ? `点击前往书架筛选「${item.label}」书籍`
-          : `${item.label}：${item.count} 本（${item.share}%）`;
+          ? t("center.stats.status.tipStandard", { label: item.label })
+          : `${item.label}${t("center.stats.tipSeparator")}${bookShortCountText(item.count)}${t("center.stats.shareParens", { share: item.share })}`;
         this.applyTooltip(row, tip, "always");
         const left = row.createSpan({ cls: "zz-legend-left" });
         const dot = left.createSpan({ cls: "zz-legend-dot" });
@@ -4209,7 +4361,9 @@ export class ZhaiZhaiView extends ItemView {
         left.createSpan({ text: item.label });
         const nums = row.createSpan({ cls: "zz-legend-nums" });
         nums.createEl("strong", { text: String(item.count) });
-        nums.createSpan({ text: `本 · ${item.share}%` });
+        nums.createSpan({
+          text: t(item.count === 1 ? "center.stats.status.valueOne" : "center.stats.status.valueMany", { share: item.share })
+        });
         if (item.isStandard) {
           row.addEventListener("click", () => this.goBooksWithStatusFilter(item.key));
         }
@@ -4218,16 +4372,22 @@ export class ZhaiZhaiView extends ItemView {
 
     // 阅读年份分布
     const yearPanel = grid.createDiv({ cls: "zz-chart-panel" });
-    this.renderStatsChartHeader(yearPanel, "calendar", "阅读年份分布", "按 Book.start 提取开始阅读年份");
+    this.renderStatsChartHeader(
+      yearPanel,
+      "calendar",
+      t("center.stats.year.title"),
+      t("center.stats.year.subtitle")
+    );
     if (stats.yearItems.length === 0) {
-      yearPanel.createDiv({ cls: "zz-inline-empty", text: "暂无阅读年份记录" });
+      yearPanel.createDiv({ cls: "zz-inline-empty", text: t("center.stats.year.empty") });
     } else {
       const list = yearPanel.createDiv({ cls: "zz-hbar-list" });
       const maxYearCount = Math.max(1, ...stats.yearItems.map((item) => item.count));
       for (const item of stats.yearItems) {
         const pct = Math.max(8, Math.round((item.count / maxYearCount) * 100));
-        const preview = item.bookNames.slice(0, 3).map((name) => `《${name}》`).join("");
-        const tip = `${item.label}：${item.count} 本（${item.share}%）${preview ? ` · ${preview}${item.bookNames.length > 3 ? "…" : ""}` : ""}`;
+        const preview = bookTitlesText(item.bookNames.slice(0, 3));
+        const tip = `${item.label}${t("center.stats.tipSeparator")}${bookShortCountText(item.count)}${t("center.stats.shareParens", { share: item.share })}`
+          + (preview ? ` · ${preview}${item.bookNames.length > 3 ? "…" : ""}` : "");
         const row = list.createEl("button", {
           cls: `zz-hbar-row${item.isUnset ? " is-static" : ""}`,
           attr: { type: "button" }
@@ -4241,7 +4401,9 @@ export class ZhaiZhaiView extends ItemView {
         if (item.isUnset) fill.style.background = "var(--st-未设-bar)";
         const val = row.createSpan({ cls: "zz-hbar-val" });
         val.createEl("strong", { text: String(item.count) });
-        val.createSpan({ text: ` 本 (${item.share}%)` });
+        val.createSpan({
+          text: t(item.count === 1 ? "center.stats.year.valueOne" : "center.stats.year.valueMany", { share: item.share })
+        });
         if (!item.isUnset) {
           row.addEventListener("click", () => this.goBooksWithSearch(item.year));
         }
@@ -4254,11 +4416,11 @@ export class ZhaiZhaiView extends ItemView {
     this.renderStatsChartHeader(
       categoryPanel,
       "layers",
-      "书籍分类分布",
-      `读取 Book.category · 共 ${categoryCount} 个分类`
+      t("center.stats.category.title"),
+      t("center.stats.category.subtitle", { count: categoryCount })
     );
     if (stats.categoryItems.length === 0) {
-      categoryPanel.createDiv({ cls: "zz-inline-empty", text: "暂无分类数据" });
+      categoryPanel.createDiv({ cls: "zz-inline-empty", text: t("center.stats.category.empty") });
     } else {
       const list = categoryPanel.createDiv({ cls: "zz-hbar-list" });
       const visibleItems = this.statsCategoriesExpanded
@@ -4268,7 +4430,8 @@ export class ZhaiZhaiView extends ItemView {
       const maxCatCount = Math.max(1, ...stats.categoryItems.map((item) => item.count));
       for (const item of visibleItems) {
         const pct = Math.max(8, Math.round((item.count / maxCatCount) * 100));
-        const tip = `${item.label}：${item.count} 本书（${item.share}%）· 关联 ${item.excerptCount} 条摘抄${!item.isUnset ? " · 点击前往书架筛选" : ""}`;
+        const tip = `${item.label}${t("center.stats.tipSeparator")}${bookCountText(item.count)}${t("center.stats.category.tipShare", { share: item.share })}${excerptCountText(item.excerptCount)}`
+          + (!item.isUnset ? t("center.stats.category.tipClickable") : "");
         const row = list.createEl("button", {
           cls: `zz-hbar-row${item.isUnset ? " is-static" : ""}`,
           attr: { type: "button" }
@@ -4282,7 +4445,9 @@ export class ZhaiZhaiView extends ItemView {
         if (item.isUnset) fill.style.background = "var(--st-未设-bar)";
         const val = row.createSpan({ cls: "zz-hbar-val" });
         val.createEl("strong", { text: String(item.count) });
-        val.createSpan({ text: " 本" });
+        val.createSpan({
+          text: t(item.count === 1 ? "center.stats.category.valueOne" : "center.stats.category.valueMany")
+        });
         if (!item.isUnset) {
           row.addEventListener("click", () => this.goBooksWithSearch(item.category));
         }
@@ -4291,7 +4456,9 @@ export class ZhaiZhaiView extends ItemView {
         const expandRow = list.createDiv({ cls: "zz-stats-expand-row" });
         const toggle = expandRow.createEl("button", {
           cls: "zz-subtle-link-btn",
-          text: this.statsCategoriesExpanded ? "收起分类" : `展开其余 ${hiddenCount} 个分类`,
+          text: this.statsCategoriesExpanded
+            ? t("center.stats.category.collapse")
+            : t("center.stats.category.expand", { count: hiddenCount }),
           attr: { type: "button" }
         });
         toggle.addEventListener("click", () => {
@@ -4309,7 +4476,7 @@ export class ZhaiZhaiView extends ItemView {
   ): void {
     const grid = container.createDiv({
       cls: "zz-dist-2grid",
-      attr: { "aria-label": "心情分布与思考沉淀" }
+      attr: { "aria-label": t("center.stats.moodThinkingGridAria") }
     });
 
     // 心情分布
@@ -4317,33 +4484,33 @@ export class ZhaiZhaiView extends ItemView {
     const moodHead = this.renderStatsChartHeader(
       moodPanel,
       "heart-pulse",
-      "心情分布",
-      "按设置的心情配色展示 · 含数据中的自定义心情与未设心情 · 点击可直达跨书聚合"
+      t("center.stats.mood.title"),
+      t("center.stats.mood.subtitle")
     );
     const exploreBtn = moodHead.createEl("button", {
       cls: "zz-subtle-link-btn",
-      text: "去聚合总览 →",
+      text: t("center.stats.mood.goExplore"),
       attr: { type: "button" }
     });
     exploreBtn.addEventListener("click", () => this.backToExploreOverview());
     if (stats.totalEx === 0) {
-      moodPanel.createDiv({ cls: "zz-inline-empty", text: "暂无摘抄心情数据" });
+      moodPanel.createDiv({ cls: "zz-inline-empty", text: t("center.stats.mood.empty") });
     } else {
       const stack = moodPanel.createDiv({
         cls: "zz-mood-stack-bar",
-        attr: { role: "img", "aria-label": "心情占比分布条" }
+        attr: { role: "img", "aria-label": t("center.stats.mood.stackAria") }
       });
       for (const row of stats.moodRows.filter((item) => item.count > 0)) {
         const seg = stack.createSpan({ cls: "zz-mood-stack-seg zz-mood-color-fill" });
         applyMoodDotColors(seg, row.dotColor, row.darkDotColor);
         seg.style.width = `${((row.count / stats.totalEx) * 100).toFixed(2)}%`;
-        this.applyTooltip(seg, `${row.label}：${row.count} 条（${row.share}%）`, "always");
+        this.applyTooltip(seg, t("center.stats.mood.stackTip", { label: row.label, count: row.count, share: row.share }), "always");
       }
       const list = moodPanel.createDiv({ cls: "zz-hbar-list" });
       const maxMoodCount = Math.max(1, ...stats.moodRows.map((row) => row.count));
       for (const row of stats.moodRows) {
         const pct = row.count > 0 ? Math.max(6, Math.round((row.count / maxMoodCount) * 100)) : 0;
-        const tip = `${row.label}：${row.count} 条摘抄（${row.share}%）· 跨 ${row.bookCount} 本书 · 点击进入「心情与标签」浏览`;
+        const tip = `${row.label}${t("center.stats.tipSeparator")}${excerptCountText(row.count)}${t("center.stats.mood.tipShare", { share: row.share })}${acrossBooksText(row.bookCount)}${t("center.stats.mood.tipAction")}`;
         const btn = list.createEl("button", {
           cls: "zz-hbar-row",
           attr: { type: "button" }
@@ -4353,14 +4520,16 @@ export class ZhaiZhaiView extends ItemView {
         const dot = label.createSpan({ cls: "zz-legend-dot zz-mood-color-fill" });
         applyMoodDotColors(dot, row.dotColor, row.darkDotColor);
         label.createSpan({ cls: "zz-hbar-label-text", text: row.label });
-        if (row.isCustom) label.createSpan({ cls: "zz-custom-tag-mini", text: "自定义" });
+        if (row.isCustom) label.createSpan({ cls: "zz-custom-tag-mini", text: t("center.stats.mood.customTag") });
         const track = btn.createSpan({ cls: "zz-hbar-track" });
         const fill = track.createSpan({ cls: "zz-hbar-fill zz-mood-color-fill" });
         applyMoodDotColors(fill, row.dotColor, row.darkDotColor);
         fill.style.width = `${pct}%`;
         const val = btn.createSpan({ cls: "zz-hbar-val" });
         val.createEl("strong", { text: String(row.count) });
-        val.createSpan({ text: ` 条 (${row.share}%)` });
+        val.createSpan({
+          text: t(row.count === 1 ? "center.stats.mood.valueOne" : "center.stats.mood.valueMany", { share: row.share })
+        });
         btn.addEventListener("click", () => this.openExploreMood(row.key));
       }
     }
@@ -4368,13 +4537,13 @@ export class ZhaiZhaiView extends ItemView {
     // 思考卡与 AI 教练点评
     const thinkingPanel = grid.createDiv({
       cls: "zz-chart-panel",
-      attr: { "aria-label": "思考卡与教练点评" }
+      attr: { "aria-label": t("center.stats.thinking.panelAria") }
     });
     this.renderStatsChartHeader(
       thinkingPanel,
       "brain",
-      "思考卡与教练点评",
-      "解析正文费曼六步 callout 与文末教练点评（按 mtime 缓存）"
+      t("center.stats.thinking.title"),
+      t("center.stats.thinking.subtitle")
     );
     this.renderStatsThinkingBody(thinkingPanel, stats, notesInfo);
   }
@@ -4387,20 +4556,20 @@ export class ZhaiZhaiView extends ItemView {
     if (notesInfo.pendingCount > 0) {
       const pair = parent.createDiv({ cls: "zz-think-summary-pair" });
       const loadingBox1 = pair.createDiv({ cls: "zz-think-mini-box" });
-      loadingBox1.createSpan({ cls: "zz-think-mini-label", text: "思考卡完成率（至少填 1 步）" });
+      loadingBox1.createSpan({ cls: "zz-think-mini-label", text: t("center.stats.thinking.completionLabel") });
       const loadingVal1 = loadingBox1.createDiv({ cls: "zz-think-mini-val" });
       loadingVal1.createEl("strong", { text: "…" });
-      loadingVal1.createSpan({ cls: "zz-think-mini-sub", text: "读取正文中" });
-      loadingBox1.createSpan({ cls: "zz-think-mini-sub", text: "六步全填 — 条 · 部分填写 — 条" });
+      loadingVal1.createSpan({ cls: "zz-think-mini-sub", text: t("center.stats.thinking.readingNotes") });
+      loadingBox1.createSpan({ cls: "zz-think-mini-sub", text: t("center.stats.thinking.loadingSteps") });
       const loadingBox2 = pair.createDiv({ cls: "zz-think-mini-box" });
-      loadingBox2.createSpan({ cls: "zz-think-mini-label", text: "AI 教练点评" });
+      loadingBox2.createSpan({ cls: "zz-think-mini-label", text: t("center.stats.thinking.reviewLabel") });
       const loadingVal2 = loadingBox2.createDiv({ cls: "zz-think-mini-val" });
       loadingVal2.createEl("strong", { text: "…" });
-      loadingVal2.createSpan({ cls: "zz-think-mini-sub", text: "读取正文中" });
-      loadingBox2.createSpan({ cls: "zz-think-mini-sub", text: "暂未生成教练点评" });
+      loadingVal2.createSpan({ cls: "zz-think-mini-sub", text: t("center.stats.thinking.readingNotes") });
+      loadingBox2.createSpan({ cls: "zz-think-mini-sub", text: t("center.stats.thinking.noReviews") });
       const placeholder = parent.createDiv({ cls: "zz-inline-empty zz-stats-placeholder" });
       const progressText = placeholder.createSpan({
-        text: `正在读取摘抄正文（已读取 ${notesInfo.loadedCount} 条）…`
+        text: t("center.stats.readingNotesProgress", { done: notesInfo.loadedCount })
       });
       progressText.setAttribute("data-zz-stats-thinking-progress", "");
       return;
@@ -4408,45 +4577,54 @@ export class ZhaiZhaiView extends ItemView {
 
     const pair = parent.createDiv({ cls: "zz-think-summary-pair" });
     const box1 = pair.createDiv({ cls: "zz-think-mini-box" });
-    box1.createSpan({ cls: "zz-think-mini-label", text: "思考卡完成率（至少填 1 步）" });
+    box1.createSpan({ cls: "zz-think-mini-label", text: t("center.stats.thinking.completionLabel") });
     const val1 = box1.createDiv({ cls: "zz-think-mini-val" });
     val1.createEl("strong", { text: `${stats.thinkingRate}%` });
     box1.createSpan({
       cls: "zz-think-mini-sub",
-      text: `六步全填 ${stats.thinkingFullCount} 条 · 部分填写 ${stats.thinkingPartialCount} 条`
+      text: t("center.stats.thinking.stepsSub", {
+        full: stats.thinkingFullCount,
+        partial: stats.thinkingPartialCount
+      })
     });
 
     const box2 = pair.createDiv({ cls: "zz-think-mini-box" });
-    box2.createSpan({ cls: "zz-think-mini-label", text: "AI 教练点评" });
+    box2.createSpan({ cls: "zz-think-mini-label", text: t("center.stats.thinking.reviewLabel") });
     const val2 = box2.createDiv({ cls: "zz-think-mini-val" });
     val2.createEl("strong", { text: String(stats.reviewedCount) });
-    val2.createSpan({ cls: "zz-think-mini-sub", text: `条 (${stats.reviewRate}%)` });
+    val2.createSpan({ cls: "zz-think-mini-sub", text: t("center.stats.thinking.reviewRate", { rate: stats.reviewRate }) });
     const avgLine = box2.createDiv({ cls: "zz-think-mini-sub zz-think-avg-line" });
     if (stats.avgCoachScore !== null) {
       this.renderStarScore(avgLine, stats.avgCoachScore);
-      avgLine.createSpan({ text: `均分 ${stats.avgCoachScore} / 5` });
+      avgLine.createSpan({ text: t("center.stats.thinking.avgScore", { score: stats.avgCoachScore }) });
     } else if (stats.reviewedCount > 0) {
-      avgLine.createSpan({ text: "点评暂无星级" });
+      avgLine.createSpan({ text: t("center.stats.thinking.reviewNoStar") });
     } else {
-      avgLine.createSpan({ text: "暂未生成教练点评" });
+      avgLine.createSpan({ text: t("center.stats.thinking.noReviews") });
     }
 
     const subgrid = parent.createDiv({ cls: "zz-think-subgrid" });
     const stepsCol = subgrid.createDiv();
     const stepsTitle = stepsCol.createDiv({ cls: "zz-subblock-title" });
-    stepsTitle.createSpan({ text: "六步思考填写分布" });
-    stepsTitle.createSpan({ cls: "zz-subblock-foot", text: "占比" });
+    stepsTitle.createSpan({ text: t("center.stats.thinking.stepsTitle") });
+    stepsTitle.createSpan({ cls: "zz-subblock-foot", text: t("center.stats.thinking.share") });
     const stepsList = stepsCol.createDiv({ cls: "zz-hbar-list zz-hbar-list-compact" });
     for (const field of THINKING_FIELDS) {
       const count = stats.stepFilledCounts[field.key] ?? 0;
       const pct = stats.totalEx > 0 ? Math.round((count / stats.totalEx) * 100) : 0;
-      const stepTip = `${field.label}（${field.title}）：已填写 ${pct}%（${count} 条）`;
+      const stepLabel = thinkingFieldLabel(field.key);
+      const stepTip = t("center.stats.thinking.stepTip", {
+        label: stepLabel,
+        title: field.title,
+        pct,
+        count
+      });
       const row = stepsList.createDiv({
         cls: "zz-hbar-row is-static zz-think-step-row",
         attr: { tabindex: "0", "aria-label": stepTip }
       });
       this.applyTooltip(row, stepTip, "always");
-      row.createSpan({ cls: "zz-hbar-label zz-think-step-label", text: field.label });
+      row.createSpan({ cls: "zz-hbar-label zz-think-step-label", text: stepLabel });
       const track = row.createSpan({ cls: "zz-hbar-track zz-think-step-track" });
       const fill = track.createSpan({ cls: "zz-hbar-fill" });
       fill.style.width = `${count > 0 ? Math.max(5, pct) : 0}%`;
@@ -4455,18 +4633,18 @@ export class ZhaiZhaiView extends ItemView {
 
     const scoreCol = subgrid.createDiv();
     const scoreTitle = scoreCol.createDiv({ cls: "zz-subblock-title" });
-    scoreTitle.createSpan({ text: "教练评分分布" });
-    scoreTitle.createSpan({ cls: "zz-subblock-foot", text: "0.5–5 星" });
+    scoreTitle.createSpan({ text: t("center.stats.thinking.scoreTitle") });
+    scoreTitle.createSpan({ cls: "zz-subblock-foot", text: t("center.stats.thinking.scoreRange") });
     if (stats.reviewedCount === 0) {
       const empty = scoreCol.createDiv({ cls: "zz-inline-empty zz-inline-empty-sm" });
-      empty.createDiv({ text: "暂无教练点评记录" });
-      empty.createDiv({ text: "在摘抄详情页点击「AI 点评」后自动统计" });
+      empty.createDiv({ text: t("center.stats.thinking.noReviewRecords") });
+      empty.createDiv({ text: t("center.stats.thinking.noReviewHint") });
     } else {
       const maxBucket = Math.max(1, ...stats.scoreBuckets.map((bucket) => bucket.count));
       const scoreList = scoreCol.createDiv({ cls: "zz-hbar-list zz-hbar-list-compact" });
       for (const bucket of stats.scoreBuckets) {
         const pct = bucket.count > 0 ? Math.max(8, Math.round((bucket.count / maxBucket) * 100)) : 0;
-        const scoreTip = `教练评分 ${bucket.label}：${bucket.count} 条`;
+        const scoreTip = t("center.stats.thinking.scoreTip", { label: bucket.label, count: bucket.count });
         const row = scoreList.createDiv({
           cls: "zz-hbar-row is-static zz-score-row",
           attr: { tabindex: "0", "aria-label": scoreTip }
@@ -4478,18 +4656,21 @@ export class ZhaiZhaiView extends ItemView {
         fill.style.width = `${pct}%`;
         const val = row.createSpan({ cls: "zz-hbar-val zz-score-val" });
         val.createEl("strong", { text: String(bucket.count) });
-        val.createSpan({ text: " 条" });
+        val.createSpan({ text: t("center.stats.thinking.countSuffix") });
       }
     }
 
     if (notesInfo.errorCount > 0) {
       const errorBox = parent.createDiv({ cls: "zz-stats-notes-error" });
       errorBox.createSpan({
-        text: `有 ${notesInfo.errorCount} 条摘抄正文读取失败，以上统计基于其余 ${Math.max(0, stats.totalEx - notesInfo.errorCount)} 条摘抄。`
+        text: t("center.stats.notesError", {
+          errors: notesInfo.errorCount,
+          rest: Math.max(0, stats.totalEx - notesInfo.errorCount)
+        })
       });
       const retry = errorBox.createEl("button", {
         cls: "zz-btn zz-btn-sm",
-        text: "重试",
+        text: t("center.common.retry"),
         attr: { type: "button" }
       });
       retry.addEventListener("click", () => this.retryStatsNotes());
@@ -4499,28 +4680,28 @@ export class ZhaiZhaiView extends ItemView {
   private renderTopTagsPanel(container: HTMLElement, stats: ReadingStatsResult): void {
     const panel = container.createDiv({
       cls: "zz-chart-panel",
-      attr: { "aria-label": "高频标签摘要" }
+      attr: { "aria-label": t("center.stats.topTags.panelAria") }
     });
     const head = this.renderStatsChartHeader(
       panel,
       "tags",
-      `高频标签 Top ${stats.topTags.length}`,
-      "仅展示前 8 项轻量摘要；完整搜索、排序与多标签交集在「心情与标签」中浏览"
+      t("center.stats.topTags.title", { count: stats.topTags.length }),
+      t("center.stats.topTags.subtitle")
     );
     const allBtn = head.createEl("button", {
       cls: "zz-subtle-link-btn",
-      text: `查看全部 ${stats.totalTagsCount} 个标签 →`,
+      text: t("center.stats.topTags.viewAll", { count: stats.totalTagsCount }),
       attr: { type: "button" }
     });
     allBtn.addEventListener("click", () => this.backToExploreOverview());
     if (stats.topTags.length === 0) {
-      panel.createDiv({ cls: "zz-inline-empty", text: "当前还没有带标签的摘抄" });
+      panel.createDiv({ cls: "zz-inline-empty", text: t("center.stats.topTags.empty") });
       return;
     }
     const row = panel.createDiv({ cls: "zz-top-tags-row" });
     const maxTagCount = Math.max(1, ...stats.topTags.map((tag) => tag.count));
     stats.topTags.forEach((tag, index) => {
-      const tip = `${tag.tag}：${tag.count} 条摘抄 · 占比 ${tag.share}% · 跨 ${tag.bookCount} 本书 · 点击进入标签聚合`;
+      const tip = `${tag.tag}${t("center.stats.tipSeparator")}${excerptCountText(tag.count)}${t("center.stats.topTags.tipShare", { share: tag.share })}${acrossBooksText(tag.bookCount)}${t("center.stats.topTags.tipAction")}`;
       const pill = row.createEl("button", {
         cls: "zz-top-tag-pill",
         attr: { type: "button" }
@@ -4555,7 +4736,7 @@ export class ZhaiZhaiView extends ItemView {
   // ============ 通用 ============
 
   private renderCrumbLink(parent: HTMLElement, label: string, icon: string, onClick: () => void): void {
-    const btn = parent.createEl("button", { cls: "zz-crumb-link", attr: { title: `返回${label}` } });
+    const btn = parent.createEl("button", { cls: "zz-crumb-link", attr: { title: t("center.common.backTo", { label }) } });
     const iconEl = btn.createSpan();
     setIcon(iconEl, icon);
     btn.createSpan({ text: label });

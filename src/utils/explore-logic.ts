@@ -8,6 +8,7 @@
 import type { Book, Excerpt } from "../types";
 import { normalizeTagLabel, normalizeTagLabels } from "./tags";
 import { collectMoodOptions } from "./view-logic";
+import { t, type TranslationKey } from "../i18n";
 import {
   buildMoodPaletteMap,
   type MoodPalettePair
@@ -35,6 +36,15 @@ export const MOOD_HINTS: Readonly<Record<string, string>> = {
   "治愈": "安抚 · 接纳"
 };
 
+/** 默认心情语义提示的界面文案 key（心情名本身是用户数据，永不翻译）。 */
+const MOOD_HINT_KEYS: Readonly<Record<string, TranslationKey>> = Object.freeze({
+  "冷静": "center.moodHint.calm",
+  "警醒": "center.moodHint.alert",
+  "成长": "center.moodHint.growth",
+  "认知": "center.moodHint.cognition",
+  "治愈": "center.moodHint.healing"
+});
+
 /** 拥有专属心情底色 / 边框 tokens 的默认心情。 */
 export const MOOD_TONES = ["冷静", "警醒", "成长", "认知", "治愈"] as const;
 
@@ -46,7 +56,8 @@ export function getMoodTone(mood: string | null | undefined): string {
 
 /** 心情卡上的 4 字语义提示（自定义心情显示「自定义心情」）。 */
 export function getMoodHint(mood: string | null | undefined): string {
-  return MOOD_HINTS[String(mood ?? "").trim()] ?? "自定义心情";
+  const key = MOOD_HINT_KEYS[String(mood ?? "").trim()];
+  return key ? t(key) : t("center.moodHint.custom");
 }
 
 export interface MoodStatItem {
@@ -70,7 +81,7 @@ export interface MoodAggregation {
   items: MoodStatItem[];
   unset: {
     key: typeof MOOD_UNSET_KEY;
-    label: "未设心情";
+    label: string;
     count: number;
     bookCount: number;
   };
@@ -144,7 +155,7 @@ export function aggregateMoods(
     items,
     unset: {
       key: MOOD_UNSET_KEY,
-      label: "未设心情",
+      label: t("center.mood.unset"),
       count: unsetList.length,
       bookCount: distinctBookCount(unsetList)
     }
@@ -517,30 +528,32 @@ export function removeIntersectTag(selectedTags: readonly string[], tag: string)
 /** 摘抄详情面包屑 / 钻取标题的聚合来源标签。 */
 export function exploreBreadcrumbLabel(selection: ExploreSelection): string {
   if (selection.view === "mood") {
-    if (selection.mood === MOOD_UNSET_KEY) return "心情 · 未设心情";
+    if (selection.mood === MOOD_UNSET_KEY) return t("center.explore.breadcrumb.moodUnset");
     const mood = String(selection.mood ?? "").trim();
-    return mood ? `心情 · ${mood}` : "心情与标签";
+    return mood ? t("center.explore.breadcrumb.mood", { mood }) : t("center.nav.explore");
   }
   if (selection.view === "tag") {
-    if (selection.untagged) return "标签 · 无标签";
+    if (selection.untagged) return t("center.explore.breadcrumb.tagUntagged");
     const tags = normalizeTagLabels(selection.tags);
-    return tags.length > 0 ? `标签 · ${tags.join(" + ")}` : "心情与标签";
+    return tags.length > 0
+      ? t("center.explore.breadcrumb.tag", { tags: tags.join(" + ") })
+      : t("center.nav.explore");
   }
-  return "心情与标签";
+  return t("center.nav.explore");
 }
 
 /** 空态标题中的分组名称（去掉「心情 · / 标签 · 」前缀）。 */
 export function exploreGroupName(selection: ExploreSelection): string {
   if (selection.view === "mood") {
-    if (selection.mood === MOOD_UNSET_KEY) return "未设心情";
-    return String(selection.mood ?? "").trim() || "心情与标签";
+    if (selection.mood === MOOD_UNSET_KEY) return t("center.mood.unset");
+    return String(selection.mood ?? "").trim() || t("center.nav.explore");
   }
   if (selection.view === "tag") {
-    if (selection.untagged) return "无标签";
+    if (selection.untagged) return t("center.tag.untagged");
     const tags = normalizeTagLabels(selection.tags);
-    return tags.length > 0 ? tags.join(" + ") : "标签";
+    return tags.length > 0 ? tags.join(" + ") : t("center.explore.groupTag");
   }
-  return "心情与标签";
+  return t("center.nav.explore");
 }
 
 /** 聚合内新建摘抄预填：心情钻取预填当前心情，标签钻取预填当前标签交集。 */

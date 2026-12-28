@@ -2,6 +2,7 @@ import type { AiModelConfig } from "../../types";
 import type { CoachReview } from "../../utils/coach-review";
 import { clampReviewScore } from "../../utils/coach-review";
 import { THINKING_FIELDS, type ThinkingCard } from "../../utils/thinking-card";
+import { t } from "../../i18n";
 import { AiTransport } from "./ai-transport";
 
 interface AnalogyResponse {
@@ -48,7 +49,7 @@ export class ThinkingAi {
       .filter((item): item is string => typeof item === "string" && item.trim() !== "")
       .map((item) => item.trim());
     if (list.length === 0) {
-      throw new Error("AI 没有返回有效的类比。");
+      throw new Error(t("center.ai.error.analogiesEmpty"));
     }
     return list.slice(0, 3);
   }
@@ -90,10 +91,10 @@ export class ThinkingAi {
       : [];
     const score = clampReviewScore(payload.score);
     if (!praise && !gaps && questions.length === 0) {
-      throw new Error("AI 没有返回点评内容。");
+      throw new Error(t("center.ai.error.reviewEmpty"));
     }
     if (!score) {
-      throw new Error("AI 没有返回有效分数。");
+      throw new Error(t("center.ai.error.scoreInvalid"));
     }
     return { score, praise, gaps, questions };
   }

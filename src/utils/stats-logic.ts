@@ -9,6 +9,8 @@
  */
 import { BOOK_STATUS_OPTIONS } from "../constants";
 import type { Book, Excerpt } from "../types";
+import { t, type TranslationKey } from "../i18n";
+import { statusLabel } from "../i18n/labels";
 import type { CoachReview } from "./coach-review";
 import {
   aggregateMoods,
@@ -43,6 +45,45 @@ export const HEATMAP_ROLLING_WEEKS = 53;
 
 /** 星期中文名（索引对应 Date.getDay()：0=周日 … 6=周六）。 */
 export const STATS_WEEKDAY_NAMES = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"] as const;
+
+const STATS_WEEKDAY_KEYS: readonly TranslationKey[] = [
+  "center.stats.weekday.sun",
+  "center.stats.weekday.mon",
+  "center.stats.weekday.tue",
+  "center.stats.weekday.wed",
+  "center.stats.weekday.thu",
+  "center.stats.weekday.fri",
+  "center.stats.weekday.sat"
+];
+
+const STATS_MONTH_KEYS: readonly TranslationKey[] = [
+  "center.stats.month.1",
+  "center.stats.month.2",
+  "center.stats.month.3",
+  "center.stats.month.4",
+  "center.stats.month.5",
+  "center.stats.month.6",
+  "center.stats.month.7",
+  "center.stats.month.8",
+  "center.stats.month.9",
+  "center.stats.month.10",
+  "center.stats.month.11",
+  "center.stats.month.12"
+];
+
+/** 本地化星期简称（展示用；日期计算与数据键不变）。 */
+export function statsWeekdayName(dayIndex: number): string {
+  const key = STATS_WEEKDAY_KEYS[dayIndex] ?? STATS_WEEKDAY_KEYS[0];
+  return t(key);
+}
+
+/** 本地化月份标签；传 year 时输出跨年简写（如 zh：25/12月，en：Dec 25）。 */
+export function statsMonthLabel(month: number, year?: number | null): string {
+  const safeMonth = Math.min(12, Math.max(1, Math.trunc(month)));
+  const monthLabel = t(STATS_MONTH_KEYS[safeMonth - 1]);
+  if (year === undefined || year === null) return monthLabel;
+  return t("center.stats.monthCrossYear", { yy: String(year).slice(2), month: monthLabel });
+}
 
 /* =====================================================================
    本地日期工具（全部按本地自然日处理，避免 UTC 偏移与夏令时误差）
@@ -227,7 +268,7 @@ export function buildWeeklySeries(
       key: weekKey,
       start: weekStart,
       end: weekEnd,
-      label: weekKey === currentWeekKey ? "本周" : formatShortDate(weekStart),
+      label: weekKey === currentWeekKey ? t("center.stats.weekCurrent") : formatShortDate(weekStart),
       rangeText: `${formatShortDate(weekStart)} – ${formatShortDate(weekEnd)}`,
       count: list.length,
       excerpts: list,
@@ -431,7 +472,7 @@ export function buildHeatmap(
       activeDays += 1;
       totalInRange += count;
       if (!maxDay || count > maxDay.count) {
-        maxDay = { key, count, weekday: STATS_WEEKDAY_NAMES[cursor.getDay()] };
+        maxDay = { key, count, weekday: statsWeekdayName(cursor.getDay()) };
       }
     }
 
@@ -440,8 +481,8 @@ export function buildHeatmap(
       if (!lastMark || colIndex - lastMark.col >= 3) {
         const label =
           year === null && cursor.getFullYear() < rangeEnd.getFullYear()
-            ? `${String(cursor.getFullYear()).slice(2)}/${cursor.getMonth() + 1}月`
-            : `${cursor.getMonth() + 1}月`;
+            ? statsMonthLabel(cursor.getMonth() + 1, cursor.getFullYear())
+            : statsMonthLabel(cursor.getMonth() + 1);
         monthMarks.push({ col: colIndex, label });
         lastMonth = cursor.getMonth();
       }
@@ -455,7 +496,7 @@ export function buildHeatmap(
 
     cells.push({
       key,
-      weekday: STATS_WEEKDAY_NAMES[cursor.getDay()],
+      weekday: statsWeekdayName(cursor.getDay()),
       inRange,
       isToday: key === todayKey,
       count,
@@ -563,7 +604,7 @@ export function buildStatusDistribution(books: readonly Book[]): StatusDistribut
       const count = counts.get(status) ?? 0;
       return {
         key: status,
-        label: status,
+        label: BOOK_STATUS_OPTIONS.includes(status) ? statusLabel(status) : status,
         count,
         share: shareOf(count),
         isStandard: BOOK_STATUS_OPTIONS.includes(status)
@@ -573,7 +614,7 @@ export function buildStatusDistribution(books: readonly Book[]): StatusDistribut
   if (unsetCount > 0) {
     items.push({
       key: STATUS_UNSET_KEY,
-      label: "未设状态",
+      label: t("center.books.statusUnset"),
       count: unsetCount,
       share: shareOf(unsetCount),
       isStandard: false
@@ -620,7 +661,7 @@ export function buildYearDistribution(books: readonly Book[]): YearDistributionI
     .sort((a, b) => b[0].localeCompare(a[0]))
     .map(([year, list]) => ({
       year,
-      label: `${year} 年`,
+      label: t("center.stats.yearLabel", { year }),
       count: list.length,
       share: shareOf(list.length),
       bookNames: list.map((book) => book.name),
@@ -629,7 +670,7 @@ export function buildYearDistribution(books: readonly Book[]): YearDistributionI
   if (unsetBooks.length > 0) {
     items.push({
       year: STATS_YEAR_UNSET_KEY,
-      label: "未填年份",
+      label: t("center.stats.yearUnset"),
       count: unsetBooks.length,
       share: shareOf(unsetBooks.length),
       bookNames: unsetBooks.map((book) => book.name),
@@ -696,7 +737,7 @@ export function buildCategoryDistribution(
   if (unsetBooks.length > 0) {
     items.push({
       category: "",
-      label: "未分类",
+      label: t("center.stats.categoryUnset"),
       count: unsetBooks.length,
       excerptCount: unsetBooks.reduce((sum, book) => sum + relatedExcerptCount(book), 0),
       share: shareOf(unsetBooks.length),
@@ -748,7 +789,7 @@ export function buildMoodDistribution(
   if (aggregation.unset.count > 0) {
     rows.push({
       key: MOOD_UNSET_KEY,
-      label: "未设心情",
+      label: t("center.mood.unset"),
       count: aggregation.unset.count,
       bookCount: aggregation.unset.bookCount,
       share: total > 0 ? Math.round((aggregation.unset.count / total) * 100) : 0,

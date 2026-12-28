@@ -10016,6 +10016,32 @@
   padding: 0 4px;
 }
 
+/* ===== 工作台英文长文案窄屏换行适配（仅 .zhaizhai-view 作用域，无 !important） ===== */
+@container zz (max-width: 619px) {
+  .zhaizhai-view .zz-workspace .zz-topbar-left {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+
+  .zhaizhai-view .zz-workspace .zz-nav-tabs {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
+
+  .zhaizhai-view .zz-workspace .zz-topbar-actions {
+    flex-wrap: wrap;
+  }
+
+  .zhaizhai-view .zz-workspace .zz-topbar-actions .zz-btn {
+    min-width: 0;
+  }
+
+  .zhaizhai-view .zz-workspace .zz-seg-control {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
+}
+
 /* ===== 拾墨卡片块（zhaizhai-book 代码块） — 严格限定 .zz-book-embed 作用域 ===== */
 
 .zz-book-embed,
