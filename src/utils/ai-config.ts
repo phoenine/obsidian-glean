@@ -12,7 +12,8 @@ export interface AiBaseUrlValidationResult {
  * 共享的 AI API 地址校验（设置页与 transport 发请求前共用）：
  * - 只接受 http:// 或 https://；
  * - 必须能被 URL 解析且包含主机名（允许 localhost / 127.0.0.1 等本地地址）；
- * - 拒绝空字符串、内部空白、javascript: / file: / ftp: 等非法 scheme。
+ * - 拒绝空字符串、内部空白、javascript: / file: / ftp: 等非法 scheme；
+ * - 拒绝含用户名/密码、查询参数或 # 片段的地址，避免凭据进入错误文案或日志。
  */
 export function validateAiBaseUrl(raw: unknown): AiBaseUrlValidationResult {
   const rawValue = typeof raw === "string" ? raw : "";
@@ -38,7 +39,30 @@ export function validateAiBaseUrl(raw: unknown): AiBaseUrlValidationResult {
   if (!parsed.hostname) {
     return { ok: false, value: "", error: "API 地址缺少主机名" };
   }
+  if (parsed.username || parsed.password) {
+    return { ok: false, value: "", error: "API 地址不能包含用户名或密码" };
+  }
+  if (parsed.search || parsed.hash || value.includes("?") || value.includes("#")) {
+    return { ok: false, value: "", error: "API 地址不能包含查询参数或 # 片段" };
+  }
   return { ok: true, value, error: "" };
+}
+
+/**
+ * 用于错误/超时文案的安全地址展示：去掉用户名/密码、查询参数与 # 片段，
+ * 仅保留协议 + 主机端口 + 路径（非法地址回退为「该地址」）。
+ */
+export function formatAiBaseUrlForDisplay(raw: unknown): string {
+  const text = typeof raw === "string" ? raw.trim() : "";
+  if (!text) return "该地址";
+  try {
+    const parsed = new URL(text);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return "该地址";
+    const path = parsed.pathname.replace(/\/+$/g, "");
+    return `${parsed.protocol}//${parsed.host}${path}`;
+  } catch {
+    return "该地址";
+  }
 }
 
 export function isAiRuntimeEnabled(runtime: unknown): boolean {

@@ -611,6 +611,22 @@ console.log("目录 / 默认状态 / AI 教练与 API Key 显隐");
       && baseUrlInput.classList.contains("is-invalid")
       && (baseUrlError?.textContent ?? "").includes("空白")
   );
+  setInputValue(baseUrlInput, "https://api.example.com/v1?key=secret");
+  check(
+    "含查询参数的 API 地址被拦截且不保存",
+    plugin.settings.aiModel.apiBaseUrl === "http://127.0.0.1:11434/v1/"
+      && saves() === savesBeforeInvalidUrl + 1
+      && baseUrlInput.classList.contains("is-invalid")
+      && (baseUrlError?.textContent ?? "").includes("查询参数")
+  );
+  setInputValue(baseUrlInput, "https://user:pass@api.example.com/v1");
+  check(
+    "含用户名/密码的 API 地址被拦截且不保存",
+    plugin.settings.aiModel.apiBaseUrl === "http://127.0.0.1:11434/v1/"
+      && saves() === savesBeforeInvalidUrl + 1
+      && baseUrlInput.classList.contains("is-invalid")
+      && (baseUrlError?.textContent ?? "").includes("用户名或密码")
+  );
   setInputValue(baseUrlInput, "http://localhost:11434/v1");
 
   // 测试连接：测试中 / 防重复点击 / 成功耗时 / 401 脱敏
@@ -703,6 +719,32 @@ console.log("目录 / 默认状态 / AI 教练与 API Key 显隐");
       && disabledSetup.plugin.settings.aiModel.apiKey === "sk-keep"
   );
   disabledSetup.tab.hide();
+
+  const openaiNoKeySetup = setup({
+    aiModel: makeAiConfig({
+      runtime: "openai-compatible",
+      apiBaseUrl: "https://api.openai.com/v1",
+      apiKey: "",
+      model: "gpt-4o-mini"
+    })
+  });
+  let noKeyRequests = 0;
+  setRequestUrlHandler(async () => {
+    noKeyRequests += 1;
+    return { status: 200, text: "{}" };
+  });
+  Notice.messages.length = 0;
+  openaiNoKeySetup.container.querySelector(".zz-ai-test-btn")?.click();
+  await flushMicrotasks();
+  const noKeyResult = openaiNoKeySetup.container.querySelector(".zz-ai-test-result")?.textContent ?? "";
+  check(
+    "openai-compatible 未填 API Key 时设置页测试连接不发请求并给出友好错误",
+    noKeyRequests === 0
+      && noKeyResult.includes("API Key 为空")
+      && Notice.messages.some((message) => message.includes("API Key 为空"))
+  );
+  setRequestUrlHandler(null);
+  openaiNoKeySetup.tab.hide();
   delete (globalThis as { document?: unknown }).document;
 }
 

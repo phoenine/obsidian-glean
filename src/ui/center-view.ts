@@ -17,6 +17,7 @@ import {
 import { THINKING_FIELDS, type ThinkingCard } from "../utils/thinking-card";
 import type { CoachReview } from "../utils/coach-review";
 import { isAiConfigEnabled } from "../utils/ai-config";
+import { redactSensitiveText } from "../services/ai/ai-transport";
 import {
   activeTopTab,
   buildExcerptNavigation,
@@ -3181,7 +3182,10 @@ export class ZhaiZhaiView extends ItemView {
       }
     } catch (error) {
       if (this.ai.excerptPath === targetPath) {
-        this.ai.analogyError = error instanceof Error ? error.message : String(error);
+        this.ai.analogyError = redactSensitiveText(
+          error instanceof Error ? error.message : String(error),
+          this.plugin.settings.aiModel.apiKey
+        );
       }
     } finally {
       if (this.ai.excerptPath === targetPath) {
@@ -3247,7 +3251,10 @@ export class ZhaiZhaiView extends ItemView {
       }
       wrote = true;
     } catch (error) {
-      failureMessage = error instanceof Error ? error.message : String(error);
+      failureMessage = redactSensitiveText(
+        error instanceof Error ? error.message : String(error),
+        this.plugin.settings.aiModel.apiKey
+      );
     } finally {
       if (this.reviewInFlight.get(targetPath) === requestId) {
         this.reviewInFlight.delete(targetPath);

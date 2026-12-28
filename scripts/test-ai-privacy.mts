@@ -15,6 +15,7 @@ import { MockDocument } from "./mocks/dom-mock.ts";
 import { DEFAULT_SETTINGS, normalizeSettings } from "../src/settings.ts";
 import {
   AI_RUNTIME_LABELS,
+  formatAiBaseUrlForDisplay,
   isAiConfigEnabled,
   validateAiBaseUrl
 } from "../src/utils/ai-config.ts";
@@ -22,8 +23,10 @@ import {
   AiTransport,
   CONNECTION_TEST_TIMEOUT_MS,
   assertModelConfig,
+  redactSensitiveText,
   testConnection
 } from "../src/services/ai/ai-transport.ts";
+import { ThinkingAi } from "../src/services/ai/thinking-ai.ts";
 import { ZhaiZhaiView } from "../src/ui/center-view.ts";
 import {
   EMPTY_THINKING_CARD,
@@ -43,6 +46,10 @@ function check(name: string, condition: boolean, detail?: string): void {
     failures += 1;
     console.error(`FAIL  ${name}${detail ? `\n  ${detail}` : ""}`);
   }
+}
+
+async function flushMicrotasks(): Promise<void> {
+  for (let i = 0; i < 8; i += 1) await Promise.resolve();
 }
 
 function settingsWithRuntime(runtime: AiRuntime): ZhaiZhaiSettings {
@@ -164,7 +171,12 @@ console.log("Base URL 共享校验");
     "https://exa mple.com/v1",
     " http://localhost:11434/v1",
     "http://localhost:11434/v1 ",
-    "http://localhost:11434/v1\n"
+    "http://localhost:11434/v1\n",
+    "https://user:pass@api.example.com/v1",
+    "https://user@api.example.com/v1",
+    "https://api.example.com/v1?key=secret",
+    "https://api.example.com/v1#frag",
+    "http://localhost:11434/v1?"
   ];
   const results = invalid.map((url) => validateAiBaseUrl(url));
   check(
@@ -178,6 +190,31 @@ console.log("Base URL 共享校验");
       && validateAiBaseUrl(" http://localhost").error.includes("空白")
       && validateAiBaseUrl("ftp://example.com").error.includes("http://")
       && validateAiBaseUrl("https://").error.length > 0
+      && validateAiBaseUrl("https://user:pass@api.example.com/v1").error.includes("用户名或密码")
+      && validateAiBaseUrl("https://user@api.example.com/v1").error.includes("用户名或密码")
+      && validateAiBaseUrl("https://api.example.com/v1?key=secret").error.includes("查询参数")
+      && validateAiBaseUrl("https://api.example.com/v1#frag").error.includes("查询参数")
+  );
+  check(
+    "安全展示地址去掉凭据/查询参数/# 片段，非法地址回退为「该地址」",
+    formatAiBaseUrlForDisplay("https://user:pass@api.example.com/v1?key=secret#frag") === "https://api.example.com/v1"
+      && formatAiBaseUrlForDisplay("http://localhost:11434/v1/?x=1") === "http://localhost:11434/v1"
+      && formatAiBaseUrlForDisplay("https://api.openai.com/v1/") === "https://api.openai.com/v1"
+      && formatAiBaseUrlForDisplay("ftp://example.com/v1") === "该地址"
+      && formatAiBaseUrlForDisplay("not-a-url") === "该地址"
+  );
+  const sanitizedDirect = redactSensitiveText(
+    "failed Bearer sk-other-bearer at https://user:pass@api.example.com/v1?key=sk-secret with sk-secret",
+    "sk-secret"
+  );
+  check(
+    "脱敏函数同时替换配置 Key（含 URL 编码）、任意 Bearer 值并清洗 URL 凭据/查询参数",
+    sanitizedDirect.includes("[REDACTED]")
+      && sanitizedDirect.includes("https://api.example.com/v1")
+      && !sanitizedDirect.includes("sk-secret")
+      && !sanitizedDirect.includes("sk-other-bearer")
+      && !sanitizedDirect.includes("user:pass")
+      && !sanitizedDirect.includes("key=")
   );
   check(
     "运行时启用判定：仅三种服务商视为启用",
@@ -198,6 +235,34 @@ console.log("testConnection 与 transport 防御校验");
   check("连接测试默认超时约 10s", CONNECTION_TEST_TIMEOUT_MS === 10000);
 
   let requests: Array<{ url: string; method?: string; headers?: Record<string, string>; body?: string }> = [];
+  setRequestUrlHandler(async (param) => {
+    requests.push(param);
+    return { status: 200, text: "{}" };
+  });
+  const openaiNoKeyResult = await testConnection(
+    makeAiConfig("openai-compatible", { apiKey: "" })
+  );
+  check(
+    "openai-compatible 未填 API Key 时测试连接不发起请求并给出友好错误",
+    openaiNoKeyResult.ok === false
+      && openaiNoKeyResult.message.includes("API Key 为空")
+      && requests.length === 0
+  );
+  const localNoKeyResult = await testConnection(makeAiConfig("ollama", { apiKey: "" }));
+  check(
+    "本地 ollama/lm-studio 允许无 API Key 测试连接且不带 Authorization",
+    localNoKeyResult.ok === true
+      && requests.length === 1
+      && requests[0].headers?.Authorization === undefined
+      && !("Authorization" in (requests[0].headers ?? {}))
+  );
+  const lmNoKeyResult = await testConnection(makeAiConfig("lm-studio", { apiKey: "   " }));
+  check(
+    "LM Studio 留空/空白 Key 仍可测试连接",
+    lmNoKeyResult.ok === true && requests.length === 2
+  );
+
+  requests = [];
   setRequestUrlHandler(async (param) => {
     requests.push(param);
     return { status: 200, text: "{}", json: { data: [] } };
@@ -265,6 +330,33 @@ console.log("testConnection 与 transport 防御校验");
     timeoutResult.ok === false
       && timeoutResult.message.includes("超时")
       && !timeoutResult.message.includes("sk-timeout-secret")
+  );
+
+  // 超时后晚到的成功/失败结果必须被安全吞掉，不能二次结算或触发未处理拒绝
+  let resolveLate: ((value: { status: number; text: string }) => void) | null = null;
+  setRequestUrlHandler(() => new Promise((resolve) => {
+    resolveLate = resolve;
+  }));
+  const lateTimeoutResult = await testConnection(makeAiConfig("ollama"), { timeoutMs: 15 });
+  resolveLate?.({ status: 200, text: "late ok" });
+  await flushMicrotasks();
+  check(
+    "超时后晚到的成功响应被安全吞掉：结果仍保持超时",
+    lateTimeoutResult.ok === false && lateTimeoutResult.message.includes("超时")
+  );
+
+  let rejectLate: ((reason: Error) => void) | null = null;
+  setRequestUrlHandler(() => new Promise((_, reject) => {
+    rejectLate = reject;
+  }));
+  const lateRejectResult = await testConnection(makeAiConfig("ollama"), { timeoutMs: 15 });
+  rejectLate?.(new Error("late failure sk-late-secret"));
+  await flushMicrotasks();
+  check(
+    "超时后晚到的拒绝被安全吞掉：不产生未处理拒绝且结果仍保持超时",
+    lateRejectResult.ok === false
+      && lateRejectResult.message.includes("超时")
+      && !lateRejectResult.message.includes("sk-late-secret")
   );
 
   requests = [];
@@ -342,6 +434,148 @@ console.log("testConnection 与 transport 防御校验");
     "合法 Base URL 的正常请求路径仍可走通",
     content === "ok" && transportRequests === 1
   );
+
+  // P1：对话非 2xx 响应体回显 Key / Bearer 时，transport 出口统一脱敏
+  requests = [];
+  setRequestUrlHandler(async (param) => {
+    requests.push(param);
+    return {
+      status: 400,
+      text: 'invalid request: api_key=sk-chat-secret Authorization: Bearer sk-other-bearer-token'
+    };
+  });
+  let chatBodyError = "";
+  try {
+    await transport.requestText(
+      makeAiConfig("openai-compatible", { apiKey: "sk-chat-secret" }),
+      [{ role: "user", content: "hello" }]
+    );
+  } catch (error) {
+    chatBodyError = error instanceof Error ? error.message : String(error);
+  }
+  check(
+    "对话非 2xx 响应体回显 Key / Bearer 时错误脱敏为 [REDACTED] 且不含 Key 与 Bearer 值",
+    chatBodyError.includes("AI 请求失败")
+      && chatBodyError.includes("[REDACTED]")
+      && !chatBodyError.includes("sk-chat-secret")
+      && !chatBodyError.includes("sk-other-bearer-token"),
+    chatBodyError
+  );
+
+  setRequestUrlHandler(async () => ({
+    status: 400,
+    text: `${"x".repeat(215)}sk-boundary-secret tail`
+  }));
+  let boundaryError = "";
+  try {
+    await transport.requestText(
+      makeAiConfig("openai-compatible", { apiKey: "sk-boundary-secret" }),
+      [{ role: "user", content: "hello" }]
+    );
+  } catch (error) {
+    boundaryError = error instanceof Error ? error.message : String(error);
+  }
+  check(
+    "响应体中的 Key 跨越 220 字符截断边界时仍先脱敏、不泄露半截 Key",
+    !boundaryError.includes("sk-boundary-secret")
+      && !boundaryError.includes("sk-bound")
+      && !boundaryError.includes("sk-b"),
+    boundaryError.slice(-80)
+  );
+
+  // requestJson 解析错误同样经过脱敏出口
+  setRequestUrlHandler(async () => ({
+    status: 200,
+    text: '{"bad": "sk-json-secret", oops}'
+  }));
+  let chatJsonError = "";
+  try {
+    await transport.requestJson(
+      makeAiConfig("openai-compatible", { apiKey: "sk-json-secret" }),
+      [{ role: "user", content: "hello" }]
+    );
+  } catch (error) {
+    chatJsonError = error instanceof Error ? error.message : String(error);
+  }
+  check(
+    "requestJson 解析错误不泄露 API Key",
+    chatJsonError.length > 0 && !chatJsonError.includes("sk-json-secret"),
+    chatJsonError
+  );
+
+  // 对话超时/网络错误文案只展示脱敏后的安全地址，不含凭据/query/Key
+  setRequestUrlHandler(() => new Promise(() => undefined));
+  let chatTimeoutError = "";
+  try {
+    await transport.requestText(
+      makeAiConfig("openai-compatible", {
+        apiBaseUrl: "http://localhost:11434/v1/",
+        apiKey: "sk-chat-timeout"
+      }),
+      [{ role: "user", content: "hello" }],
+      false,
+      { timeoutMs: 20 }
+    );
+  } catch (error) {
+    chatTimeoutError = error instanceof Error ? error.message : String(error);
+  }
+  check(
+    "对话超时文案包含安全地址且不含 API Key/查询参数",
+    chatTimeoutError.includes("AI 请求超时")
+      && chatTimeoutError.includes("http://localhost:11434/v1")
+      && !chatTimeoutError.includes("sk-chat-timeout")
+      && !chatTimeoutError.includes("?"),
+    chatTimeoutError
+  );
+
+  setRequestUrlHandler(async () => {
+    throw new Error("network failed https://user:pass@api.example.com/v1?key=sk-net-chat Bearer sk-net-bearer");
+  });
+  let chatNetworkError = "";
+  try {
+    await transport.requestText(
+      makeAiConfig("openai-compatible", { apiKey: "sk-net-chat" }),
+      [{ role: "user", content: "hello" }]
+    );
+  } catch (error) {
+    chatNetworkError = error instanceof Error ? error.message : String(error);
+  }
+  check(
+    "对话网络错误给简明原因，不含 Key、Bearer、URL 凭据或查询参数",
+    chatNetworkError.includes("无法连接")
+      && !chatNetworkError.includes("sk-net-chat")
+      && !chatNetworkError.includes("sk-net-bearer")
+      && !chatNetworkError.includes("user:pass")
+      && !chatNetworkError.includes("key="),
+    chatNetworkError
+  );
+
+  requests = [];
+  setRequestUrlHandler(async (param) => {
+    requests.push(param);
+    return { status: 200, text: "{}" };
+  });
+  let chatBadUrlError = "";
+  try {
+    await transport.requestText(
+      makeAiConfig("openai-compatible", {
+        apiBaseUrl: "https://user:pass@api.example.com/v1?key=secret",
+        apiKey: "sk-bad-url"
+      }),
+      [{ role: "user", content: "hello" }]
+    );
+  } catch (error) {
+    chatBadUrlError = error instanceof Error ? error.message : String(error);
+  }
+  check(
+    "含凭据/查询参数的 Base URL 在对话请求前被拒绝且不发起请求、不回显凭据",
+    chatBadUrlError.includes("API 地址无效")
+      && requests.length === 0
+      && !chatBadUrlError.includes("user:pass")
+      && !chatBadUrlError.includes("key=secret")
+      && !chatBadUrlError.includes("sk-bad-url"),
+    chatBadUrlError
+  );
   setRequestUrlHandler(null);
 }
 
@@ -369,6 +603,7 @@ console.log("AI 关闭时摘抄详情与思考卡入口行为");
       notesStates: Map<string, unknown>;
       notesData: Map<string, unknown>;
       reviewInFlight: Map<string, number>;
+      reviewErrors: Map<string, string>;
       ai: { excerptPath: string | null; analogies: string[] | null; analogyError: string | null; analogyBusy: boolean };
       renderCoachReviewCard(parent: unknown, target: Excerpt): void;
       renderThinkingField(parent: unknown, target: Excerpt, draft: ThinkingCard, key: keyof ThinkingCard): void;
@@ -379,7 +614,7 @@ console.log("AI 关闭时摘抄详情与思考卡入口行为");
     aiCalls: () => number;
   }
 
-  function makeHarness(settings: ZhaiZhaiSettings): ViewHarness {
+  function makeHarness(settings: ZhaiZhaiSettings, realAi = false): ViewHarness {
     let aiCalls = 0;
     const plugin = {
       settings,
@@ -391,16 +626,18 @@ console.log("AI 关闭时摘抄详情与思考卡入口行为");
         readExcerptNotes: async () => ({ thinking: { ...EMPTY_THINKING_CARD }, review: null }),
         writeCoachReview: async () => undefined
       },
-      thinkingAi: {
-        recommendAnalogies: async () => {
-          aiCalls += 1;
-          return [];
-        },
-        review: async () => {
-          aiCalls += 1;
-          throw new Error("AI should not be called while disabled");
+      thinkingAi: realAi
+        ? new ThinkingAi()
+        : {
+          recommendAnalogies: async () => {
+            aiCalls += 1;
+            return [];
+          },
+          review: async () => {
+            aiCalls += 1;
+            throw new Error("AI should not be called while disabled");
+          }
         }
-      }
     };
     const view = new ZhaiZhaiView(new WorkspaceLeaf() as never, plugin as never) as unknown as ViewHarness["view"];
     const doc = new MockDocument();
@@ -560,6 +797,79 @@ console.log("AI 关闭时摘抄详情与思考卡入口行为");
         && harness.view.reviewInFlight.size === 0
         && harness.view.ai.analogyBusy === false
     );
+  }
+
+  // P1：点评 / 类比失败响应体回显 Key 时，错误缓存与界面错误占位均不含 Key/Bearer
+  {
+    const uiSettings = normalizeSettings({
+      aiModel: {
+        runtime: "ollama",
+        apiBaseUrl: "http://localhost:11434/v1",
+        apiKey: "sk-ui-secret",
+        model: "qwen2.5"
+      }
+    });
+    const harness = makeHarness(uiSettings, true);
+    markNotesLoaded(harness, null);
+    (harness.view as unknown as { render: () => void }).render = () => undefined;
+    (harness.view as unknown as { app: unknown }).app = {
+      vault: { getAbstractFileByPath: () => excerpt.file }
+    };
+    const uiRequests: string[] = [];
+    setRequestUrlHandler(async (param) => {
+      uiRequests.push(param.url);
+      return {
+        status: 400,
+        text: "invalid api key sk-ui-secret Authorization: Bearer sk-ui-bearer-token"
+      };
+    });
+
+    await harness.view.requestReview(excerpt, { ...EMPTY_THINKING_CARD, topic: "主题" });
+    await flushMicrotasks();
+    const reviewError = harness.view.reviewErrors.get(excerpt.path) ?? "";
+    harness.container.empty();
+    harness.view.renderCoachReviewCard(harness.container, excerpt);
+    const reviewCardText = harness.container.textContent;
+    check(
+      "点评失败响应体回显 Key：错误缓存与详情错误占位已脱敏且不含 Key/Bearer",
+      reviewError.includes("AI 请求失败")
+        && reviewError.includes("[REDACTED]")
+        && !reviewError.includes("sk-ui-secret")
+        && !reviewError.includes("sk-ui-bearer-token")
+        && reviewCardText.includes("[REDACTED]")
+        && !reviewCardText.includes("sk-ui-secret")
+        && !reviewCardText.includes("sk-ui-bearer-token")
+        && uiRequests.length === 1,
+      JSON.stringify({ reviewError, reviewCardText: reviewCardText.slice(0, 300) })
+    );
+
+    harness.view.ai.excerptPath = null;
+    harness.view.ai.analogyError = null;
+    harness.view.ai.analogies = null;
+    await harness.view.requestAnalogies(excerpt, { ...EMPTY_THINKING_CARD, analogy: "" });
+    await flushMicrotasks();
+    const analogyError = harness.view.ai.analogyError ?? "";
+    harness.container.empty();
+    harness.view.renderThinkingField(
+      harness.container,
+      excerpt,
+      { ...EMPTY_THINKING_CARD, analogy: "" },
+      "analogy"
+    );
+    const analogyUiText = harness.container.textContent;
+    check(
+      "类比失败响应体回显 Key：错误状态与思考卡错误占位已脱敏且不含 Key/Bearer",
+      analogyError.includes("AI 请求失败")
+        && analogyError.includes("[REDACTED]")
+        && !analogyError.includes("sk-ui-secret")
+        && !analogyError.includes("sk-ui-bearer-token")
+        && analogyUiText.includes("[REDACTED]")
+        && !analogyUiText.includes("sk-ui-secret")
+        && !analogyUiText.includes("sk-ui-bearer-token")
+        && uiRequests.length === 2,
+      JSON.stringify({ analogyError, analogyUiText: analogyUiText.slice(0, 300) })
+    );
+    setRequestUrlHandler(null);
   }
 }
 
