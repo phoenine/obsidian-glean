@@ -953,6 +953,18 @@ console.log("样式作用域与源码静态检查");
       && embedCss.includes("overflow-wrap: anywhere")
   );
   check(
+    "新增 CSS 在批注块上方恢复虚线分割线（.zz-book-embed 作用域、心情卡跟随卡片边框色）",
+    /\.zz-book-embed \.zz-be-insight\s*\{[^}]*position:\s*relative;/s.test(embedCss)
+      && /\.zz-book-embed \.zz-be-insight::before\s*\{[^}]*border-top:\s*1px dashed var\(--zz-be-divider\);/s.test(embedCss)
+      && /\.zz-book-embed \.zz-be-insight::before\s*\{[^}]*left:\s*-2\.5px;/s.test(embedCss)
+      && /\.zz-book-embed \.zz-be-insight::before\s*\{[^}]*position:\s*absolute;/s.test(embedCss)
+      && /\.zz-book-embed \.zz-be-insight::before\s*\{[^}]*right:\s*0;/s.test(embedCss)
+      && /\.zz-book-embed \.zz-be-insight::before\s*\{[^}]*top:\s*-[789]px;/s.test(embedCss)
+      && /\.zz-book-embed \.zz-be-card\.zz-mood-themed \.zz-be-insight::before\s*\{[^}]*border-top-color:\s*var\(--zz-be-c-border\);/s.test(embedCss)
+      && /\.zz-book-embed \.zz-be-insight\s*\{[^}]*margin-top:\s*[89]px;/s.test(embedCss)
+      && !/\.zz-be-insight::before[^}]*!important/s.test(embedCss)
+  );
+  check(
     "新增 CSS 覆盖打印与减弱动效",
     embedCss.includes("@media print")
       && embedCss.includes("break-inside: avoid")

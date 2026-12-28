@@ -10026,10 +10026,25 @@
   font-size: 13px;
   gap: 6px;
   line-height: 1.62;
-  margin-top: 2px;
+  margin-top: 8px;
   min-width: 0;
   padding: 8px 10px 8px 9px;
+  position: relative;
   word-break: break-word;
+}
+
+.zz-book-embed .zz-be-insight::before {
+  border-top: 1px dashed var(--zz-be-divider);
+  content: "";
+  left: -2.5px;
+  pointer-events: none;
+  position: absolute;
+  right: 0;
+  top: -9px;
+}
+
+.zz-book-embed .zz-be-card.zz-mood-themed .zz-be-insight::before {
+  border-top-color: var(--zz-be-c-border);
 }
 
 .zz-book-embed .zz-be-insight-mark {
