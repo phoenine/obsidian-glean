@@ -16,6 +16,7 @@ import {
 } from "../utils/excerpt-edit";
 import { THINKING_FIELDS, type ThinkingCard } from "../utils/thinking-card";
 import type { CoachReview } from "../utils/coach-review";
+import { isAiConfigEnabled } from "../utils/ai-config";
 import {
   activeTopTab,
   buildExcerptNavigation,
@@ -2969,7 +2970,7 @@ export class ZhaiZhaiView extends ItemView {
     label.createSpan({ cls: "zz-field-en", text: `· ${field.title}` });
 
     const activeAi = this.ai.excerptPath === excerpt.path;
-    if (field.key === "analogy") {
+    if (field.key === "analogy" && isAiConfigEnabled(this.plugin.settings.aiModel)) {
       const aiBtn = iconTextButton(head, "推荐类比", "sparkles", () => {
         void this.requestAnalogies(excerpt, { ...draft });
       }, { small: true, className: "zz-ai-inline-btn" });
@@ -2997,6 +2998,7 @@ export class ZhaiZhaiView extends ItemView {
 
   /** 渲染类比候选建议区（编辑态，类比字段下方）。 */
   private renderAiSuggestion(parent: HTMLElement, excerpt: Excerpt): void {
+    if (!isAiConfigEnabled(this.plugin.settings.aiModel)) return;
     if (this.ai.excerptPath !== excerpt.path) return;
 
     if (this.ai.analogyBusy) {
@@ -3038,13 +3040,32 @@ export class ZhaiZhaiView extends ItemView {
     const path = excerpt.path;
     const state = this.notesStates.get(path);
     const status = state?.status ?? "loading";
+    const aiEnabled = isAiConfigEnabled(this.plugin.settings.aiModel);
+    const busy = this.reviewInFlight.has(path);
 
-    const card = parent.createDiv({ cls: "zz-coach-card" });
-    const head = card.createDiv({ cls: "zz-card-head" });
-    const title = head.createDiv({ cls: "zz-card-head-title" });
-    const iconEl = title.createSpan();
-    setIcon(iconEl, "sparkles");
-    title.createSpan({ text: "教练点评" });
+    const createCard = (): { card: HTMLElement; head: HTMLElement } => {
+      const card = parent.createDiv({ cls: "zz-coach-card" });
+      const head = card.createDiv({ cls: "zz-card-head" });
+      const title = head.createDiv({ cls: "zz-card-head-title" });
+      const iconEl = title.createSpan();
+      setIcon(iconEl, "sparkles");
+      title.createSpan({ text: "教练点评" });
+      return { card, head };
+    };
+
+    if (!aiEnabled && !busy) {
+      if (status !== "loaded" || !isExcerptNotesReady(status)) return;
+      const persistedReview = this.notesData.get(path)?.review ?? null;
+      if (!persistedReview) return;
+      const { card, head } = createCard();
+      const headRight = head.createDiv({ cls: "zz-coach-head-right" });
+      this.renderStarScore(headRight, persistedReview.score);
+      this.renderCoachReviewBody(card, persistedReview);
+      this.renderCoachFootnote(card, "苏格拉底式引导 · 不代写", "已保存的点评");
+      return;
+    }
+
+    const { card, head } = createCard();
 
     if (status === "loading") {
       card.createDiv({ cls: "zz-coach-loading", text: "正在读取摘抄正文…" });
@@ -3056,7 +3077,6 @@ export class ZhaiZhaiView extends ItemView {
     }
 
     const persisted = this.notesData.get(path)?.review ?? null;
-    const busy = this.reviewInFlight.has(path);
     const error = this.reviewErrors.get(path) ?? null;
 
     const runCoach = () => {
@@ -3139,6 +3159,10 @@ export class ZhaiZhaiView extends ItemView {
   }
 
   private async requestAnalogies(excerpt: Excerpt, draft: ThinkingCard): Promise<void> {
+    if (!isAiConfigEnabled(this.plugin.settings.aiModel)) {
+      new Notice("AI 教练未启用，可在设置中开启");
+      return;
+    }
     const bookName = this.plugin.books.getBookByKey(excerpt.bookKey ?? "")?.name ?? "";
     const targetPath = excerpt.path;
     const thinkingSnapshot: ThinkingCard = { ...draft };
@@ -3191,6 +3215,10 @@ export class ZhaiZhaiView extends ItemView {
    * 仅当仍在查看目标摘抄时刷新界面，否则只做 Notice 轻提示，不覆盖当前页面状态。
    */
   private async requestReview(excerpt: Excerpt, submittedThinking: ThinkingCard): Promise<void> {
+    if (!isAiConfigEnabled(this.plugin.settings.aiModel)) {
+      new Notice("AI 教练未启用，可在设置中开启");
+      return;
+    }
     const targetPath = excerpt.path;
     const targetFile = excerpt.file;
     if (!canStartCoachReview(targetPath, new Set(this.reviewInFlight.keys()), this.notesStatus(targetPath))) {

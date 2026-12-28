@@ -10,8 +10,10 @@
 import { readFile } from "node:fs/promises";
 import {
   App,
+  Notice,
   getMockElement,
-  getSettingTabDocument
+  getSettingTabDocument,
+  setRequestUrlHandler
 } from "./mocks/obsidian-mock.ts";
 import { MockEvent } from "./mocks/dom-mock.ts";
 import { DEFAULT_SETTINGS, normalizeSettings, ZhaiZhaiSettingTab } from "../src/settings.ts";
@@ -39,7 +41,7 @@ function check(name: string, condition: boolean, detail?: string): void {
 
 function makeAiConfig(overrides: Partial<ZhaiZhaiSettings["aiModel"]> = {}): ZhaiZhaiSettings["aiModel"] {
   return {
-    runtime: "openai-compatible",
+    runtime: "disabled",
     apiBaseUrl: "https://api.openai.com/v1",
     apiKey: "",
     model: "gpt-4o-mini",
@@ -82,6 +84,10 @@ function setup(overrides: Partial<ZhaiZhaiSettings> = {}) {
 
 function fire(target: { dispatchEvent(event: unknown): boolean }, type: string, init: Record<string, unknown> = {}): void {
   target.dispatchEvent(new MockEvent(type, init));
+}
+
+async function flushMicrotasks(): Promise<void> {
+  for (let i = 0; i < 8; i += 1) await Promise.resolve();
 }
 
 function setInputValue(input: ReturnType<typeof getMockElement>, value: string): void {
@@ -198,7 +204,10 @@ console.log("四分区白话重构与静态结构");
     ["心情选项", "自定义摘抄可选的心情与颜色，点击色值可打开色板快速调整"],
     ["AI 服务商", "用于摘抄推荐类比与思考点评的 AI 服务，选「关闭」可停用"],
     ["API 地址", "服务商提供的接口地址，本地服务可直接使用默认地址"],
-    ["API Key", "云端服务需要填写，仅保存在本地；本地模型可留空"],
+    [
+      "API Key",
+      "仅保存在本地插件配置 data.json，未加密；请勿在共享设备上保存敏感 Key；云端服务需要填写，本地模型可留空"
+    ],
     ["模型", "填写要使用的模型名称，如 gpt-4o-mini、deepseek-chat 等"],
     [
       "新建书籍附带摘抄卡片墙",
@@ -343,9 +352,10 @@ console.log("四分区白话重构与静态结构");
 
 console.log("目录 / 默认状态 / AI 教练与 API Key 显隐");
 {
-  const { tab, plugin, container, saves } = setup({
+  const { tab, plugin, container, doc, saves } = setup({
     aiModel: makeAiConfig({ apiKey: "sk-initial" })
   });
+  (globalThis as { document?: unknown }).document = doc;
   const booksInput = container.querySelector(".zz-books-folder-input");
   const excerptsInput = container.querySelector(".zz-excerpts-folder-input");
   check("目录输入存在并回显当前设置", booksInput?.value === "Books" && excerptsInput?.value === "读书卡片");
@@ -381,57 +391,139 @@ console.log("目录 / 默认状态 / AI 教练与 API Key 显隐");
   const apiKeyToggle = container.querySelector(".zz-secret-toggle");
   const modelInput = container.querySelector(".zz-ai-model-input");
   const aiRows = container.querySelectorAll(".zz-ai-field-row");
+  const testButton = container.querySelector(".zz-ai-test-btn");
+  const testRow = container.querySelector(".zz-ai-test-row");
+  const testResult = container.querySelector(".zz-ai-test-result");
+  const baseUrlError = container.querySelector(".zz-ai-base-url-error");
+  const disabledHint = container.querySelector(".zz-ai-disabled-hint");
   check(
-    "AI 字段结构与默认全启用",
+    "新装默认「关闭」：下游三项与测试连接禁用置灰、保留已填值并提示确认后启用",
     aiRows.length === 3
+      && runtimeSelect?.value === "disabled"
+      && plugin.settings.aiModel.runtime === "disabled"
       && baseUrlInput?.value === "https://api.openai.com/v1"
       && modelInput?.value === "gpt-4o-mini"
-      && !baseUrlInput?.disabled
-      && !apiKeyInput?.disabled
-      && !apiKeyToggle?.disabled
-      && !modelInput?.disabled
-      && aiRows.every((row) => !row.classList.contains("is-disabled"))
-  );
-
-  const savesBeforeDisable = saves();
-  runtimeSelect.value = "disabled";
-  fire(runtimeSelect, "change");
-  check(
-    "选「关闭」时下游三项置灰禁用但保留已填值不清空",
-    plugin.settings.aiModel.runtime === "disabled"
-      && plugin.settings.aiModel.apiBaseUrl === "https://api.openai.com/v1"
-      && baseUrlInput.disabled === true
-      && apiKeyInput.disabled === true
-      && apiKeyToggle.disabled === true
-      && modelInput.disabled === true
-      && baseUrlInput.value === "https://api.openai.com/v1"
-      && modelInput.value === "gpt-4o-mini"
-      && apiKeyInput.value === "sk-initial"
+      && apiKeyInput?.value === "sk-initial"
+      && baseUrlInput?.disabled === true
+      && apiKeyInput?.disabled === true
+      && apiKeyToggle?.disabled === true
+      && modelInput?.disabled === true
+      && testButton?.disabled === true
+      && testRow?.classList.contains("is-disabled") === true
       && aiRows.every((row) => row.classList.contains("is-disabled"))
-      && saves() === savesBeforeDisable + 1
+      && disabledHint?.textContent === "选择服务商并确认后启用"
+      && disabledHint?.hasAttribute("hidden") === false
   );
   const disabledKeyType = apiKeyInput.type;
   apiKeyToggle.click();
   check("禁用状态下 API Key 显隐按钮不响应", apiKeyInput.type === disabledKeyType);
 
+  // 关闭 → 启用：先在设置页弹隐私确认，取消不产生任何持久化改动
+  const savesBeforeCancel = saves();
   runtimeSelect.value = "ollama";
   fire(runtimeSelect, "change");
+  const confirmModal = doc.body.querySelector(".zz-ai-enable-modal");
+  const modalText = confirmModal?.textContent ?? "";
   check(
-    "切换 AI 服务商同步更新 API 地址 DOM 并恢复启用",
-    plugin.settings.aiModel.runtime === "ollama"
+    "从「关闭」切换到启用先弹出隐私确认弹窗并写清数据发送/本地明文 Key/可切回关闭",
+    Boolean(confirmModal)
+      && modalText.includes("启用 AI 服务商？")
+      && modalText.includes("摘抄原文、思考卡内容等")
+      && modalText.includes("API 地址")
+      && modalText.includes("不使用 AI 时不会发送任何数据")
+      && modalText.includes("data.json")
+      && modalText.includes("未加密")
+      && modalText.includes("请勿在共享设备保存敏感 Key")
+      && modalText.includes("切回「关闭」")
+      && confirmModal?.querySelector(".zz-ai-enable-cancel")?.textContent === "取消"
+      && confirmModal?.querySelector(".zz-ai-enable-confirm")?.textContent === "同意并启用"
+      && plugin.settings.aiModel.runtime === "disabled"
+      && saves() === savesBeforeCancel
+  );
+  confirmModal?.querySelector(".zz-ai-enable-cancel")?.click();
+  check(
+    "取消确认后保持关闭、不保存且下拉恢复显示「关闭」",
+    plugin.settings.aiModel.runtime === "disabled"
+      && runtimeSelect.value === "disabled"
+      && baseUrlInput.disabled === true
+      && saves() === savesBeforeCancel
+      && doc.body.querySelector(".zz-ai-enable-modal") === null
+  );
+
+  runtimeSelect.value = "lm-studio";
+  fire(runtimeSelect, "change");
+  const escModal = doc.body.querySelector(".zz-ai-enable-modal");
+  escModal?.dispatchEvent(new MockEvent("keydown", { key: "Escape", bubbles: true }));
+  check(
+    "Esc 关闭确认弹窗视为取消：不改设置、下拉回关闭、无持久化改动",
+    doc.body.querySelector(".zz-ai-enable-modal") === null
+      && plugin.settings.aiModel.runtime === "disabled"
+      && runtimeSelect.value === "disabled"
+      && saves() === savesBeforeCancel
+  );
+
+  runtimeSelect.value = "ollama";
+  fire(runtimeSelect, "change");
+  doc.body.querySelector(".zz-ai-enable-confirm")?.click();
+  check(
+    "确认启用后保存新 runtime、联动默认 API 地址并恢复下游输入框与测试按钮",
+    doc.body.querySelector(".zz-ai-enable-modal") === null
+      && plugin.settings.aiModel.runtime === "ollama"
       && plugin.settings.aiModel.apiBaseUrl === "http://localhost:11434/v1"
       && baseUrlInput.value === "http://localhost:11434/v1"
       && baseUrlInput.disabled === false
       && apiKeyInput.disabled === false
       && apiKeyToggle.disabled === false
       && modelInput.disabled === false
+      && testButton.disabled === false
+      && testRow?.classList.contains("is-disabled") === false
+      && disabledHint?.hasAttribute("hidden") === true
       && aiRows.every((row) => !row.classList.contains("is-disabled"))
+      && saves() === savesBeforeCancel + 1
   );
+
+  const savesBeforeRuntimeSwitch = saves();
   runtimeSelect.value = "lm-studio";
   fire(runtimeSelect, "change");
   check(
-    "切换 LM Studio 同步更新 API 地址 DOM",
-    plugin.settings.aiModel.apiBaseUrl === "http://localhost:1234/v1" && baseUrlInput.value === "http://localhost:1234/v1"
+    "已启用服务商之间切换不再弹确认并同步默认 API 地址",
+    doc.body.querySelector(".zz-ai-enable-modal") === null
+      && plugin.settings.aiModel.runtime === "lm-studio"
+      && plugin.settings.aiModel.apiBaseUrl === "http://localhost:1234/v1"
+      && baseUrlInput.value === "http://localhost:1234/v1"
+      && saves() === savesBeforeRuntimeSwitch + 1
+  );
+
+  const savesBeforeDisable = saves();
+  runtimeSelect.value = "disabled";
+  fire(runtimeSelect, "change");
+  check(
+    "选「关闭」不弹确认、下游三项与测试连接置灰禁用但保留已填值不清空",
+    doc.body.querySelector(".zz-ai-enable-modal") === null
+      && plugin.settings.aiModel.runtime === "disabled"
+      && plugin.settings.aiModel.apiBaseUrl === "http://localhost:1234/v1"
+      && baseUrlInput.disabled === true
+      && apiKeyInput.disabled === true
+      && apiKeyToggle.disabled === true
+      && modelInput.disabled === true
+      && testButton.disabled === true
+      && testRow?.classList.contains("is-disabled") === true
+      && baseUrlInput.value === "http://localhost:1234/v1"
+      && modelInput.value === "gpt-4o-mini"
+      && apiKeyInput.value === "sk-initial"
+      && aiRows.every((row) => row.classList.contains("is-disabled"))
+      && saves() === savesBeforeDisable + 1
+  );
+
+  runtimeSelect.value = "ollama";
+  fire(runtimeSelect, "change");
+  doc.body.querySelector(".zz-ai-enable-confirm")?.click();
+  check(
+    "再次确认启用恢复启用态",
+    plugin.settings.aiModel.runtime === "ollama"
+      && plugin.settings.aiModel.apiBaseUrl === "http://localhost:11434/v1"
+      && baseUrlInput.value === "http://localhost:11434/v1"
+      && testButton.disabled === false
   );
 
   check(
@@ -464,19 +556,154 @@ console.log("目录 / 默认状态 / AI 教练与 API Key 显隐");
   check("API Key 修改即时保存（去首尾空白）", plugin.settings.aiModel.apiKey === "sk-updated");
   setInputValue(modelInput, " deepseek-chat ");
   check("模型修改即时保存", plugin.settings.aiModel.model === "deepseek-chat");
+
+  // Base URL 校验：非法不保存 + 内联错误 + 阻止测试连接 + 失焦回填
+  const savesBeforeInvalidUrl = saves();
+  setInputValue(baseUrlInput, "ftp://example.com/v1");
+  check(
+    "设置页拦截非法 API 地址：不保存、输入无效标记并内联错误",
+    plugin.settings.aiModel.apiBaseUrl === "http://localhost:11434/v1"
+      && saves() === savesBeforeInvalidUrl
+      && baseUrlInput.classList.contains("is-invalid")
+      && baseUrlInput.getAttribute("aria-invalid") === "true"
+      && baseUrlError?.classList.contains("is-visible") === true
+      && (baseUrlError?.textContent ?? "").includes("API 地址")
+  );
+  const invalidUrlRequests: string[] = [];
+  setRequestUrlHandler(async (param) => {
+    invalidUrlRequests.push(param.url);
+    return { status: 200, text: "{}" };
+  });
+  Notice.messages.length = 0;
+  testButton.click();
+  check(
+    "非法 API 地址时阻止测试连接：不发请求并给出错误提示",
+    invalidUrlRequests.length === 0
+      && Notice.messages.some((message) => message.includes("无法测试连接") && message.includes("API 地址"))
+  );
+  fire(baseUrlInput, "blur");
+  check(
+    "非法 API 地址失焦回填上次合法值并清除错误态",
+    baseUrlInput.value === "http://localhost:11434/v1"
+      && !baseUrlInput.classList.contains("is-invalid")
+      && baseUrlError?.classList.contains("is-visible") === false
+  );
+  setInputValue(baseUrlInput, " javascript:alert(1) ");
+  check(
+    "非法 scheme 同样被拦截且不保存",
+    plugin.settings.aiModel.apiBaseUrl === "http://localhost:11434/v1"
+      && saves() === savesBeforeInvalidUrl
+      && baseUrlInput.classList.contains("is-invalid")
+  );
+  setInputValue(baseUrlInput, "http://127.0.0.1:11434/v1/");
+  check(
+    "合法 http 本地地址保存并清除错误态",
+    plugin.settings.aiModel.apiBaseUrl === "http://127.0.0.1:11434/v1/"
+      && saves() === savesBeforeInvalidUrl + 1
+      && !baseUrlInput.classList.contains("is-invalid")
+      && baseUrlError?.classList.contains("is-visible") === false
+  );
+  setInputValue(baseUrlInput, "http://exa mple.com/v1");
+  check(
+    "含空白的 API 地址被拦截且不保存",
+    plugin.settings.aiModel.apiBaseUrl === "http://127.0.0.1:11434/v1/"
+      && saves() === savesBeforeInvalidUrl + 1
+      && baseUrlInput.classList.contains("is-invalid")
+      && (baseUrlError?.textContent ?? "").includes("空白")
+  );
+  setInputValue(baseUrlInput, "http://localhost:11434/v1");
+
+  // 测试连接：测试中 / 防重复点击 / 成功耗时 / 401 脱敏
+  Notice.messages.length = 0;
+  const connectionRequests: Array<{ url: string; method?: string; headers?: Record<string, string>; body?: string }> = [];
+  let resolveConnection: ((value: { status: number; text: string; json?: unknown }) => void) | null = null;
+  setRequestUrlHandler((param) => {
+    connectionRequests.push(param);
+    return new Promise((resolve) => {
+      resolveConnection = resolve;
+    });
+  });
+  const savesBeforeTest = saves();
+  testButton.click();
+  const testingState = testButton.disabled === true
+    && testButton.textContent === "测试中…"
+    && testResult?.textContent === "正在测试连接…"
+    && testButton.getAttribute("aria-busy") === "true"
+    && testResult?.classList.contains("is-testing") === true;
+  testButton.click();
+  check(
+    "测试连接点击后显示测试中并禁用按钮，重复点击不重复发请求",
+    testingState && connectionRequests.length === 1
+  );
+  resolveConnection?.({ status: 200, text: "{}", json: { data: [] } });
+  await flushMicrotasks();
+  check(
+    "测试连接成功：显示结果与耗时 Notice、恢复按钮且仅 GET /models 带 Authorization",
+    connectionRequests.length === 1
+      && connectionRequests[0].url === "http://localhost:11434/v1/models"
+      && connectionRequests[0].method === "GET"
+      && connectionRequests[0].headers?.Authorization === "Bearer sk-updated"
+      && connectionRequests[0].body === undefined
+      && testButton.disabled === false
+      && testButton.textContent === "测试连接"
+      && testButton.getAttribute("aria-busy") === null
+      && testResult?.classList.contains("is-success") === true
+      && /连接成功.*\d+ms/.test(testResult?.textContent ?? "")
+      && Notice.messages.some((message) => message.includes("连接成功") && !message.includes("sk-updated"))
+      && saves() === savesBeforeTest
+  );
+
+  Notice.messages.length = 0;
+  setRequestUrlHandler(async (param) => {
+    connectionRequests.push(param);
+    return { status: 401, text: "invalid key sk-updated" };
+  });
+  testButton.click();
+  await flushMicrotasks();
+  check(
+    "测试连接 401：提示检查 API Key 且结果与 Notice 均不泄露 API Key",
+    testResult?.classList.contains("is-error") === true
+      && (testResult?.textContent ?? "").includes("401")
+      && (testResult?.textContent ?? "").includes("API Key")
+      && Notice.messages.some((message) => message.includes("401"))
+      && !Notice.messages.some((message) => message.includes("sk-updated"))
+      && !(testResult?.textContent ?? "").includes("sk-updated")
+  );
+  setRequestUrlHandler(null);
   tab.hide();
+
+  const enabledSetup = setup({
+    aiModel: makeAiConfig({
+      runtime: "ollama",
+      apiBaseUrl: "http://localhost:11434/v1",
+      apiKey: "sk-enabled",
+      model: "qwen2.5"
+    })
+  });
+  check(
+    "加载已有启用配置不弹确认、下拉与下游保持启用态",
+    enabledSetup.doc.body.querySelector(".zz-ai-enable-modal") === null
+      && enabledSetup.container.querySelector(".zz-ai-runtime-select")?.value === "ollama"
+      && enabledSetup.container.querySelector(".zz-ai-base-url-input")?.disabled === false
+      && enabledSetup.container.querySelector(".zz-ai-test-btn")?.disabled === false
+      && enabledSetup.container.querySelector(".zz-ai-disabled-hint")?.hasAttribute("hidden") === true
+  );
+  enabledSetup.tab.hide();
 
   const disabledSetup = setup({ aiModel: makeAiConfig({ runtime: "disabled", apiKey: "sk-keep" }) });
   check(
-    "以「关闭」状态渲染时初始化即禁用下游三项",
+    "以「关闭」状态渲染时初始化即禁用下游三项与测试连接并保留 Key",
     disabledSetup.container.querySelector(".zz-ai-base-url-input")?.disabled === true
       && disabledSetup.container.querySelector(".zz-secret-input")?.disabled === true
       && disabledSetup.container.querySelector(".zz-secret-toggle")?.disabled === true
       && disabledSetup.container.querySelector(".zz-ai-model-input")?.disabled === true
+      && disabledSetup.container.querySelector(".zz-ai-test-btn")?.disabled === true
+      && disabledSetup.container.querySelector(".zz-ai-test-row")?.classList.contains("is-disabled") === true
       && disabledSetup.container.querySelectorAll(".zz-ai-field-row").every((row) => row.classList.contains("is-disabled"))
       && disabledSetup.plugin.settings.aiModel.apiKey === "sk-keep"
   );
   disabledSetup.tab.hide();
+  delete (globalThis as { document?: unknown }).document;
 }
 
 console.log("心情编辑器：紧凑单行结构 / 预览 / 单实例色板");

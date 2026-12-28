@@ -696,8 +696,8 @@ export class Modal {
     const modalEl = this.mockDocument.createElement("div");
     modalEl.addClass("modal");
     const containerEl = modalEl.createDiv({ cls: "modal-container" });
+    const titleEl = containerEl.createDiv({ cls: "modal-title" });
     const contentEl = containerEl.createDiv({ cls: "modal-content" });
-    const titleEl = contentEl.createDiv({ cls: "modal-title" });
     this.modalEl = modalEl as unknown as HTMLElement;
     this.containerEl = containerEl as unknown as HTMLElement;
     this.contentEl = contentEl as unknown as HTMLElement;
@@ -817,8 +817,32 @@ export class WorkspaceLeaf {
   detach(): void {}
 }
 
-/** 网络请求最小 mock（测试不会真实触发 AI 请求）。 */
-export async function requestUrl(): Promise<never> {
+export interface MockRequestUrlParam {
+  url: string;
+  method?: string;
+  headers?: Record<string, string>;
+  body?: string;
+  throw?: boolean;
+}
+
+export interface MockRequestUrlResponse {
+  status: number;
+  text: string;
+  json?: unknown;
+}
+
+type RequestUrlHandler = (param: MockRequestUrlParam) => Promise<MockRequestUrlResponse>;
+
+let requestUrlHandler: RequestUrlHandler | null = null;
+
+/** 测试可注入 requestUrl 处理器（默认不发起真实请求，直接抛错）。 */
+export function setRequestUrlHandler(handler: RequestUrlHandler | null): void {
+  requestUrlHandler = handler;
+}
+
+/** 网络请求最小 mock：默认不发起真实请求；测试可通过 setRequestUrlHandler 模拟响应/失败。 */
+export async function requestUrl(param?: MockRequestUrlParam): Promise<MockRequestUrlResponse> {
+  if (requestUrlHandler) return requestUrlHandler(param as MockRequestUrlParam);
   throw new Error("requestUrl is not available in tests");
 }
 
