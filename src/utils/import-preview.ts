@@ -4,7 +4,8 @@
  * - 跨源同书去重与合并确认：
  *   1) 原文一致且无新批注增量 → 自动基线匹配跳过并写入 active（不打扰）
  *   2) 原文一致但有新批注增量/双端批注不同 → 进入待确认合并
- *   3) 同书原文高相似/包含重叠 → 进入待确认合并（可勾选扩展为更完整原文）
+ *   3) 同书原文高相似/包含重叠 → 进入待确认合并（默认保留现有原文，仅包含式扩展默认推荐；
+ *      非包含整段替换必须显式确认）
  * - 预计文件名：来源本地时间戳 + 同秒冲突 -1/-2 后缀，不跳过、不覆盖
  */
 import {
@@ -94,7 +95,10 @@ export function hasInsightIncrement(existingInsight: string | undefined, incomin
   return true;
 }
 
-/** 无损合并双端批注（保留现有修改；若新来源完全包含旧内容则升级；双端不同则用分隔线追加）。 */
+/**
+ * 无损合并双端批注：始终保留现有批注原文；新来源包含旧内容时只追加增量，
+ * 双端不同则用分隔线追加，绝不静默替换现有批注（包括本地标点/Markdown/排版）。
+ */
 export function mergeInsightText(
   existingInsight: string | undefined,
   incomingInsight: string | undefined,
@@ -108,22 +112,57 @@ export function mergeInsightText(
   const existingKey = normalizeQuoteForMatch(existing);
   const incomingKey = normalizeQuoteForMatch(incoming);
   if (existingKey === incomingKey || existingKey.includes(incomingKey)) return existing;
-  if (incomingKey.includes(existingKey)) return incoming;
+  if (incomingKey.includes(existingKey)) {
+    const idx = incoming.indexOf(existing);
+    if (idx >= 0) {
+      const prefix = incoming.slice(0, idx).trim();
+      const suffix = incoming.slice(idx + existing.length).trim();
+      const additions = [prefix, suffix].filter(Boolean).join("\n");
+      return additions ? `${existing}\n${additions}` : existing;
+    }
+    return appendInsightWithSeparator(existing, incoming, source, incomingDateText);
+  }
+  return appendInsightWithSeparator(existing, incoming, source, incomingDateText);
+}
+
+function appendInsightWithSeparator(
+  existing: string,
+  incoming: string,
+  source: ImportSource,
+  incomingDateText?: string
+): string {
   const label = importSourceLabel(source);
   const header = incomingDateText ? `[来自 ${label} · ${incomingDateText}]` : `[来自 ${label}]`;
   return `${existing}\n\n---\n${header}\n${incoming}`;
 }
 
-/** 局部重叠时按需扩展原文；未勾选或无差异时返回 undefined（不改动现有 quote）。 */
+/** 新原文是否在保留现有原文为完整子串的前提下更完整（安全的包含式扩展）。 */
+export function quoteExtendsExisting(
+  existingQuote: string | undefined,
+  incomingQuote: string | undefined
+): boolean {
+  const existing = cleanRawText(existingQuote);
+  const incoming = cleanRawText(incomingQuote);
+  return Boolean(existing && incoming && incoming !== existing && incoming.includes(existing));
+}
+
+/**
+ * 局部重叠时按需更新原文；未勾选或无差异时返回 undefined（不改动现有 quote）。
+ * 默认只允许包含式扩展（现有原文作为子串保留）；非包含的整段替换必须由调用方
+ * 传入 `allowReplace: true`（来自用户显式确认），否则保守保留现有原文。
+ */
 export function mergeQuoteText(
   existingQuote: string | undefined,
   incomingQuote: string | undefined,
-  updateQuote: boolean
+  updateQuote: boolean,
+  options: { allowReplace?: boolean } = {}
 ): string | undefined {
   if (!updateQuote) return undefined;
   const incoming = cleanRawText(incomingQuote);
   const existing = cleanRawText(existingQuote);
   if (!incoming || incoming === existing) return undefined;
+  if (!existing) return incoming;
+  if (!quoteExtendsExisting(existing, incoming) && !options.allowReplace) return undefined;
   return incoming;
 }
 
@@ -144,6 +183,47 @@ export function computeQuoteDiffParts(
     };
   }
   return null;
+}
+
+export interface QuoteReplaceDiffParts {
+  commonPrefix: string;
+  removed: string;
+  added: string;
+  commonSuffix: string;
+}
+
+/**
+ * 非包含原文的整段替换差异：定位最长公共前缀/后缀，标出被移除与新增片段。
+ * 包含式扩展由 `computeQuoteDiffParts` 处理，这里返回 null。
+ */
+export function computeQuoteReplaceDiff(
+  existingQuote: string,
+  incomingQuote: string
+): QuoteReplaceDiffParts | null {
+  const existing = cleanRawText(existingQuote);
+  const incoming = cleanRawText(incomingQuote);
+  if (!existing || !incoming || existing === incoming) return null;
+  if (incoming.includes(existing)) return null;
+  let prefixLen = 0;
+  const maxPrefix = Math.min(existing.length, incoming.length);
+  while (prefixLen < maxPrefix && existing[prefixLen] === incoming[prefixLen]) prefixLen += 1;
+  let suffixLen = 0;
+  const maxSuffix = Math.min(existing.length - prefixLen, incoming.length - prefixLen);
+  while (
+    suffixLen < maxSuffix
+    && existing[existing.length - 1 - suffixLen] === incoming[incoming.length - 1 - suffixLen]
+  ) {
+    suffixLen += 1;
+  }
+  const removed = existing.slice(prefixLen, existing.length - suffixLen);
+  const added = incoming.slice(prefixLen, incoming.length - suffixLen);
+  if (!removed && !added) return null;
+  return {
+    commonPrefix: existing.slice(0, prefixLen),
+    removed,
+    added,
+    commonSuffix: suffixLen > 0 ? existing.slice(existing.length - suffixLen) : ""
+  };
 }
 
 /** 基线匹配：映射后 book_key + 归一化 quote，必要时书名/链接辅助。 */
@@ -206,16 +286,7 @@ function classifyWithOverlap(
   overlap: ImportOverlapCandidate,
   context: PreviewContext
 ): ClassifiedImportItem {
-  const stored = context.mergeDecisions?.[item.sourceId];
-  const decision: ImportMergeDecision = stored
-    ? {
-        action: stored.action,
-        updateQuote: stored.updateQuote ?? overlap.incomingQuoteMoreComplete
-      }
-    : {
-        action: "undecided",
-        updateQuote: overlap.incomingQuoteMoreComplete
-      };
+  const decision = resolveOverlapDecision(overlap, context.mergeDecisions?.[item.sourceId]);
 
   if (decision.action === "skip") {
     return {
@@ -242,10 +313,14 @@ function classifyWithOverlap(
   }
   if (decision.action === "merge") {
     const label = overlap.kind === "fuzzy-quote" && decision.updateQuote
-      ? "跨源合并 · 扩展原文并合入批注"
+      ? decision.replaceQuote
+        ? "跨源合并 · 整段替换原文并合入批注（已确认）"
+        : "跨源合并 · 扩展原文并合入批注"
       : !overlap.existingInsight
         ? "跨源合并 · 填入批注到现有卡片"
-        : "跨源合并 · 追加批注到现有卡片";
+        : overlap.kind === "fuzzy-quote"
+          ? "跨源合并 · 追加批注到现有卡片（保留现有原文）"
+          : "跨源合并 · 追加批注到现有卡片";
     return {
       item,
       group,
@@ -265,6 +340,32 @@ function classifyWithOverlap(
   };
 }
 
+/**
+ * 归一化用户合并决定与安全默认：
+ * - 默认 `updateQuote` 仅在包含式扩展时开启；
+ * - 非包含 fuzzy 必须同时显式 `replaceQuote: true` 才允许整段替换；
+ * - 兼容旧状态里单独 `updateQuote: true` 的非包含决定，按保守策略降级为保留现有原文。
+ */
+export function resolveOverlapDecision(
+  overlap: Pick<ImportOverlapCandidate, "incomingQuoteMoreComplete" | "incomingQuoteReplacesExisting">,
+  stored: ImportMergeDecision | undefined
+): ImportMergeDecision {
+  if (!stored) {
+    return {
+      action: "undecided",
+      updateQuote: overlap.incomingQuoteMoreComplete,
+      replaceQuote: false
+    };
+  }
+  const replaceQuote = Boolean(stored.replaceQuote && overlap.incomingQuoteReplacesExisting);
+  const updateQuote = Boolean(stored.updateQuote && (overlap.incomingQuoteMoreComplete || replaceQuote));
+  return {
+    action: stored.action,
+    updateQuote,
+    replaceQuote
+  };
+}
+
 function buildOverlapCandidate(
   kind: ImportOverlapCandidate["kind"],
   similarity: number,
@@ -275,7 +376,9 @@ function buildOverlapCandidate(
   const existingQuote = cleanRawText(card.quote);
   const existingInsight = cleanRawText(card.insight);
   const incomingQuote = cleanRawText(item.quote);
-  const incomingMoreComplete = kind === "fuzzy-quote" && incomingQuote.length > existingQuote.length;
+  const incomingMoreComplete = kind === "fuzzy-quote" && quoteExtendsExisting(existingQuote, incomingQuote);
+  const incomingReplacesExisting = kind === "fuzzy-quote"
+    && Boolean(existingQuote && incomingQuote && incomingQuote !== existingQuote && !incomingMoreComplete);
   const hasNewInsight = hasInsightIncrement(existingInsight, item.insight);
   return {
     kind,
@@ -287,6 +390,7 @@ function buildOverlapCandidate(
     existingDate: card.created,
     existingSources: findCardSourcesInLedger(ledger, card.path),
     incomingQuoteMoreComplete: incomingMoreComplete,
+    incomingQuoteReplacesExisting: incomingReplacesExisting,
     recommended: hasNewInsight || incomingMoreComplete ? "merge" : "skip"
   };
 }

@@ -250,8 +250,10 @@ export type ImportMergeDecisionAction = "merge" | "skip" | "new" | "undecided";
 
 export interface ImportMergeDecision {
   action: ImportMergeDecisionAction;
-  /** 局部重叠（原文长度不同）时是否同步扩展原文为更完整片段。 */
+  /** 局部重叠时是否更新原文：包含式扩展默认允许；非包含替换必须同时显式确认 replaceQuote。 */
   updateQuote?: boolean;
+  /** 非包含 fuzzy 合并时，用户是否已显式确认用新来源原文整段替换现有原文（默认 false）。 */
+  replaceQuote?: boolean;
 }
 
 export type ImportOverlapKind =
@@ -270,8 +272,10 @@ export interface ImportOverlapCandidate {
   existingDate?: string;
   /** 账本中已绑定到该卡片的来源列表（无账本记录时为空数组）。 */
   existingSources: ImportSource[];
-  /** 新原文是否比现有原文更完整（用于局部重叠的扩展选项默认提示）。 */
+  /** 新原文是否在保留现有原文为子串的前提下更完整（仅包含式安全扩展）。 */
   incomingQuoteMoreComplete: boolean;
+  /** fuzzy 原文与现有互不包含：整段替换现有原文必须由用户显式确认（默认保留现有原文）。 */
+  incomingQuoteReplacesExisting: boolean;
   recommended: "merge" | "skip";
 }
 
@@ -314,6 +318,8 @@ export interface ImportFailedItem {
   group: ImportBookGroup;
   fileHint: string;
   error: string;
+  /** 保留失败的合并目标与用户决定，重试时按原合并语义重放而不是退化为新建卡片。 */
+  merge?: { overlap: ImportOverlapCandidate; decision: ImportMergeDecision };
 }
 
 export interface ImportMergedItemResult {

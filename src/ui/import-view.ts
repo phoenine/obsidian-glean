@@ -18,12 +18,14 @@ import {
   buildMatchingBookBuckets,
   buildPreviewBookSections,
   computeQuoteDiffParts,
+  computeQuoteReplaceDiff,
   defaultExpandedPreviewBookIds,
   describeImportLedgerWork,
   evaluateImportConfirmation,
   evaluateMatchingNextGate,
   mergeInsightText,
   mergeQuoteText,
+  resolveOverlapDecision,
   sortPerBookResultsForDisplay
 } from "../utils/import-preview";
 import {
@@ -370,7 +372,7 @@ export class ImportWorkspace {
     const intro = shell.createDiv({ cls: "zz-imp-intro-head" });
     intro.createEl("h2", { text: "选择要导入的高亮来源" });
     intro.createEl("p", {
-      text: "严格 Local-first：只增不改，重复导入不覆盖 Obsidian 内的笔记修改；已删除卡片自动记入墓碑、不复活。"
+      text: "严格 Local-first：默认只增不改，重复导入不覆盖 Obsidian 内的笔记修改；跨源合并需在预览中逐条确认，默认保留现有原文并只追加批注，扩展/替换原文必须显式确认；已删除卡片自动记入墓碑、不复活。"
     });
 
     const grid = shell.createDiv({ cls: "zz-imp-source-grid" });
@@ -382,7 +384,7 @@ export class ImportWorkspace {
     this.icon(notice, "info");
     const noticeBody = notice.createDiv();
     const strong = noticeBody.createEl("strong", { text: "当前版本范围说明：" });
-    strong.insertAdjacentText("afterend", "支持 Kindle（My Clippings.txt）、Apple Books（macOS EPUB 只读副本）与 TauriView（本机 JSON 书库）；当同一本书来自多个阅读器时，自动映射到同一本书并在预览阶段引导确认合并，绝不静默覆盖 Obsidian 内已有修改。微信读书（WeRead）、Readwise CSV 暂缓支持。");
+    strong.insertAdjacentText("afterend", "支持 Kindle（My Clippings.txt）、Apple Books（macOS EPUB 只读副本）与 TauriView（本机 JSON 书库）；当同一本书来自多个阅读器时，自动映射到同一本书并在预览阶段引导确认合并，可在书目匹配中取消向既有书追加来源标记；合并默认只追加批注、保留现有原文，替换/扩展原文与更新现有卡片均需显式确认，绝不静默覆盖 Obsidian 内已有修改。微信读书（WeRead）、Readwise CSV 暂缓支持。");
 
     const banner = shell.createDiv({ cls: "zz-imp-ledger-banner" });
     const stats = banner.createDiv({ cls: "zz-imp-ledger-stats" });
@@ -2321,10 +2323,7 @@ export class ImportWorkspace {
     overlapEntries.forEach((entry, index) => {
       const overlap = entry.overlap!;
       const item = entry.item;
-      const decision = entry.mergeDecision ?? {
-        action: "undecided" as const,
-        updateQuote: overlap.incomingQuoteMoreComplete
-      };
+      const decision = resolveOverlapDecision(overlap, entry.mergeDecision);
       const isUndecided = decision.action === "undecided";
       const isMerge = decision.action === "merge";
       const isSkip = decision.action === "skip";
@@ -2389,7 +2388,11 @@ export class ImportWorkspace {
       const rightQuote = rightCol.createDiv({ cls: "zz-imp-diff-box" });
       rightQuote.createDiv({
         cls: "zz-imp-diff-box-label",
-        text: overlap.kind === "fuzzy-quote" ? "原文 quote（高亮为新增范围）" : "原文 quote（与现有一致）"
+        text: overlap.kind === "fuzzy-quote"
+          ? overlap.incomingQuoteReplacesExisting
+            ? "原文 quote（与现有不同，默认保留现有；替换需显式确认）"
+            : "原文 quote（高亮为新增范围）"
+          : "原文 quote（与现有一致）"
       });
       const diffParts = overlap.kind === "fuzzy-quote"
         ? computeQuoteDiffParts(overlap.existingQuote, item.quote)
@@ -2417,22 +2420,74 @@ export class ImportWorkspace {
       if (isMerge) {
         const previewBox = card.createDiv({ cls: "zz-imp-merge-preview" });
         const previewHead = previewBox.createDiv({ cls: "zz-imp-merge-preview-head" });
-        previewHead.createSpan({ text: "合并后写入预览（保留思考卡片、标签、心情与教练点评不变）" });
+        previewHead.createSpan({ text: "合并后写入预览（保留思考卡片、标签、心情与教练点评不变；默认保留现有原文）" });
         if (overlap.kind === "fuzzy-quote") {
           const quoteOpt = previewHead.createEl("label", { cls: "zz-imp-remember-skip" });
           const cb = quoteOpt.createEl("input", { attr: { type: "checkbox" } });
-          cb.checked = Boolean(decision.updateQuote);
-          cb.addEventListener("change", () => {
-            this.setMergeDecision(item.sourceId, { action: "merge", updateQuote: cb.checked });
-          });
-          quoteOpt.createSpan({ text: "同步扩展原文为更完整片段" });
+          if (overlap.incomingQuoteReplacesExisting) {
+            cb.checked = Boolean(decision.replaceQuote);
+            cb.addEventListener("change", () => {
+              this.setMergeDecision(item.sourceId, {
+                action: "merge",
+                updateQuote: cb.checked,
+                replaceQuote: cb.checked
+              });
+            });
+            quoteOpt.createSpan({ text: "用新来源原文整段替换现有原文（需显式确认；默认保留现有原文）" });
+          } else {
+            cb.checked = Boolean(decision.updateQuote);
+            cb.addEventListener("change", () => {
+              this.setMergeDecision(item.sourceId, {
+                action: "merge",
+                updateQuote: cb.checked,
+                replaceQuote: false
+              });
+            });
+            quoteOpt.createSpan({ text: "同步扩展原文为更完整片段（现有原文作为子串保留，仅追加前后缀）" });
+          }
         }
         const previewBody = previewBox.createDiv({ cls: "zz-imp-merge-preview-body" });
         if (overlap.kind === "fuzzy-quote") {
-          const nextQ = mergeQuoteText(overlap.existingQuote, item.quote, Boolean(decision.updateQuote)) ?? overlap.existingQuote;
           const qLine = previewBody.createDiv({ cls: "zz-imp-merge-preview-line" });
           qLine.createSpan({ cls: "zz-imp-diff-box-label", text: "quote：" });
-          qLine.createSpan({ text: nextQ });
+          const containmentDiff = computeQuoteDiffParts(overlap.existingQuote, item.quote);
+          if (decision.replaceQuote) {
+            const replaceDiff = computeQuoteReplaceDiff(overlap.existingQuote, item.quote);
+            if (replaceDiff) {
+              qLine.createSpan({ text: "（已显式确认整段替换现有原文）" });
+              const qBox = previewBody.createDiv({ cls: "zz-imp-merge-preview-line zz-imp-diff-box-text" });
+              if (replaceDiff.commonPrefix) {
+                qBox.createSpan({ cls: "zz-imp-diff-shared", text: replaceDiff.commonPrefix });
+              }
+              if (replaceDiff.removed) {
+                qBox.createSpan({ cls: "zz-imp-diff-removed", text: replaceDiff.removed });
+              }
+              if (replaceDiff.added) {
+                qBox.createSpan({ cls: "zz-imp-diff-added", text: replaceDiff.added });
+              }
+              if (replaceDiff.commonSuffix) {
+                qBox.createSpan({ cls: "zz-imp-diff-shared", text: replaceDiff.commonSuffix });
+              }
+              previewBody.createDiv({
+                cls: "zz-imp-diff-box-label",
+                text: "红色删除线为现有原文被替换部分，高亮为新增部分"
+              });
+            } else {
+              qLine.createSpan({ text: mergeQuoteText(overlap.existingQuote, item.quote, true, { allowReplace: true }) ?? overlap.existingQuote });
+            }
+          } else if (decision.updateQuote && containmentDiff) {
+            qLine.createSpan({ text: "（在现有原文基础上扩展，现有原文作为子串保留）" });
+            const qBox = previewBody.createDiv({ cls: "zz-imp-merge-preview-line zz-imp-diff-box-text" });
+            if (containmentDiff.prefix) {
+              qBox.createSpan({ cls: "zz-imp-diff-added", text: containmentDiff.prefix });
+            }
+            qBox.createSpan({ cls: "zz-imp-diff-shared", text: containmentDiff.shared });
+            if (containmentDiff.suffix) {
+              qBox.createSpan({ cls: "zz-imp-diff-added", text: containmentDiff.suffix });
+            }
+          } else {
+            qLine.createSpan({ text: "保留现有原文不变（不修改 quote）" });
+          }
         }
         const mergedNote = mergeInsightText(overlap.existingInsight, item.insight, item.source, item.createdText);
         if (mergedNote) {
@@ -2444,8 +2499,8 @@ export class ImportWorkspace {
       const actions = card.createDiv({ cls: "zz-imp-overlap-actions" });
       actions.createSpan({ cls: "zz-imp-overlap-actions-label", text: "处理方式：" });
       const btnRow = actions.createDiv({ cls: "zz-imp-overlap-btn-row" });
-      const mergeLabel = !overlap.existingInsight ? "填入批注到现有卡（推荐）" : "追加合并批注（推荐）";
-      const mkChoice = (label: string, action: "merge" | "skip" | "new", active: boolean, tone: string) => {
+        const mergeLabel = !overlap.existingInsight ? "填入批注到现有卡（推荐）" : "追加合并批注（推荐）";
+        const mkChoice = (label: string, action: "merge" | "skip" | "new", active: boolean, tone: string) => {
         const btn = btnRow.createEl("button", {
           cls: `zz-imp-choice-btn${active ? ` is-active ${tone}` : ""}`,
           attr: { type: "button" },
@@ -2454,7 +2509,8 @@ export class ImportWorkspace {
         btn.addEventListener("click", () => {
           this.setMergeDecision(item.sourceId, {
             action,
-            updateQuote: action === "merge" ? (decision.updateQuote ?? overlap.incomingQuoteMoreComplete) : false
+            updateQuote: action === "merge" ? Boolean(decision.updateQuote) : false,
+            replaceQuote: action === "merge" ? Boolean(decision.replaceQuote) : false
           });
         });
       };
@@ -2484,10 +2540,11 @@ export class ImportWorkspace {
       if (mode === "recommended") {
         next[entry.item.sourceId] = {
           action: overlap.recommended,
-          updateQuote: overlap.recommended === "merge" ? overlap.incomingQuoteMoreComplete : false
+          updateQuote: overlap.recommended === "merge" ? overlap.incomingQuoteMoreComplete : false,
+          replaceQuote: false
         };
       } else {
-        next[entry.item.sourceId] = { action: mode, updateQuote: false };
+        next[entry.item.sourceId] = { action: mode, updateQuote: false, replaceQuote: false };
       }
     }
     this.state.mergeDecisions = next;
@@ -3181,9 +3238,9 @@ export class ImportWorkspace {
         }
         this.tagPill(topLine, `+ ${importSourceLabel(result.source)}`, sourcePillTone(result.source));
         const actionDesc = merged.updatedQuote && merged.updatedInsight
-          ? "扩展原文 + 合入批注"
+          ? "更新原文（已确认）+ 合入批注"
           : merged.updatedQuote
-            ? "扩展原文"
+            ? "更新原文（已确认）"
             : merged.updatedInsight
               ? "合入批注 insight"
               : "绑定多源关系";
