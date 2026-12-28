@@ -517,6 +517,11 @@
   color: var(--zz-danger);
 }
 
+.zz-workspace .zz-topbar-settings-btn:focus-visible {
+  outline: 2px solid var(--zz-accent);
+  outline-offset: 2px;
+}
+
 .zz-workspace .zz-icon-btn:disabled {
   cursor: default;
   opacity: 0.42;
@@ -2181,6 +2186,381 @@
   padding: 32px 18px;
   text-align: center;
 }
+
+/* ===== 欢迎起步卡（空库首屏，严格限定 .zz-welcome-* 作用域） ===== */
+.zz-welcome-container {
+  padding-top: 26px;
+}
+
+.zz-welcome-wrap {
+  margin: 4px auto 0;
+  max-width: 710px;
+  min-width: 0;
+  width: 100%;
+}
+
+.zz-welcome-card {
+  background: var(--zz-surface);
+  border: 1px solid var(--zz-border-soft);
+  border-radius: 14px;
+  box-shadow: 0 1px 2px rgba(24, 54, 29, 0.04), 0 6px 20px rgba(24, 54, 29, 0.045);
+  color: var(--zz-text);
+  padding: 28px 28px 22px;
+  width: 100%;
+}
+
+.theme-dark .zhaizhai-view .zz-welcome-card {
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
+}
+
+.zz-welcome-head {
+  align-items: flex-start;
+  display: flex;
+  gap: 14px;
+  margin-bottom: 22px;
+}
+
+.zz-welcome-emblem {
+  align-items: center;
+  background: var(--zz-accent-soft);
+  border: 1px solid color-mix(in srgb, var(--zz-accent) 28%, transparent);
+  border-radius: 10px;
+  color: var(--zz-accent);
+  display: inline-flex;
+  flex-shrink: 0;
+  height: 42px;
+  justify-content: center;
+  margin-top: 2px;
+  width: 42px;
+}
+
+.zz-welcome-emblem svg {
+  height: 21px;
+  width: 21px;
+}
+
+.zz-welcome-heading {
+  min-width: 0;
+}
+
+.zz-welcome-title {
+  color: var(--zz-text);
+  font-size: 19px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  line-height: 1.3;
+  margin: 0;
+}
+
+.zz-welcome-subtitle {
+  color: var(--zz-muted);
+  font-size: 13.5px;
+  line-height: 1.55;
+  margin: 5px 0 0;
+}
+
+.zz-welcome-storage {
+  align-items: center;
+  background: var(--zz-bg-soft);
+  border: 1px solid var(--zz-border-soft);
+  border-radius: 12px;
+  display: flex;
+  gap: 14px;
+  justify-content: space-between;
+  margin-bottom: 22px;
+  min-width: 0;
+  padding: 13px 16px;
+}
+
+.zz-welcome-storage-main {
+  align-items: center;
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  gap: 10px;
+  min-width: 0;
+}
+
+.zz-welcome-storage-label {
+  color: var(--zz-text);
+  flex-shrink: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.zz-welcome-storage-paths {
+  align-items: center;
+  color: var(--zz-text);
+  display: inline-flex;
+  flex-wrap: wrap;
+  font-size: 13px;
+  gap: 6px;
+  min-width: 0;
+}
+
+.zz-welcome-path-chip {
+  background: var(--zz-surface);
+  border: 1px solid var(--zz-border-soft);
+  border-radius: 4px;
+  color: var(--zz-text);
+  display: inline-flex;
+  font-family: var(--font-zz-mono);
+  font-size: 12px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  padding: 1px 6px;
+}
+
+.zz-welcome-path-sep {
+  color: var(--zz-muted);
+  flex-shrink: 0;
+}
+
+.zz-welcome-storage-note {
+  color: var(--zz-faint);
+  font-size: 12px;
+}
+
+.zz-welcome-change-btn {
+  align-items: center;
+  appearance: none;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  box-shadow: none;
+  color: var(--zz-accent);
+  cursor: pointer;
+  display: inline-flex;
+  flex: 0 0 auto;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  gap: 3px;
+  height: 29px;
+  letter-spacing: normal;
+  padding: 0 8px;
+  text-transform: none;
+  white-space: nowrap;
+}
+
+.zz-welcome-change-btn:hover {
+  background: var(--zz-accent-soft);
+}
+
+.zz-welcome-change-chevron {
+  align-items: center;
+  display: inline-flex;
+}
+
+.zz-welcome-change-chevron svg {
+  height: 13px;
+  width: 13px;
+}
+
+.zz-welcome-actions {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: 1.18fr 1fr;
+  margin-bottom: 18px;
+}
+
+.zz-welcome-action {
+  align-items: flex-start;
+  appearance: none;
+  background: var(--zz-surface);
+  border: 1px solid var(--zz-border);
+  border-radius: 9px;
+  box-shadow: none;
+  color: var(--zz-text);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  font-family: inherit;
+  font-size: 13px;
+  gap: 6px;
+  height: auto;
+  letter-spacing: normal;
+  min-height: 0;
+  min-width: 0;
+  padding: 16px 16px 15px;
+  text-align: left;
+  text-transform: none;
+  transition: background 120ms ease, border-color 120ms ease, transform 90ms ease;
+  white-space: normal;
+  width: 100%;
+}
+
+.zz-welcome-action:hover {
+  background: var(--zz-bg-soft);
+  border-color: var(--zz-accent);
+}
+
+.zz-welcome-action:active {
+  transform: translateY(1px);
+}
+
+.zz-welcome-action.is-primary {
+  background: var(--zz-accent);
+  border-color: var(--zz-accent);
+  color: #ffffff;
+}
+
+.zz-welcome-action.is-primary:hover {
+  background: var(--zz-accent-hover);
+  border-color: var(--zz-accent-hover);
+  color: #ffffff;
+}
+
+.theme-dark .zhaizhai-view .zz-welcome-action.is-primary {
+  color: #122414;
+}
+
+.theme-dark .zhaizhai-view .zz-welcome-action.is-primary:hover {
+  color: #122414;
+}
+
+.zz-welcome-action-top {
+  align-items: center;
+  display: flex;
+  font-size: 13.5px;
+  font-weight: 600;
+  gap: 7px;
+  line-height: 1.35;
+}
+
+.zz-welcome-action-icon {
+  align-items: center;
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.zz-welcome-action-icon svg {
+  height: 16px;
+  width: 16px;
+}
+
+.zz-welcome-action-desc {
+  color: var(--zz-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.zz-welcome-action.is-primary .zz-welcome-action-desc {
+  color: rgba(255, 255, 255, 0.95);
+}
+
+.theme-dark .zhaizhai-view .zz-welcome-action.is-primary .zz-welcome-action-desc {
+  color: rgba(18, 36, 20, 0.78);
+}
+
+.zz-welcome-footer {
+  align-items: center;
+  border-top: 1px solid var(--zz-divider);
+  color: var(--zz-muted);
+  display: flex;
+  font-size: 12px;
+  gap: 7px;
+  line-height: 1.45;
+  padding-top: 14px;
+}
+
+.zz-welcome-footer-icon {
+  align-items: center;
+  color: var(--zz-accent);
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.zz-welcome-footer-icon svg {
+  height: 15px;
+  width: 15px;
+}
+
+.zz-welcome-change-btn:focus-visible,
+.zz-welcome-action:focus-visible {
+  outline: 2px solid var(--zz-accent);
+  outline-offset: 2px;
+}
+
+@container zz (max-width: 600px) {
+  .zz-welcome-container {
+    padding-top: 14px;
+  }
+
+  .zz-welcome-card {
+    border-radius: 10px;
+    padding: 18px 14px 16px;
+  }
+
+  .zz-welcome-head {
+    gap: 10px;
+    margin-bottom: 16px;
+  }
+
+  .zz-welcome-title {
+    font-size: 17px;
+  }
+
+  .zz-welcome-storage {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 8px;
+    margin-bottom: 16px;
+    padding: 12px;
+  }
+
+  .zz-welcome-change-btn {
+    align-self: flex-start;
+    margin-left: -6px;
+    padding: 0 6px;
+  }
+
+  .zz-welcome-actions {
+    grid-template-columns: 1fr;
+  }
+}
+
+@supports not (container-type: inline-size) {
+  @media (max-width: 600px) {
+    .zz-welcome-container {
+      padding-top: 14px;
+    }
+
+    .zz-welcome-card {
+      border-radius: 10px;
+      padding: 18px 14px 16px;
+    }
+
+    .zz-welcome-head {
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+
+    .zz-welcome-title {
+      font-size: 17px;
+    }
+
+    .zz-welcome-storage {
+      align-items: stretch;
+      flex-direction: column;
+      gap: 8px;
+      margin-bottom: 16px;
+      padding: 12px;
+    }
+
+    .zz-welcome-change-btn {
+      align-self: flex-start;
+      margin-left: -6px;
+      padding: 0 6px;
+    }
+
+    .zz-welcome-actions {
+      grid-template-columns: 1fr;
+    }
+  }
+}
+
+/* ===== 欢迎起步卡结束 ===== */
 
 /* ===== Container Query 响应式断点（宽屏 / 分屏 / 窄屏） ===== */
 

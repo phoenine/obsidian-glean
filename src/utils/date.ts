@@ -8,7 +8,7 @@ export function todaySlash(): string {
   return `${now.getFullYear()}/${pad(now.getMonth() + 1)}/${pad(now.getDate())}`;
 }
 
-/** `YYYY-MM-DD-HH-mm-ss`, used in excerpt filenames (文章摘要_...). */
+/** `YYYY-MM-DD-HH-mm-ss`, used in excerpt filenames (摘抄_...). */
 export function timestampForFilename(date = new Date()): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}-${pad(date.getHours())}-${pad(date.getMinutes())}-${pad(date.getSeconds())}`;
 }

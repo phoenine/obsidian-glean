@@ -45,11 +45,14 @@ export const DEFAULT_SETTINGS: ZhaiZhaiSettings = {
   defaultStatus: "在读",
   bookCardsMode: "embed",
   includeDataviewSection: true,
-  wrapNameInBookBrackets: true,
+  wrapNameInBookBrackets: false,
   /** 历史兼容隐藏字段：设置页不再展示；缺键/空值仍回退基线默认值以兼容旧 data.json。 */
   homeFile: "Database/藏书阁.base",
   aiModel: { ...DEFAULT_AI_CONFIG }
 };
+
+/** 设置页可定位的目录输入框字段。 */
+export type FolderFocusField = "booksFolder" | "excerptsFolder";
 
 /** 把未知的已保存设置归一化为完整设置对象。 */
 export function normalizeSettings(saved: unknown): ZhaiZhaiSettings {
@@ -267,6 +270,23 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
     super.hide();
   }
 
+  /** 打开设置页后聚焦并选中指定目录输入框（供欢迎卡「更改目录」直达）。 */
+  focusFolderInput(field: FolderFocusField): boolean {
+    const selector = field === "booksFolder" ? ".zz-books-folder-input" : ".zz-excerpts-folder-input";
+    const container = this.containerEl as unknown as {
+      querySelector?: (query: string) => HTMLElement | null;
+    };
+    if (!container || typeof container.querySelector !== "function") return false;
+    const input = container.querySelector(selector) as HTMLInputElement | null;
+    if (!input) return false;
+    if (typeof input.scrollIntoView === "function") {
+      input.scrollIntoView({ block: "center", behavior: "smooth" });
+    }
+    input.focus();
+    if (typeof input.select === "function") input.select();
+    return true;
+  }
+
   private cleanupSettingsUi(): void {
     this.detachGlobalListeners();
     if (this.hintTimer !== null) {
@@ -306,7 +326,7 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
 
     const booksSetting = new Setting(containerEl)
       .setName("书籍目录")
-      .setDesc("新建书籍笔记存放的文件夹")
+      .setDesc("新建书籍笔记存放的文件夹，不存在时将自动创建")
       .addText((text) => {
         text.inputEl.addClass("zz-folder-input", "zz-books-folder-input");
         text
@@ -331,11 +351,11 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
 
     const excerptsSetting = new Setting(containerEl)
       .setName("摘抄目录")
-      .setDesc("保存摘抄笔记存放的文件夹")
+      .setDesc("保存摘抄笔记存放的文件夹，不存在时将自动创建")
       .addText((text) => {
         text.inputEl.addClass("zz-folder-input", "zz-excerpts-folder-input");
         text
-          .setPlaceholder("例如：读书卡片")
+          .setPlaceholder("例如：Excerpts")
           .setValue(this.plugin.settings.excerptsFolder)
           .onChange(async (value) => {
             const result = validateFolderPath(value);

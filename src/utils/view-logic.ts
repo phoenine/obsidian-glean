@@ -37,6 +37,18 @@ export function activeTopTab(mode: ZhaiZhaiViewMode, excerptReturnTo: ExcerptRet
   return "books";
 }
 
+/**
+ * 欢迎起步卡显示判定：仅全库既无书籍也无摘抄且未处于搜索/筛选状态时显示。
+ * 有筛选条件时继续走既有「没有匹配的书籍 + 重置筛选」空态。
+ */
+export function shouldShowWelcomeCard(
+  booksCount: number,
+  excerptsCount: number,
+  hasBookFilter: boolean
+): boolean {
+  return booksCount === 0 && excerptsCount === 0 && !hasBookFilter;
+}
+
 /** 书架搜索 + 阅读状态筛选。 */
 export function filterBooks(books: Book[], query: string, statusFilter: string): Book[] {
   const q = query.trim().toLowerCase();

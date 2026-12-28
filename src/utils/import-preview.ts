@@ -23,6 +23,7 @@ import {
   type ImportState,
   type MatchBook
 } from "./import-types";
+import { DEFAULT_EXCERPT_FILE_PREFIX } from "../constants";
 import {
   canRememberSkipBook,
   countPendingBooks,
@@ -550,7 +551,7 @@ function normalizeFolderPath(folder: string): string {
 }
 
 /**
- * 规划导入卡片落盘路径：`文章摘要_YYYY-MM-DD-HH-mm-ss.md`，
+ * 规划导入卡片落盘路径：`摘抄_YYYY-MM-DD-HH-mm-ss.md`，
  * 同秒冲突（含已有文件与本次队列前序条目）追加 `-1`、`-2` 后缀，绝不跳过。
  */
 export function planImportFileNames(
@@ -564,7 +565,7 @@ export function planImportFileNames(
   const planned: Record<string, string> = {};
   for (const item of items) {
     const stamp = item.filenameStamp || formatFilenameTimestampLocal(item.sourceDate);
-    const base = `文章摘要_${stamp}`;
+    const base = `${DEFAULT_EXCERPT_FILE_PREFIX}_${stamp}`;
     const prefix = folder ? `${folder}/` : "";
     let candidate = `${prefix}${base}.md`;
     let suffix = 1;

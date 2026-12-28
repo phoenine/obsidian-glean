@@ -1,5 +1,5 @@
 import { App, TFile, normalizePath } from "obsidian";
-import { DEFAULT_EXCERPTS_FOLDER } from "../constants";
+import { DEFAULT_EXCERPT_FILE_PREFIX, DEFAULT_EXCERPTS_FOLDER } from "../constants";
 import { BookService } from "./book-service";
 import type { Book, Excerpt, ExcerptEditSnapshot, ExcerptFieldUpdates, ExcerptInput, ZhaiZhaiSettings } from "../types";
 import { timestampForFilename, todaySlash } from "../utils/date";
@@ -25,7 +25,7 @@ import {
 } from "../utils/thinking-card";
 import { parseCoachReview, replaceCoachReview, type CoachReview } from "../utils/coach-review";
 
-/** 摘抄卡片的读写：扫描 读书卡片/、新建卡片。 */
+/** 摘抄卡片的读写：扫描配置的摘抄目录、新建卡片。 */
 export class ExcerptService {
   private books: BookService;
 
@@ -256,9 +256,9 @@ export class ExcerptService {
     await this.app.fileManager.trashFile(current);
   }
 
-  /** 生成唯一的摘抄文件名：文章摘要_YYYY-MM-DD-HH-mm-ss.md（同秒冲突追加 -1 后缀）。 */
+  /** 生成唯一的摘抄文件名：摘抄_YYYY-MM-DD-HH-mm-ss.md（同秒冲突追加 -1 后缀）。 */
   private uniquePath(folderPath: string, stamp: string = timestampForFilename()): string {
-    const base = `文章摘要_${stamp}`;
+    const base = `${DEFAULT_EXCERPT_FILE_PREFIX}_${stamp}`;
     let candidate = `${folderPath}/${base}.md`;
     let suffix = 1;
     while (this.app.vault.getAbstractFileByPath(candidate) instanceof TFile) {

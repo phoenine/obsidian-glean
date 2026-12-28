@@ -530,7 +530,7 @@ console.log("createBook 三种模式与旧笔记正文零改写");
     "dataviewjs 模式保持旧模板（含摘抄目录替换，不含新块）",
     dataviewjs.content.includes("## 读书卡片")
       && dataviewjs.content.includes("```dataviewjs")
-      && dataviewjs.content.includes('dv.pages(\'"读书卡片"\')')
+      && dataviewjs.content.includes('dv.pages(\'"Excerpts"\')')
       && !dataviewjs.content.includes("zhaizhai-book")
       && !dataviewjs.content.includes("{{EXCERPTS_FOLDER}}"),
     dataviewjs.content.slice(-200)
@@ -1249,7 +1249,7 @@ interface ProcessorEnv {
 
 function createProcessorEnv(overrides: Record<string, unknown> = {}): ProcessorEnv {
   const app = new App({ ...BASE_FILES });
-  const settings = normalizeSettings(overrides);
+  const settings = normalizeSettings({ excerptsFolder: "读书卡片", ...overrides });
   const books = new BookService(app as never, () => settings);
   const excerpts = new ExcerptService(app as never, () => settings, books);
   const calls = {

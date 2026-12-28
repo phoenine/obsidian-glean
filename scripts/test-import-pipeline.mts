@@ -237,14 +237,14 @@ console.log("Kindle 端到端：导入 / 重试 / 本地编辑 / 删除不复活
   });
   check("确认门闩：有新卡时允许导入并使用「确认并开始导入（N 条）」文案", importGate.allowed && importGate.action === "import" && importGate.label === "确认并开始导入（3 条）");
   const plannedNewPaths = Object.values(preview2.plannedPaths);
-  check("预览预计同秒冲突 -1 后缀", plannedNewPaths.some((p) => p.endsWith("文章摘要_2024-01-03-11-00-00.md")) && plannedNewPaths.some((p) => p.endsWith("文章摘要_2024-01-03-11-00-00-1.md")), plannedNewPaths.join(", "));
+  check("预览预计同秒冲突 -1 后缀", plannedNewPaths.some((p) => p.endsWith("摘抄_2024-01-03-11-00-00.md")) && plannedNewPaths.some((p) => p.endsWith("摘抄_2024-01-03-11-00-00-1.md")), plannedNewPaths.join(", "));
 
   // 模拟第二条新卡写入失败一次（文件被占用）
   const vaultAny = env.app.vault as unknown as {
     create(path: string, content: string): Promise<TFile>;
   };
   const originalCreate = vaultAny.create.bind(env.app.vault);
-  let failPath: string | null = "读书卡片/文章摘要_2024-01-03-11-00-00-1.md";
+  let failPath: string | null = "读书卡片/摘抄_2024-01-03-11-00-00-1.md";
   vaultAny.create = async (filePath: string, content: string) => {
     if (failPath && filePath === failPath) {
       failPath = null;
@@ -262,7 +262,7 @@ console.log("Kindle 端到端：导入 / 重试 / 本地编辑 / 删除不复活
   check("批量执行进度回调含 total=3 与完成计数", progressEvents.some((event) => event.total === 3) && progressEvents.some((event) => event.done >= 1));
   eq("首次导入：新建 2 条、失败 1 条", [result1.createdCount, result1.failedItems.length], [2, 1]);
   eq("首次导入：新建书籍 1 本、跳过书签 1 条", [result1.createdBooksCount, result1.skippedInvalid], [1, 1]);
-  check("失败条目记录文件名与可读错误", result1.failedItems[0].fileHint.endsWith("文章摘要_2024-01-03-11-00-00-1.md") && result1.failedItems[0].error.includes("EBUSY"));
+  check("失败条目记录文件名与可读错误", result1.failedItems[0].fileHint.endsWith("摘抄_2024-01-03-11-00-00-1.md") && result1.failedItems[0].error.includes("EBUSY"));
   eq("失败项所属分书目行标记 failed", result1.perBook.find((row) => row.title === "全新书籍")?.failed, 1);
   check("首次导入后书籍与卡片写入", bookList(env).some((book) => book.name === "全新书籍") && countFiles(env, "读书卡片/") === 3);
   check("批处理只落 1 本新书（未重复建书）", bookList(env).filter((book) => book.name === "全新书籍").length === 1);
@@ -286,7 +286,7 @@ console.log("Kindle 端到端：导入 / 重试 / 本地编辑 / 删除不复活
   check("导入卡片 created 使用来源本地时间", cardContent.includes("created: 2024/01/02"));
   check("导入卡片 chapter/page/tags/mood 留空", cardContent.includes("chapter:\n") && cardContent.includes("page:\n") && cardContent.includes("tags:\n") && cardContent.includes("mood:\n"));
   check("导入卡片默认不预写思考卡片空骨架", !cardContent.includes("## 思考卡片") && !cardContent.includes("> [!note] Topic"), cardContent);
-  check("导入卡片文件名使用来源时间本地时区", importedCard.path === "读书卡片/文章摘要_2024-01-02-10-00-00.md", importedCard.path);
+  check("导入卡片文件名使用来源时间本地时区", importedCard.path === "读书卡片/摘抄_2024-01-02-10-00-00.md", importedCard.path);
 
   // 重试失败项：复用已建新书，不重复建书
   const booksBeforeRetry = bookList(env).length;
@@ -294,7 +294,7 @@ console.log("Kindle 端到端：导入 / 重试 / 本地编辑 / 删除不复活
   eq("重试后失败项清零、新增 3 条", [result2.failedItems.length, result2.createdCount], [0, 3]);
   eq("重试后书籍数量不变（不重复建书）", bookList(env).length, booksBeforeRetry);
   eq("重试后分书目行 failed 归零", result2.perBook.find((row) => row.title === "全新书籍")?.failed, 0);
-  check("重试补建同秒 -1 后缀卡片", Boolean(env.app.vault.getAbstractFileByPath("读书卡片/文章摘要_2024-01-03-11-00-00-1.md")));
+  check("重试补建同秒 -1 后缀卡片", Boolean(env.app.vault.getAbstractFileByPath("读书卡片/摘抄_2024-01-03-11-00-00-1.md")));
   check("重试后账本 mapping 记忆 sourceBookId → book_key", env.service.getLedgerState().bookMappings.some((mapping) => mapping.sourceBookId === newGroup.sourceBookId && mapping.bookKey === newBook.bookKey));
   check("账本 active 记录 3 条并含来源元数据", Object.keys(env.service.getLedgerState().items).length === 3 && env.service.getLedgerState().items[importedCard.sourceId ?? ""] === undefined);
   const storedLedger = env.app.vault.adapter.files.get(ledgerFilePath());
@@ -1263,8 +1263,8 @@ if (!sqliteAvailable) {
     check("Apple 卡片 quote/insight 写入（note 进 insight）", u1Content.includes("quote: Apple 第一条划线") && u1Content.includes("insight: Apple 笔记"));
     check("Apple 卡片 chapter/page 留空且无 CFI 字段", u1Content.includes("chapter:\n") && u1Content.includes("page:\n") && !u1Content.includes("epubcfi"));
     check("Apple 卡片 created 使用 Cocoa 时间本地时区", u1Content.includes(`created: ${formatAppleCreated(date1Iso)}`));
-    const u1Name = `文章摘要_${formatFilenameTimestampLocal(new Date(date1Iso))}.md`;
-    const u2Name = `文章摘要_${formatFilenameTimestampLocal(new Date(date1Iso))}-1.md`;
+    const u1Name = `摘抄_${formatFilenameTimestampLocal(new Date(date1Iso))}.md`;
+    const u2Name = `摘抄_${formatFilenameTimestampLocal(new Date(date1Iso))}-1.md`;
     check("Apple 同秒时间冲突生成 -1 后缀且不跳过", Boolean(env.app.vault.getAbstractFileByPath(`读书卡片/${u1Name}`)) && Boolean(env.app.vault.getAbstractFileByPath(`读书卡片/${u2Name}`)), `${u1Name} / ${u2Name}`);
     const fallbackCard = excerptList(env).find((excerpt) => excerpt.quote === "回退文本");
     check("Apple representativeText 回退写入 quote", Boolean(fallbackCard));
@@ -1374,8 +1374,8 @@ console.log("ExcerptService 导入建卡：设置复用 / 同秒后缀 / 不覆�
     created: sourceDate
   });
   eq("同秒创建自动追加 -1 后缀", [first.path, second.path], [
-    "读书卡片/文章摘要_2024-07-08-12-00-00.md",
-    "读书卡片/文章摘要_2024-07-08-12-00-00-1.md"
+    "读书卡片/摘抄_2024-07-08-12-00-00.md",
+    "读书卡片/摘抄_2024-07-08-12-00-00-1.md"
   ]);
   const content = env.app.vault.contents.get(first.path) ?? "";
   check("导入摘抄默认不写思考卡片空骨架", !content.includes("## 思考卡片") && !content.includes("> [!note] Topic"), content);
@@ -1387,7 +1387,7 @@ console.log("ExcerptService 导入建卡：设置复用 / 同秒后缀 / 不覆�
     insight: "",
     created: sourceDate
   });
-  eq("第三个同秒文件追加 -2 后缀", third.path, "读书卡片/文章摘要_2024-07-08-12-00-00-2.md");
+  eq("第三个同秒文件追加 -2 后缀", third.path, "读书卡片/摘抄_2024-07-08-12-00-00-2.md");
 }
 
 /* =====================================================================

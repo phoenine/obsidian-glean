@@ -192,8 +192,8 @@ console.log("四分区白话重构与静态结构");
   );
 
   const expectedItems: Array<[string, string]> = [
-    ["书籍目录", "新建书籍笔记存放的文件夹"],
-    ["摘抄目录", "保存摘抄笔记存放的文件夹"],
+    ["书籍目录", "新建书籍笔记存放的文件夹，不存在时将自动创建"],
+    ["摘抄目录", "保存摘抄笔记存放的文件夹，不存在时将自动创建"],
     ["默认状态", "新建书籍时的默认阅读状态"],
     ["心情选项", "自定义摘抄可选的心情与颜色，点击色值可打开色板快速调整"],
     ["AI 服务商", "用于摘抄推荐类比与思考点评的 AI 服务，选「关闭」可停用"],
@@ -272,12 +272,13 @@ console.log("四分区白话重构与静态结构");
   const bookCardsSelect = details.querySelector(".zz-book-cards-select");
   const dataviewHint = details.querySelector(".zz-book-cards-hint");
   check(
-    "折叠区内仍为两项兼容设置（卡片墙三态下拉 + 书名号开关默认开启）",
+    "折叠区内仍为两项兼容设置（卡片墙三态下拉 + 书名号开关默认关闭）",
     advancedItems.length === 2
       && bookCardsSetting?.querySelector(".setting-item-name")?.textContent === "新建书籍附带摘抄卡片墙"
       && bracketsSetting?.querySelector(".setting-item-name")?.textContent === "书名自动加书名号《》"
       && Boolean(bookCardsSelect)
-      && bracketsSetting?.querySelector(".checkbox-container")?.classList.contains("is-enabled") === true
+      && bracketsSetting?.querySelector(".checkbox-container")?.classList.contains("is-enabled") === false
+      && plugin.settings.wrapNameInBookBrackets === false
       && details.querySelectorAll(".zz-toggle-setting").length === 1,
     advancedItems.map((row) => row.textContent).join(" | ")
   );
@@ -333,8 +334,8 @@ console.log("四分区白话重构与静态结构");
   secondToggle?.click();
   check(
     "切换「书名自动加书名号《》」立即更新设置并持久化",
-    plugin.settings.wrapNameInBookBrackets === false
-      && !secondToggle?.classList.contains("is-enabled")
+    plugin.settings.wrapNameInBookBrackets === true
+      && secondToggle?.classList.contains("is-enabled")
       && saves() === savesBeforeToggles + 4
   );
 
@@ -343,12 +344,18 @@ console.log("四分区白话重构与静态结构");
 
 console.log("目录 / 默认状态 / AI 教练与 API Key 显隐");
 {
-  const { tab, plugin, container, saves } = setup({
+  const { tab, plugin, container, doc, saves } = setup({
     aiModel: makeAiConfig({ apiKey: "sk-initial" })
   });
   const booksInput = container.querySelector(".zz-books-folder-input");
   const excerptsInput = container.querySelector(".zz-excerpts-folder-input");
-  check("目录输入存在并回显当前设置", booksInput?.value === "Books" && excerptsInput?.value === "读书卡片");
+  check("目录输入存在并回显当前设置", booksInput?.value === "Books" && excerptsInput?.value === "Excerpts");
+
+  const focusBooks = tab.focusFolderInput("booksFolder");
+  check(
+    "focusFolderInput 可聚焦并选中指定目录输入框",
+    focusBooks === true && doc.activeElement === booksInput && booksInput?.selectionStart === 0 && booksInput?.selectionEnd === booksInput?.value.length
+  );
 
   const savesBeforeInvalid = saves();
   setInputValue(booksInput, "/absolute/path");

@@ -175,6 +175,7 @@ export class MockElement extends MockEventTarget {
   href = "";
   offsetWidth = 0;
   offsetHeight = 0;
+  dataset: Record<string, string> = {};
   private ownText = "";
   private classes = new Set<string>();
 
@@ -460,6 +461,12 @@ export class MockElement extends MockEventTarget {
 
   getBoundingClientRect(): { left: number; top: number; right: number; bottom: number; width: number; height: number; x: number; y: number } {
     return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0, x: 0, y: 0 };
+  }
+
+  scrollIntoView(): void {}
+
+  animate(): { cancel(): void } {
+    return { cancel: () => undefined };
   }
 
   removeChildAt(index: number): void {

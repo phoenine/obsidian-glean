@@ -1457,7 +1457,7 @@ const preview = buildImportPreview({
   ledger: previewLedger,
   books: navalBooks,
   existingExcerpts,
-  existingPaths: [`读书卡片/文章摘要_${stamp}.md`],
+  existingPaths: [`读书卡片/摘抄_${stamp}.md`],
   excerptsFolder: "读书卡片"
 });
 const byId = new Map(preview.classified.map((entry) => [entry.item.sourceId, entry]));
@@ -1507,19 +1507,19 @@ eq("5 桶 summary：已导入跳过", preview.summary.importedCount, 2);
 eq("5 桶 summary：已删除忽略", preview.summary.ignoredCount, 1);
 eq("5 桶 summary：异常/非范围跳过（2 原始跳过 + 2 条目跳过）", preview.summary.skippedCount, 4);
 eq("5 桶 summary：待确认书目", preview.summary.pendingBooks, 0);
-eq("预计新增文件路径同秒冲突加 -1 后缀", preview.plannedPaths["s-new"], `读书卡片/文章摘要_${stamp}-1.md`);
+eq("预计新增文件路径同秒冲突加 -1 后缀", preview.plannedPaths["s-new"], `读书卡片/摘抄_${stamp}-1.md`);
 
-const planned = planImportFileNames(previewItems, [`读书卡片/文章摘要_${stamp}.md`], "读书卡片");
+const planned = planImportFileNames(previewItems, [`读书卡片/摘抄_${stamp}.md`], "读书卡片");
 eq("文件名同秒冲突依次 -1/-2/-3", [planned["s-base"], planned["s-active"], planned["s-ignored"], planned["s-new"]], [
-  `读书卡片/文章摘要_${stamp}-1.md`,
-  `读书卡片/文章摘要_${stamp}-2.md`,
-  `读书卡片/文章摘要_${stamp}-3.md`,
-  `读书卡片/文章摘要_${stamp}-4.md`
+  `读书卡片/摘抄_${stamp}-1.md`,
+  `读书卡片/摘抄_${stamp}-2.md`,
+  `读书卡片/摘抄_${stamp}-3.md`,
+  `读书卡片/摘抄_${stamp}-4.md`
 ]);
 const plannedFresh = planImportFileNames(previewItems.slice(0, 2), [], "读书卡片");
-eq("无冲突时首条无后缀、同秒第二条 -1", [plannedFresh["s-base"], plannedFresh["s-active"]], [`读书卡片/文章摘要_${stamp}.md`, `读书卡片/文章摘要_${stamp}-1.md`]);
+eq("无冲突时首条无后缀、同秒第二条 -1", [plannedFresh["s-base"], plannedFresh["s-active"]], [`读书卡片/摘抄_${stamp}.md`, `读书卡片/摘抄_${stamp}-1.md`]);
 const differentTimeItems = [makeParsedItem("t1", "q1", "书", "kindle:book:t", "2021-12-19-21-14-05"), makeParsedItem("t2", "q2", "书", "kindle:book:t", "2021-12-20-21-14-05")];
-eq("不同来源时间使用各自时间戳", Object.values(planImportFileNames(differentTimeItems, [], "读书卡片")), ["读书卡片/文章摘要_2021-12-19-21-14-05.md", "读书卡片/文章摘要_2021-12-20-21-14-05.md"]);
+eq("不同来源时间使用各自时间戳", Object.values(planImportFileNames(differentTimeItems, [], "读书卡片")), ["读书卡片/摘抄_2021-12-19-21-14-05.md", "读书卡片/摘抄_2021-12-20-21-14-05.md"]);
 check("文件时间戳本地格式", formatFilenameTimestampLocal(new Date(2026, 0, 2, 3, 4, 5)) === "2026-01-02-03-04-05");
 
 /* =====================================================================

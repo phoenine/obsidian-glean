@@ -4,7 +4,7 @@ import { BookService } from "./services/book-service";
 import { ImportService } from "./services/import-service";
 import { openBookCardMigrationFlow } from "./services/book-card-migration-service";
 import { ThinkingAi } from "./services/ai/thinking-ai";
-import { ZhaiZhaiSettingTab, normalizeSettings } from "./settings";
+import { ZhaiZhaiSettingTab, normalizeSettings, type FolderFocusField } from "./settings";
 import { ZHAIZHAI_VIEW_TYPE, type Book, type ZhaiZhaiSettings } from "./types";
 import { BookFormModal } from "./ui/book-form-modal";
 import { registerBookEmbedProcessor } from "./ui/book-embed-processor";
@@ -20,6 +20,7 @@ export default class ZhaiZhaiPlugin extends Plugin {
   thinkingAi: ThinkingAi;
   imports: ImportService;
   private unloaded = false;
+  private settingTab: ZhaiZhaiSettingTab | null = null;
   private moodThemeStyle: MoodThemeStyleController | null = null;
   private bookEmbedRefreshListeners = new Set<() => void>();
 
@@ -72,7 +73,8 @@ export default class ZhaiZhaiPlugin extends Plugin {
       callback: () => openBookCardMigrationFlow(this)
     });
 
-    this.addSettingTab(new ZhaiZhaiSettingTab(this.app, this));
+    this.settingTab = new ZhaiZhaiSettingTab(this.app, this);
+    this.addSettingTab(this.settingTab);
 
     this.registerEvent(this.app.vault.on("create", (file) => this.refreshViews(file.path)));
     this.registerEvent(this.app.vault.on("modify", (file) => {
@@ -106,6 +108,7 @@ export default class ZhaiZhaiPlugin extends Plugin {
 
   onunload(): void {
     this.unloaded = true;
+    this.settingTab = null;
     this.bookEmbedRefreshListeners.clear();
     this.moodThemeStyle?.remove();
     this.moodThemeStyle = null;
@@ -188,6 +191,44 @@ export default class ZhaiZhaiPlugin extends Plugin {
   openNewExcerptForBook(book: Book): void {
     if (!book) return;
     new ExcerptFormModal(this, book).open();
+  }
+
+  /**
+   * 打开拾墨插件设置页（欢迎卡「更改目录」与顶栏设置图标共用）。
+   * 通过 Obsidian 设置页 API 定位到本插件 tab；失败时以 Notice 降级提示。
+   */
+  async openSettings(focusField?: FolderFocusField): Promise<void> {
+    const setting = (this.app as unknown as {
+      setting?: { open?: () => void; openTabById?: (id: string) => unknown };
+    }).setting;
+    try {
+      if (setting && typeof setting.open === "function" && typeof setting.openTabById === "function") {
+        setting.open();
+        setting.openTabById(this.manifest.id);
+        if (focusField) this.scheduleSettingsFocus(focusField);
+        return;
+      }
+    } catch (error) {
+      console.error("拾墨打开设置页失败", error);
+    }
+    new Notice("无法打开拾墨设置，请在 Obsidian 设置 → 第三方插件 → 拾墨 中查看。");
+  }
+
+  private scheduleSettingsFocus(focusField: FolderFocusField): void {
+    const tab = this.settingTab;
+    if (!tab) return;
+    let attempts = 0;
+    const attempt = (): void => {
+      attempts += 1;
+      if (tab.focusFolderInput(focusField)) return;
+      if (attempts >= 4) return;
+      if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+        window.requestAnimationFrame(attempt);
+      } else if (typeof setTimeout === "function") {
+        setTimeout(attempt, 0);
+      }
+    };
+    attempt();
   }
 
   /** 已挂载的卡片块订阅设置保存刷新；返回取消订阅函数。 */

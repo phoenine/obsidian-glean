@@ -43,7 +43,7 @@ export interface BookInput {
   bookKey: string;
 }
 
-/** 摘抄卡片（读书卡片/文章摘要_*.md），字段与现有格式对齐。 */
+/** 摘抄卡片（默认 Excerpts/摘抄_*.md，兼容旧目录与文章摘要_*.md），字段与现有格式对齐。 */
 export interface Excerpt {
   file: TFile;
   path: string;
@@ -97,7 +97,7 @@ export interface ExcerptEditSnapshot {
 export interface ZhaiZhaiSettings {
   /** 书籍笔记所在目录（默认 Books）。 */
   booksFolder: string;
-  /** 摘抄卡片所在目录（默认 读书卡片）。 */
+  /** 摘抄卡片所在目录（默认 Excerpts）。 */
   excerptsFolder: string;
   /** 心情选项名称（保持定稿顺序存储；设置页可增删改名）。 */
   moods: string[];

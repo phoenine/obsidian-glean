@@ -175,7 +175,7 @@ const excerptFile = await excerpts.createExcerpt({
   tags: ["觉醒", "行动"],
   mood: "成长"
 });
-check("摘抄文件已创建", excerptFile instanceof TFile && excerptFile.path.startsWith("读书卡片/文章摘要_"), excerptFile?.path);
+check("摘抄文件已创建", excerptFile instanceof TFile && excerptFile.path.startsWith("读书卡片/摘抄_"), excerptFile?.path);
 const excerptContent = await app.vault.read(excerptFile);
 includes(excerptContent, "quote: 真正的觉醒是一种发自内心的渴望。", "摘抄 frontmatter");
 includes(excerptContent, "book: \"[[《认知觉醒》]]\"", "书签 wikilink");
@@ -1780,7 +1780,7 @@ const autoExcerpt = await emptyExcerpts.createExcerpt({
 });
 check(
   "空 Vault 新建摘抄自动创建 读书卡片/ 目录",
-  autoExcerpt.path.startsWith("读书卡片/文章摘要_")
+  autoExcerpt.path.startsWith("读书卡片/摘抄_")
     && emptyApp.vault.getAbstractFileByPath("读书卡片") instanceof TFolder,
   autoExcerpt.path
 );
@@ -1875,7 +1875,7 @@ const normalizedBadSettings = normalizeSettings({
 check(
   "normalizeSettings 对空/非法目录回退默认目录",
   normalizedBadSettings.booksFolder === "Books"
-    && normalizedBadSettings.excerptsFolder === "读书卡片",
+    && normalizedBadSettings.excerptsFolder === "Excerpts",
   JSON.stringify({ booksFolder: normalizedBadSettings.booksFolder, excerptsFolder: normalizedBadSettings.excerptsFolder })
 );
 const badFolderApp = new App({});
@@ -1913,7 +1913,7 @@ const fallbackExcerpt = await fallbackExcerpts.createExcerpt({
 check(
   "空/非法目录设置不会写入 Vault 根目录",
   fallbackBook?.path === "Books/《回退目录书》.md"
-    && fallbackExcerpt.path.startsWith("读书卡片/")
+    && fallbackExcerpt.path.startsWith("Excerpts/摘抄_")
     && !badFolderApp.vault.getFiles().some((file) => !file.path.includes("/")),
   `${fallbackBook?.path} / ${fallbackExcerpt.path}`
 );

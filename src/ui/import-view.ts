@@ -6,6 +6,7 @@
  */
 import { Notice, setIcon } from "obsidian";
 import type ZhaiZhaiPlugin from "../main";
+import { DEFAULT_EXCERPT_FILE_PREFIX, DEFAULT_EXCERPTS_FOLDER } from "../constants";
 import { ImportConfirmModal } from "./import-confirm-modal";
 import type { TauriViewAccessStatus } from "../services/tauriview-reader";
 import {
@@ -200,6 +201,14 @@ export class ImportWorkspace {
 
   private requestRender(): void {
     this.host.requestRender();
+  }
+
+  private excerptsFolderLabel(): string {
+    const raw = this.host.plugin?.settings?.excerptsFolder;
+    const folder = typeof raw === "string" && raw.trim()
+      ? raw.trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, "")
+      : DEFAULT_EXCERPTS_FOLDER;
+    return `${folder}/`;
   }
 
   private applyProgress(progress: ImportExecutionProgress): void {
@@ -2660,7 +2669,7 @@ export class ImportWorkspace {
           : "EPUB · 页码留空"
     });
     const planned = this.state.plannedPaths[item.sourceId];
-    const fileName = planned ? planned.split("/").pop() : `文章摘要_${item.filenameStamp}.md`;
+    const fileName = planned ? planned.split("/").pop() : `${DEFAULT_EXCERPT_FILE_PREFIX}_${item.filenameStamp}.md`;
     meta.createSpan({ cls: "zz-imp-ex-file", text: `${item.createdText} · ${fileName}` });
   }
 
@@ -2935,7 +2944,7 @@ export class ImportWorkspace {
     this.state.execProgress = {
       done: 0,
       total: gate.newItemCount + gate.mergeItemCount,
-      currentLabel: gate.action === "ledger-only" ? "正在写入账本确认结果…" : "准备写入 读书卡片/ …",
+      currentLabel: gate.action === "ledger-only" ? "正在写入账本确认结果…" : `准备写入 ${this.excerptsFolderLabel()} …`,
       recentLogs: []
     };
     this.lastProgressRenderAt = 0;
@@ -3041,7 +3050,7 @@ export class ImportWorkspace {
     const head = card.createDiv({ cls: "zz-imp-progress-head" });
     const headText = head.createDiv();
     headText.createEl("h2", { text: isRetry ? "正在重试失败项…" : "正在批量写入摘抄卡片…" });
-    headText.createDiv({ cls: "zz-imp-progress-sub", text: progress.currentLabel || "准备写入 读书卡片/ …" });
+    headText.createDiv({ cls: "zz-imp-progress-sub", text: progress.currentLabel || `准备写入 ${this.excerptsFolderLabel()} …` });
     head.createDiv({ cls: "zz-imp-progress-count", text: `${progress.done} / ${progress.total}（${pct}%）` });
     const track = card.createDiv({ cls: "zz-imp-progress-track" });
     const fill = track.createDiv({ cls: "zz-imp-progress-fill" });
@@ -3050,7 +3059,7 @@ export class ImportWorkspace {
     const logBox = card.createDiv({ cls: "zz-imp-progress-logs" });
     const logs = progress.recentLogs.length > 0
       ? progress.recentLogs
-      : [{ ok: true, text: progress.currentLabel || "正在准备写入 读书卡片/ …" }];
+      : [{ ok: true, text: progress.currentLabel || `正在准备写入 ${this.excerptsFolderLabel()} …` }];
     for (const log of logs) {
       const row = logBox.createDiv({ cls: "zz-imp-progress-log-row" });
       const iconSpan = row.createSpan({ cls: log.ok ? "zz-imp-log-ok" : "zz-imp-log-warn" });

@@ -41,6 +41,7 @@ import {
   resolveExcerptMoodFilter,
   resolveLayoutTier,
   resolveViewedExcerptPath,
+  shouldShowWelcomeCard,
   WIDE_LAYOUT_MIN_WIDTH,
   type ExcerptDeletionPlan,
   type ExcerptReturnTo,
@@ -110,6 +111,7 @@ import { BookFormModal } from "./book-form-modal";
 import { DeleteExcerptModal } from "./delete-excerpt-modal";
 import { ExcerptFormModal } from "./excerpt-form-modal";
 import { ImportWorkspace, type ImportReturnMode, type ImportWorkspaceTab } from "./import-view";
+import { renderWelcomeCard } from "./welcome-card";
 
 /** 把心情浅/深色配色写入 CSS 自定义属性（值均为已校验 hex，不含任意用户输入拼接）。 */
 function applyMoodPalettePair(element: HTMLElement, palette: MoodPalettePair): void {
@@ -645,10 +647,23 @@ export class ZhaiZhaiView extends ItemView {
     importButton.title = "从 Kindle / Apple Books 导入高亮";
     importButton.setAttribute("aria-label", "从 Kindle / Apple Books 导入高亮");
     if (this.mode === "import") importButton.addClass("is-active");
-    iconTextButton(actions, "新建书籍", "plus", () => new BookFormModal(this.plugin).open());
-    iconTextButton(actions, "新建摘抄", "plus", () => {
-      this.openNewExcerptModal();
-    }, { primary: true });
+    if (books.length === 0) {
+      iconTextButton(actions, "新建书籍", "plus", () => new BookFormModal(this.plugin).open(), {
+        primary: true,
+        className: "zz-topbar-new-book"
+      });
+    } else {
+      iconTextButton(actions, "新建书籍", "plus", () => new BookFormModal(this.plugin).open(), {
+        className: "zz-topbar-new-book"
+      });
+      iconTextButton(actions, "新建摘抄", "plus", () => {
+        this.openNewExcerptModal();
+      }, { primary: true, className: "zz-topbar-new-excerpt" });
+    }
+    const settingsButton = iconButton(actions, "打开拾墨设置", "settings", () => {
+      void this.plugin.openSettings();
+    });
+    settingsButton.addClass("zz-topbar-settings-btn");
   }
 
   private renderNavTab(
@@ -723,6 +738,20 @@ export class ZhaiZhaiView extends ItemView {
   private renderBookList(stage: HTMLElement): void {
     const books = this.plugin.books.listBooks();
     const excerpts = this.plugin.excerpts.listExcerpts();
+    const hasBookFilter = this.bookSearch.trim() !== "" || this.bookStatusFilter !== "all";
+    if (shouldShowWelcomeCard(books.length, excerpts.length, hasBookFilter)) {
+      const container = stage.createDiv({ cls: "zz-container zz-welcome-container" });
+      renderWelcomeCard(container, {
+        booksFolder: this.plugin.settings.booksFolder,
+        excerptsFolder: this.plugin.settings.excerptsFolder,
+        onImport: () => this.openImport("wizard"),
+        onNewBook: () => new BookFormModal(this.plugin).open(),
+        onOpenSettings: () => {
+          void this.plugin.openSettings("booksFolder");
+        }
+      });
+      return;
+    }
     const filtered = filterBooks(books, this.bookSearch, this.bookStatusFilter);
 
     const container = stage.createDiv({ cls: "zz-container" });
@@ -768,13 +797,12 @@ export class ZhaiZhaiView extends ItemView {
 
     if (filtered.length === 0) {
       const empty = panel.createDiv({ cls: "zz-empty-state" });
-      const hasFilter = this.bookSearch.trim() !== "" || this.bookStatusFilter !== "all";
       empty.createDiv({
-        text: hasFilter
+        text: hasBookFilter
           ? "没有匹配的书籍。"
           : "还没有书籍，点击右上角「新建书籍」开始记录。"
       });
-      if (hasFilter) {
+      if (hasBookFilter) {
         const reset = empty.createEl("button", { cls: "zz-btn zz-btn-sm", text: "重置筛选" });
         reset.addEventListener("click", () => {
           this.bookSearch = "";
@@ -3542,7 +3570,7 @@ export class ZhaiZhaiView extends ItemView {
     notePill.createSpan({ text: `统计截至 ${stats.todayKey}` });
     this.applyTooltip(
       notePill,
-      "全部指标均由 Books/ 与 读书卡片/ 的既有 frontmatter 及正文 callout 纯前端派生，不新增字段、不改原笔记格式。",
+      `全部指标均由 ${this.plugin.settings.booksFolder}/ 与 ${this.plugin.settings.excerptsFolder}/ 的既有 frontmatter 及正文 callout 纯前端派生，不新增字段、不改原笔记格式。`,
       "always"
     );
   }

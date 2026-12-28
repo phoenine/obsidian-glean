@@ -5,6 +5,7 @@
  * - 删除/重命名事件维护墓碑与路径；支持恢复导入、清除忽略记录、解除书目关联
  */
 import { App, Platform, TFile, normalizePath } from "obsidian";
+import { DEFAULT_EXCERPT_FILE_PREFIX } from "../constants";
 import type { BookService } from "./book-service";
 import type { ExcerptService } from "./excerpt-service";
 import {
@@ -1315,14 +1316,14 @@ export class ImportService {
             rememberSkip: false,
             newBookDraft: { name: "", author: "", source: sourceTagFor(item.source), status: settings.defaultStatus }
           },
-          fileHint: `${excerptsFolder}/文章摘要_${item.filenameStamp}.md`,
+          fileHint: `${excerptsFolder}/${DEFAULT_EXCERPT_FILE_PREFIX}_${item.filenameStamp}.md`,
           error: "未找到对应书目分组"
         });
         cursor += 1;
         continue;
       }
       const row = input.perBook.find((entry) => entry.sourceBookId === item.sourceBookId);
-      const pendingLabel = `正在写入《${row?.title ?? group?.sourceTitle ?? item.sourceBookTitle}》· 文章摘要_${item.filenameStamp}.md`;
+      const pendingLabel = `正在写入《${row?.title ?? group?.sourceTitle ?? item.sourceBookTitle}》· ${DEFAULT_EXCERPT_FILE_PREFIX}_${item.filenameStamp}.md`;
       emit(pendingLabel);
 
       let plannedPath = previewPaths[item.sourceId] ?? "";
@@ -1346,7 +1347,7 @@ export class ImportService {
           row.bookPath = target.path;
           row.title = target.name;
         }
-        plannedPath = plannedPath || this.excerpts.previewImportedExcerptPath(item.sourceDate) || `${excerptsFolder}/文章摘要_${item.filenameStamp}.md`;
+        plannedPath = plannedPath || this.excerpts.previewImportedExcerptPath(item.sourceDate) || `${excerptsFolder}/${DEFAULT_EXCERPT_FILE_PREFIX}_${item.filenameStamp}.md`;
         const file = await this.excerpts.createImportedExcerpt({
           bookKey: target.bookKey,
           bookBasename: target.basename,
@@ -1384,7 +1385,7 @@ export class ImportService {
         emit(`已写入《${target.name}》· ${file.path}`);
       } catch (error) {
         const message = errorMessage(error);
-        const fileHint = plannedPath || `${excerptsFolder}/文章摘要_${item.filenameStamp}.md`;
+        const fileHint = plannedPath || `${excerptsFolder}/${DEFAULT_EXCERPT_FILE_PREFIX}_${item.filenameStamp}.md`;
         failedItems.push({ item, group, fileHint, error: message });
         if (row) row.failed += 1;
         recentLogs.push({ ok: false, text: `写入失败：${message}` });

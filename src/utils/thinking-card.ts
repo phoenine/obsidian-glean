@@ -1,7 +1,7 @@
 /**
  * 思考卡片（摘抄正文中的六个 callout）的解析、序列化与替换。
  *
- * 格式与 Template/Flashcard.md 及现有「读书卡片/文章摘要_*.md」一致：
+ * 格式与 Template/Flashcard.md 及摘抄笔记（`摘抄_*.md`，兼容旧「文章摘要_*.md」）一致：
  *
  *   ## 思考卡片
  *
