@@ -28,6 +28,7 @@ import {
   type AppleBooksSqliteReader
 } from "./apple-books-reader";
 import { t } from "../i18n";
+import { IMPORT_STORAGE_TEXT } from "../utils/import-storage-text";
 
 export interface AppleAccessFs {
   readdir(dir: string): Promise<string[]>;
@@ -186,7 +187,7 @@ export function buildApplePermissionErrorResult(detail?: string, booksRunning = 
     }
   ];
   const result = buildAppleErrorResult({
-    fileName: t("import.appleAccess.source.autoOriginal"),
+    fileName: IMPORT_STORAGE_TEXT.appleAutoOriginalFileName,
     checks,
     validationError: t("import.appleAccess.permissionValidation")
   });
@@ -216,7 +217,7 @@ export function buildAppleMissingErrorResult(
     }
   ];
   const result = buildAppleErrorResult({
-    fileName: t("import.appleAccess.source.autoOriginal"),
+    fileName: IMPORT_STORAGE_TEXT.appleAutoOriginalFileName,
     checks,
     validationError: t("import.appleAccess.missingValidation")
   });
@@ -467,7 +468,7 @@ export async function readAppleBooksAutomatically(input: AutoReadAppleInput): Pr
       .map((entry) => `${entry.errorKind}: ${entry.message ?? ""}`)
       .join("；");
     const errorResult = buildAppleErrorResult({
-      fileName: t("import.appleAccess.source.autoOriginal"),
+      fileName: IMPORT_STORAGE_TEXT.appleAutoOriginalFileName,
       checks: [
         { status: "error", title: t("import.appleAccess.dirReadFailTitle"), desc: detail },
         {
@@ -550,7 +551,7 @@ export async function readAppleBooksAutomatically(input: AutoReadAppleInput): Pr
       }
     ];
     const result = buildAppleErrorResult({
-      fileName: t("import.appleAccess.source.autoOriginal"),
+      fileName: IMPORT_STORAGE_TEXT.appleAutoOriginalFileName,
       checks,
       validationError: t("import.appleAccess.autoReadValidation", {
         error: message,

@@ -8,6 +8,7 @@ import type { ImportParseResult } from "../utils/import-types";
 import { buildTauriViewErrorResult, parseTauriViewDataset } from "../utils/tauriview-import";
 import { loadNodeModule } from "./apple-books-reader";
 import { t } from "../i18n";
+import { formatTauriViewStorageManualFileName } from "../utils/import-storage-text";
 
 export interface TauriViewAccessFs {
   exists(targetPath: string): Promise<boolean>;
@@ -309,7 +310,7 @@ export async function readTauriViewSelectedFiles(
   const annCount = Object.keys(annotationFiles).length;
   return parseTauriViewDataset(
     {
-      fileName: t("import.tauriviewReader.manualFileName", { count: annCount }),
+      fileName: formatTauriViewStorageManualFileName(annCount),
       fileMeta: t("import.tauriviewReader.manualFileMeta", { files: files.length, count: annCount }),
       libraryJsonText,
       annotationFiles,

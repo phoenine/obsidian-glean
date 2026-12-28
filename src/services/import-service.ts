@@ -120,6 +120,7 @@ import {
   readBookKeyFromContent
 } from "../utils/book-key";
 import { t } from "../i18n";
+import { IMPORT_STORAGE_TEXT } from "../utils/import-storage-text";
 
 export interface ImportServiceOptions {
   pluginDir?: string;
@@ -351,7 +352,7 @@ export class ImportService {
   /** 读取用户选择的 Apple Books 副本文件（只读副本，不改原库）。 */
   async loadAppleSelection(files: readonly SelectedLocalFile[]): Promise<ImportParseResult> {
     await this.ensureInitialized();
-    const label = files.map((file) => file.name).filter(Boolean).slice(0, 3).join(" + ") || t("import.service.appleCopyLabel");
+    const label = files.map((file) => file.name).filter(Boolean).slice(0, 3).join(" + ") || IMPORT_STORAGE_TEXT.appleCopyFileName;
     if (!this.isAppleImportSupported()) {
       return buildAppleErrorResult({
         fileName: label,

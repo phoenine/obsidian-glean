@@ -30,6 +30,7 @@ import {
   summarizeQuote
 } from "./import-normalize";
 import { t } from "../i18n";
+import { IMPORT_STORAGE_TEXT, formatKindleStorageLocationLabel } from "./import-storage-text";
 
 export interface DecodedText {
   text: string;
@@ -411,7 +412,7 @@ export function parseKindleClippings(
       ? { title: "", author: "" }
       : parseKindleHeader(titleLine);
     const isUnknownMeta = !title.trim();
-    const rawTitle = isUnknownMeta ? t("import.kindle.unknownTitle") : title.trim();
+    const rawTitle = isUnknownMeta ? IMPORT_STORAGE_TEXT.kindleUnknownTitle : title.trim();
     const sourceBookId = isUnknownMeta ? "kindle:unknown" : kindleBookId(title, author);
     const dateInfo = parseKindleDate(metaLine, now);
     const range = parseKindleLocation(metaLine);
@@ -567,12 +568,7 @@ export function parseKindleClippings(
     const createdText = formatSlashDateLocal(primary.date);
     const filenameStamp = formatFilenameTimestampLocal(primary.date);
     const range = primary.range;
-    const loc = range ? `${range.start}${range.end !== range.start ? `-${range.end}` : ""}` : "";
-    const locationLabel = range
-      ? `${primary.page !== undefined ? t("import.kindle.location.pagePrefix", { page: primary.page }) : ""}${t("import.kindle.location.range", { loc })}`
-      : primary.page !== undefined
-        ? t("import.kindle.location.pageOnly", { page: primary.page })
-        : t("import.kindle.location.ledgerOnly");
+    const locationLabel = formatKindleStorageLocationLabel(primary.page, range);
 
     const extra: ImportParsedItem["extra"] = {
       kind: "kindle-highlight",

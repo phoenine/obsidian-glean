@@ -27,6 +27,10 @@ import {
   summarizeQuote
 } from "./import-normalize";
 import { t } from "../i18n";
+import {
+  IMPORT_STORAGE_TEXT,
+  formatTauriViewStorageOrphanTitle
+} from "./import-storage-text";
 
 export interface TauriViewBookRecord {
   id?: unknown;
@@ -157,7 +161,7 @@ export function parseTauriViewDataset(
 ): ImportParseResult {
   const now = options.now ?? new Date();
   const checks: ImportCheck[] = [];
-  const fileName = dataset.fileName || t("import.tauriview.defaultName");
+  const fileName = dataset.fileName || IMPORT_STORAGE_TEXT.tauriDefaultFileName;
 
   if (!dataset.libraryJsonText || !dataset.libraryJsonText.trim()) {
     return buildTauriViewErrorResult({
@@ -263,8 +267,8 @@ export function parseTauriViewDataset(
     const isUnknownMeta = isOrphan || isUnknownTitle(sourceTitle);
     const sourceBookId = `tauriview:book:${bookId}`;
     const displayTitle = sourceTitle || (isOrphan
-      ? t("import.tauriview.orphanTitle", { id: bookId.slice(0, 8) })
-      : t("import.tauriview.unknownBook"));
+      ? formatTauriViewStorageOrphanTitle(bookId.slice(0, 8))
+      : IMPORT_STORAGE_TEXT.tauriUnknownBookTitle);
 
     let validForBook = 0;
 

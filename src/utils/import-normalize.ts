@@ -2,7 +2,7 @@
  * 高亮导入的归一化与日期工具（纯函数，零 Obsidian 依赖）：
  * 稳定哈希、书名/作者/正文归一化、相似度、Apple Cocoa 日期与本地时间格式化。
  */
-import { t } from "../i18n";
+import { IMPORT_STORAGE_TEXT } from "./import-storage-text";
 
 const COCOA_EPOCH_SECONDS = 978307200;
 const ZERO_WIDTH = /[\u200B-\u200D\u2060\uFEFF]/g;
@@ -652,7 +652,7 @@ export function normalizeAuthorList(raw: unknown): string[] {
 /** 截断摘要（预览 / 墓碑展示，不暴露过长正文）。 */
 export function summarizeQuote(quote: string | null | undefined, maxLength = 84): string {
   const clean = normalizeInlineText(quote);
-  if (!clean) return t("common.emptyQuote");
+  if (!clean) return IMPORT_STORAGE_TEXT.emptyQuotePreview;
   if (clean.length <= maxLength) return clean;
   return `${clean.slice(0, maxLength)}…`;
 }

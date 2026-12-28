@@ -25,6 +25,11 @@ import {
   summarizeQuote
 } from "./import-normalize";
 import { t } from "../i18n";
+import {
+  IMPORT_STORAGE_TEXT,
+  formatAppleStorageMissingMetaTitle,
+  formatAppleStorageOrphanTitle
+} from "./import-storage-text";
 
 export interface AppleAnnotationRow {
   pk?: number | string | null;
@@ -406,13 +411,11 @@ export function mapAppleBooksSqlite(params: MapAppleBooksParams): ImportParseRes
     if (isOrphan) {
       const short = shortAsset(assetId);
       sourceBookId = `apple:asset:${assetId || "missing"}`;
-      sourceTitle = short ? t("import.apple.orphanTitle", { asset: short }) : t("import.apple.orphanTitleNoAsset");
+      sourceTitle = formatAppleStorageOrphanTitle(short);
       orphanCount += 1;
     } else {
       sourceBookId = `apple:asset:${assetId || `unknown-${pk}`}`;
-      sourceTitle = isUnknownMeta
-        ? t("import.apple.missingMetaTitle", { extra: assetId ? t("import.apple.missingMetaExtra", { asset: shortAsset(assetId) }) : "" })
-        : title;
+      sourceTitle = isUnknownMeta ? formatAppleStorageMissingMetaTitle(assetId ? shortAsset(assetId) : "") : title;
     }
     if (isUnknownMeta) unknownMetaCount += 1;
     if (assetRow && toNumber(assetRow.state) === 5) cloudOnlyAssets.add(assetId);
@@ -439,7 +442,7 @@ export function mapAppleBooksSqlite(params: MapAppleBooksParams): ImportParseRes
 
     const extra: ImportParsedItem["extra"] = {
       kind: "apple-annotation",
-      locationLabel: t("import.apple.locationLabel"),
+      locationLabel: IMPORT_STORAGE_TEXT.appleLocationLabel,
       representativeFallback,
       uuidPresent: Boolean(uuid),
       sourceDate: createdText
@@ -536,7 +539,7 @@ export function mapAppleBooksSqlite(params: MapAppleBooksParams): ImportParseRes
   const fileNameParts = [params.annotationFileName, params.libraryFileName].filter(Boolean);
   return {
     source: "apple",
-    fileName: fileNameParts.length > 0 ? fileNameParts.join(" + ") : t("import.apple.fileName.default"),
+    fileName: fileNameParts.length > 0 ? fileNameParts.join(" + ") : IMPORT_STORAGE_TEXT.appleDefaultFileName,
     fileMeta: t("import.apple.fileMeta", { items: items.length, books: rawBooks.size }),
     checks,
     books: [...rawBooks.values()],

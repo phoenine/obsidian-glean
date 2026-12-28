@@ -66,6 +66,7 @@ import {
 } from "../utils/apple-access";
 import { t } from "../i18n";
 import { statusLabel } from "../i18n/labels";
+import { localizeImportStoredText } from "../i18n/import-labels";
 
 export type ImportReturnMode = "books" | "excerpts" | "explore" | "stats";
 export type ImportWorkspaceTab = "wizard" | "ledger";
@@ -622,7 +623,7 @@ export class ImportWorkspace {
     this.icon(title, "upload");
     title.createSpan({ text: t("import.view.kindle2.title") });
     if (parseResult) {
-      this.tagPill(panelHead, parseResult.fileName, validationError ? "is-danger" : "is-ok");
+      this.tagPill(panelHead, localizeImportStoredText(parseResult.fileName), validationError ? "is-danger" : "is-ok");
     }
 
     const dropzone = panel.createDiv({ cls: "zz-imp-dropzone" });
@@ -1263,7 +1264,7 @@ export class ImportWorkspace {
     this.icon(title, "book-open-text");
     title.createSpan({ text: t("import.view.tv.title") });
     if (parseResult) {
-      this.tagPill(panelHead, parseResult.fileName, validationError ? "is-danger" : "is-ok");
+      this.tagPill(panelHead, localizeImportStoredText(parseResult.fileName), validationError ? "is-danger" : "is-ok");
     }
 
     const modeRow = panel.createDiv({ cls: "zz-imp-tv-mode-row" });
@@ -1795,8 +1796,9 @@ export class ImportWorkspace {
           : (group.candidates.length === 1 ? t("import.view.tag.weakMatch") : t("import.view.tag.pending")));
       const tag = this.tagPill(info, tagLabel, group.isUnknownMeta ? "is-danger" : "is-warn");
       tag.title = group.conflictReason ?? tagLabel;
-      const title = info.createSpan({ cls: "zz-imp-brow-title", text: group.sourceTitle || t("import.view.missingTitle") });
-      title.title = group.sourceTitle || t("import.view.missingTitle");
+      const sourceTitleText = localizeImportStoredText(group.sourceTitle) || t("import.view.missingTitle");
+      const title = info.createSpan({ cls: "zz-imp-brow-title", text: sourceTitleText });
+      title.title = sourceTitleText;
       if (group.sourceAuthor) info.createSpan({ cls: "zz-imp-brow-author", text: group.sourceAuthor });
       info.createSpan({ cls: "zz-imp-brow-count", text: itemCountText(this.groupNewItemCount(group)) });
 
@@ -1856,7 +1858,9 @@ export class ImportWorkspace {
       const main = row.createDiv({ cls: "zz-imp-brow-main" });
       const info = main.createDiv({ cls: "zz-imp-brow-info" });
       this.tagPill(info, t("import.view.tag.willCreate"), "is-info");
-      const displayName = group.newBookDraft.name.trim() || group.sourceTitle || t("import.view.newBooks.placeholderTitle");
+      const displayName = group.newBookDraft.name.trim()
+        || localizeImportStoredText(group.sourceTitle)
+        || t("import.view.newBooks.placeholderTitle");
       const title = info.createSpan({ cls: "zz-imp-brow-title", text: t("common.bookTitle", { name: displayName }) });
       title.title = displayName;
       info.createSpan({ cls: "zz-imp-brow-author", text: group.newBookDraft.author.trim() || t("import.view.newBooks.authorEmpty") });
@@ -1964,12 +1968,14 @@ export class ImportWorkspace {
         group.matchOrigin === "ledger" ? t("import.view.origin.ledger") : t("import.view.origin.auto"),
         "is-ok"
       );
-      const targetName = this.groupTargetName(group);
-      if (group.sourceTitle === targetName) {
+      const targetNameRaw = this.groupTargetName(group);
+      const targetName = localizeImportStoredText(targetNameRaw);
+      if (group.sourceTitle === targetNameRaw) {
         info.createSpan({ cls: "zz-imp-brow-target", text: t("common.bookTitle", { name: targetName }) });
       } else {
-        const sourceTitle = info.createSpan({ cls: "zz-imp-brow-title", text: group.sourceTitle || t("import.view.missingTitle") });
-        sourceTitle.title = group.sourceTitle || t("import.view.missingTitle");
+        const sourceTitleText = localizeImportStoredText(group.sourceTitle) || t("import.view.missingTitle");
+        const sourceTitle = info.createSpan({ cls: "zz-imp-brow-title", text: sourceTitleText });
+        sourceTitle.title = sourceTitleText;
         info.createSpan({ cls: "zz-imp-brow-arrow", text: "→" });
         info.createSpan({ cls: "zz-imp-brow-target", text: t("common.bookTitle", { name: targetName }) });
       }
@@ -2054,8 +2060,9 @@ export class ImportWorkspace {
             : (group.isUnknownMeta ? t("import.view.tag.missingSkipped") : t("import.view.tag.skippedNow"))),
         ""
       );
-      const title = info.createSpan({ cls: "zz-imp-brow-title", text: group.sourceTitle || t("import.view.missingTitle") });
-      title.title = group.sourceTitle || t("import.view.missingTitle");
+      const sourceTitleText = localizeImportStoredText(group.sourceTitle) || t("import.view.missingTitle");
+      const title = info.createSpan({ cls: "zz-imp-brow-title", text: sourceTitleText });
+      title.title = sourceTitleText;
       if (group.sourceAuthor) info.createSpan({ cls: "zz-imp-brow-author", text: group.sourceAuthor });
       info.createSpan({ cls: "zz-imp-brow-count", text: itemCountText(this.groupItemCount(group)) });
       const controls = main.createDiv({ cls: "zz-imp-brow-controls" });
@@ -2101,7 +2108,7 @@ export class ImportWorkspace {
       cls: `zz-imp-compact-select${mode === "pending" ? " is-warn" : ""}`,
       attr: {
         "aria-label": t("import.view.select.aria", {
-          title: group.sourceTitle || group.newBookDraft.name || t("import.view.select.bookFallback")
+          title: localizeImportStoredText(group.sourceTitle) || group.newBookDraft.name || t("import.view.select.bookFallback")
         })
       }
     });
@@ -2466,7 +2473,9 @@ export class ImportWorkspace {
       const cardHead = card.createDiv({ cls: "zz-imp-overlap-card-head" });
       const cardMeta = cardHead.createDiv({ cls: "zz-imp-overlap-card-meta" });
       cardMeta.createSpan({ cls: "zz-imp-overlap-idx", text: `#${index + 1}` });
-      const bookTitle = entry.group ? this.groupTargetName(entry.group) || entry.group.sourceTitle : item.sourceBookTitle;
+      const bookTitle = localizeImportStoredText(
+        entry.group ? this.groupTargetName(entry.group) || entry.group.sourceTitle : item.sourceBookTitle
+      );
       cardMeta.createEl("strong", { text: t("common.bookTitle", { name: bookTitle }) });
       const kindLabel = overlap.kind === "same-quote-new-note"
         ? t("import.view.overlap.kind.sameNewNote")
@@ -2727,9 +2736,9 @@ export class ImportWorkspace {
     const isOpen = this.state.previewExpandedBookIds.includes(group.sourceBookId);
     const targetBook = this.bookByKey(group.targetBookKey);
     const candidate = group.candidates.find((entry) => entry.bookKey === group.targetBookKey);
-    const bookName = section.bucket === "matched"
+    const bookName = localizeImportStoredText(section.bucket === "matched"
       ? (targetBook?.name ?? candidate?.name ?? group.sourceTitle)
-      : (group.newBookDraft.name.trim() || group.sourceTitle);
+      : (group.newBookDraft.name.trim() || group.sourceTitle));
     const bookAuthor = section.bucket === "matched"
       ? ((targetBook?.author?.join(" / ") || candidate?.author?.join(" / ") || group.sourceAuthor) || "")
       : group.newBookDraft.author;
@@ -2840,7 +2849,7 @@ export class ImportWorkspace {
       });
       for (const entry of imported) {
         const heading = t("import.view.deferred.itemHeading", {
-          title: entry.group?.sourceTitle || t("import.view.deferred.unmatchedBook"),
+          title: localizeImportStoredText(entry.group?.sourceTitle) || t("import.view.deferred.unmatchedBook"),
           date: entry.item.createdText
         });
         this.renderDeferredRow(
@@ -2860,7 +2869,7 @@ export class ImportWorkspace {
       });
       for (const entry of ignored) {
         const heading = t("import.view.deferred.itemHeading", {
-          title: entry.group?.sourceTitle || t("import.view.deferred.unmatchedBook"),
+          title: localizeImportStoredText(entry.group?.sourceTitle) || t("import.view.deferred.unmatchedBook"),
           date: entry.item.createdText
         });
         this.renderDeferredRow(
@@ -2881,7 +2890,7 @@ export class ImportWorkspace {
       });
       for (const entry of skippedEntries) {
         const heading = t("import.view.deferred.itemHeading", {
-          title: entry.group?.sourceTitle || t("import.view.deferred.unmatchedBook"),
+          title: localizeImportStoredText(entry.group?.sourceTitle) || t("import.view.deferred.unmatchedBook"),
           date: entry.item.createdText
         });
         this.renderDeferredRow(
@@ -2895,13 +2904,13 @@ export class ImportWorkspace {
       for (const record of skippedRecords) {
         const sourceMeta = record.sourceDate || importSourceLabel(record.source);
         const heading = `${t("import.view.deferred.itemHeading", {
-          title: record.bookTitle || t("import.view.deferred.skippedBookHeading"),
+          title: localizeImportStoredText(record.bookTitle) || t("import.view.deferred.skippedBookHeading"),
           date: sourceMeta
         })}${record.count > 1 ? t("import.view.deferred.countSuffix", { count: record.count }) : ""}`;
         this.renderDeferredRow(
           bucket,
           heading,
-          record.quotePreview || t("common.emptyQuote"),
+          localizeImportStoredText(record.quotePreview) || t("common.emptyQuote"),
           record.label,
           "is-warn"
         );
@@ -3340,7 +3349,7 @@ export class ImportWorkspace {
       : result.source === "tauriview"
         ? t("import.view.source.tauriTitle")
         : "Kindle My Clippings.txt";
-    sub.appendText(t("import.view.result.subPrefix", { source: srcName, file: result.fileName }));
+    sub.appendText(t("import.view.result.subPrefix", { source: srcName, file: localizeImportStoredText(result.fileName) }));
     sub.createEl("code", { text: "import-state.json" });
 
     const actions = hero.createDiv({ cls: "zz-imp-result-actions" });
@@ -3447,7 +3456,7 @@ export class ImportWorkspace {
         const row = mergePanel.createDiv({ cls: "zz-imp-merged-row" });
         const leftPart = row.createDiv({ cls: "zz-imp-merged-row-main" });
         const topLine = leftPart.createDiv({ cls: "zz-imp-merged-row-top" });
-        topLine.createEl("strong", { text: t("common.bookTitle", { name: merged.bookName }) });
+        topLine.createEl("strong", { text: t("common.bookTitle", { name: localizeImportStoredText(merged.bookName) }) });
         for (const src of merged.existingSources) {
           this.tagPill(topLine, importSourceLabel(src), sourcePillTone(src));
         }
@@ -3487,7 +3496,9 @@ export class ImportWorkspace {
         first.appendText(` · ${failure.error}`);
         row.createDiv({
           cls: "zz-imp-failed-quote",
-          text: t("import.view.result.failedQuote", { quote: summarizeQuote(failure.item.quote || failure.item.insight) })
+          text: t("import.view.result.failedQuote", {
+            quote: localizeImportStoredText(summarizeQuote(failure.item.quote || failure.item.insight))
+          })
         });
       }
     }
@@ -3519,7 +3530,8 @@ export class ImportWorkspace {
       const tr = tbody.createEl("tr");
       const bookCell = tr.createEl("td");
       const bookWrap = bookCell.createDiv({ cls: "zz-imp-result-book" });
-      const name = row.isSkippedBook ? row.title : t("common.bookTitle", { name: row.title });
+      const displayTitle = localizeImportStoredText(row.title);
+      const name = row.isSkippedBook ? displayTitle : t("common.bookTitle", { name: displayTitle });
       bookWrap.createEl("strong", { text: name });
       if (row.isSkippedBook) this.tagPill(bookWrap, t("import.view.metric.skip"), "");
       else if (row.isNewBook) this.tagPill(bookWrap, t("import.view.metric.newBooksLabel"), "is-info");
@@ -3646,7 +3658,10 @@ export class ImportWorkspace {
     const bookSelect = filters.createEl("select", { cls: "zz-select zz-imp-ledger-book-select" });
     bookSelect.createEl("option", { text: t("import.view.ledger.allBooks"), attr: { value: "all" } });
     for (const bookName of bookNames) {
-      const option = bookSelect.createEl("option", { text: t("common.bookTitle", { name: bookName }), attr: { value: bookName } });
+      const option = bookSelect.createEl("option", {
+        text: t("common.bookTitle", { name: localizeImportStoredText(bookName) }),
+        attr: { value: bookName }
+      });
       if (this.state.ledgerBookFilter === bookName) option.selected = true;
     }
     bookSelect.value = this.state.ledgerBookFilter;
@@ -3690,12 +3705,14 @@ export class ImportWorkspace {
       this.tagPill(titleRow, importSourceLabel(record.source), sourcePillTone(record.source));
       titleRow.createEl("strong", {
         cls: "zz-imp-tombstone-book",
-        text: record.bookName ? t("common.bookTitle", { name: record.bookName }) : t("import.view.ledger.unlinkedBook")
+        text: record.bookName
+          ? t("common.bookTitle", { name: localizeImportStoredText(record.bookName) })
+          : t("import.view.ledger.unlinkedBook")
       });
       this.tagPill(titleRow, ignoredReasonLabel(record.reason), "is-warn");
       main.createDiv({
         cls: "zz-imp-quote zz-imp-tombstone-quote",
-        text: record.quotePreview || t("import.view.ledger.noQuotePreview")
+        text: localizeImportStoredText(record.quotePreview) || t("import.view.ledger.noQuotePreview")
       });
       const dates = main.createDiv({ cls: "zz-imp-tombstone-dates" });
       dates.appendText(t("import.view.ledger.dates", {
@@ -3747,7 +3764,9 @@ export class ImportWorkspace {
           const main = row.createDiv({ cls: "zz-imp-tombstone-main" });
           const titleRow = main.createDiv({ cls: "zz-imp-tombstone-title" });
           this.tagPill(titleRow, importSourceLabel(mapping.source), sourcePillTone(mapping.source));
-          titleRow.createEl("strong", { text: mapping.sourceTitle || t("import.view.ledger.unnamedSourceBook") });
+          titleRow.createEl("strong", {
+            text: localizeImportStoredText(mapping.sourceTitle) || t("import.view.ledger.unnamedSourceBook")
+          });
           titleRow.createSpan({ cls: "zz-imp-mapping-arrow", text: "→" });
           titleRow.createEl("strong", {
             cls: "zz-imp-mapping-target",
@@ -3783,7 +3802,9 @@ export class ImportWorkspace {
             const info = subRow.createDiv({ cls: "zz-imp-tombstone-main" });
             const titleRow = info.createDiv({ cls: "zz-imp-tombstone-title" });
             this.tagPill(titleRow, importSourceLabel(mapping.source), sourcePillTone(mapping.source));
-            titleRow.createSpan({ text: mapping.sourceTitle || t("import.view.ledger.unnamedSourceBook") });
+            titleRow.createSpan({
+              text: localizeImportStoredText(mapping.sourceTitle) || t("import.view.ledger.unnamedSourceBook")
+            });
             info.createDiv({
               cls: "zz-imp-tombstone-dates",
               text: t("import.view.ledger.authorUpdatedAt", {
@@ -3826,7 +3847,7 @@ export class ImportWorkspace {
       const fileCell = tr.createEl("td");
       const pill = this.tagPill(fileCell, importSourceLabel(run.source), sourcePillTone(run.source));
       pill.style.marginRight = "6px";
-      fileCell.createSpan({ text: run.fileLabel });
+      fileCell.createSpan({ text: localizeImportStoredText(run.fileLabel) });
       const stat = tr.createEl("td", { cls: "zz-imp-run-stats" });
       stat.appendText(t("import.view.ledger.runAddedPrefix"));
       stat.createEl("strong", { text: String(run.createdCount) });

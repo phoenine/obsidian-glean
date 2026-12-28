@@ -24,7 +24,7 @@ import { ImportService } from "../src/services/import-service.ts";
 import { ImportStateStore } from "../src/services/import-state-store.ts";
 import { BookService } from "../src/services/book-service.ts";
 import { ExcerptService } from "../src/services/excerpt-service.ts";
-import { ignoredReasonLabel, normalizeImportState, serializeImportState } from "../src/utils/import-ledger.ts";
+import { emptyImportState, ignoredReasonLabel, normalizeImportState, recordActiveItem, serializeImportState } from "../src/utils/import-ledger.ts";
 import { summarizeQuote } from "../src/utils/import-normalize.ts";
 import { parseKindleClippings } from "../src/utils/kindle-import.ts";
 import { parseTauriViewDataset } from "../src/utils/tauriview-import.ts";
@@ -59,6 +59,8 @@ import {
   planImportFileNames
 } from "../src/utils/import-preview.ts";
 import { renderInsightRich } from "../src/utils/insight-markdown.ts";
+import { localizeImportStoredText } from "../src/i18n/import-labels.ts";
+import { IMPORT_STORAGE_TEXT, formatKindleStorageLocationLabel } from "../src/utils/import-storage-text.ts";
 import { importSourceBookTag, importSourceLabel } from "../src/utils/import-types.ts";
 import type {
   ClassifiedImportItem,
@@ -155,8 +157,12 @@ function makeSettings(overrides: Partial<ZhaiZhaiSettings> = {}): ZhaiZhaiSettin
   };
 }
 
-function makeImportEnv(overrides: Partial<ZhaiZhaiSettings> = {}, options: Record<string, unknown> = {}) {
-  const app = new App({});
+function makeImportEnv(
+  overrides: Partial<ZhaiZhaiSettings> = {},
+  options: Record<string, unknown> = {},
+  files: Record<string, string> = {}
+) {
+  const app = new App(files);
   const settings = makeSettings(overrides);
   const books = new BookService(app as unknown as ConstructorParameters<typeof BookService>[0], () => settings);
   const excerpts = new ExcerptService(app as unknown as ConstructorParameters<typeof ExcerptService>[0], () => settings);
@@ -1351,11 +1357,11 @@ console.log("导入链路服务与工具英文输出");
       && kindleResult.checks.some((item) => item.title === "File encoding and separator check passed")
       && kindleResult.checks.some((item) => item.title === "Notes and overlapping locations normalized")
       && kindleResult.skippedRecords[0]?.label === "Bookmark entry skipped automatically"
-      && kindleResult.items[0]?.extra.locationLabel === "Page 12 · Location #10-12"
+      && kindleResult.items[0]?.extra.locationLabel === "第 12 页 · 位置 #10-12"
       && kindleResult.fileMeta.includes("raw entries")
       && !hasCjk(kindleResult.fileMeta)
       && kindleResult.items[0]?.insight === "A useful note"
-      && summarizeQuote("") === "(No excerpt text)",
+      && summarizeQuote("") === "（无摘抄正文）",
     JSON.stringify({ brokenKindle, kindleResult }, null, 2).slice(0, 1200)
   );
 
@@ -1363,7 +1369,7 @@ console.log("导入链路服务与工具英文输出");
   const tvMissing = parseTauriViewDataset({ fileName: "TauriView", libraryJsonText: null, annotationFiles: {} }, { now: FIXED_NOW });
   const tvValid = parseTauriViewDataset(
     {
-      fileName: "TauriView",
+      fileName: "",
       libraryJsonText: JSON.stringify({ books: [{ id: "b1", title: "Atomic Habits", author: "James Clear", kind: "epub" }] }),
       annotationFiles: {
         b1: JSON.stringify([
@@ -1379,6 +1385,7 @@ console.log("导入链路服务与工具英文输出");
     tvMissing.validationError === "Missing the TauriView library index file library.json"
       && tvMissing.checks[0]?.title === "library.json not found"
       && tvValid.validationError === null
+      && tvValid.fileName === "TauriView 本地书库"
       && tvValid.checks.every((item) => !hasCjk(item.title) && !hasCjk(item.desc))
       && tvValid.checks.some((item) => item.title === "library.json check passed (books: 1)")
       && tvValid.skippedRecords[0]?.label === "Bookmarks (*.bookmarks.json, not imported)"
@@ -1459,7 +1466,8 @@ console.log("导入链路服务与工具英文输出");
       && appleMapped.checks.every((item) => !hasCjk(item.title) && !hasCjk(item.desc))
       && appleMapped.checks.some((item) => item.title === "EPUB scope filtering complete (read-only check passed; the original library is untouched)")
       && appleMapped.skippedRecords[0]?.label === "Bookmarks are out of scope (1 skipped)"
-      && appleMapped.items[0]?.extra.locationLabel === "EPUB · no page/chapter (CFI saved only to ledger)"
+      && appleMapped.items[0]?.extra.locationLabel === "EPUB · 页码/章节留空（CFI 仅存账本）"
+      && appleMapped.fileName === "Apple Books 副本（AEAnnotation + BKLibrary）"
       && !hasCjk(appleMapped.fileMeta),
     JSON.stringify({ appleSchema, appleMapped }, null, 2).slice(0, 1200)
   );
@@ -1496,9 +1504,11 @@ console.log("导入链路服务与工具英文输出");
       && appleTmpMissing.appleAccessError === "missing"
       && appleTmpMissing.validationError?.includes("No valid database copy found in /tmp/zhaizhai-apple-books/") === true
       && appleTmpMissing.checks.every((item) => !hasCjk(item.title) && !hasCjk(item.desc))
-      && !hasCjk(JSON.stringify(applePermission))
-      && !hasCjk(JSON.stringify(appleMissing))
-      && !hasCjk(JSON.stringify(appleTmpMissing)),
+      && !hasCjk(applePermission.validationError ?? "")
+      && !hasCjk(appleMissing.validationError ?? "")
+      && !hasCjk(appleTmpMissing.validationError ?? "")
+      && applePermission.fileName === IMPORT_STORAGE_TEXT.appleAutoOriginalFileName
+      && appleMissing.fileName === IMPORT_STORAGE_TEXT.appleAutoOriginalFileName,
     JSON.stringify({ applePermission: applePermission.validationError, appleMissing: appleMissing.validationError, appleTmpMissing: appleTmpMissing.validationError }, null, 2)
   );
   const appleStatus = await inspectAppleAccessStatus({
@@ -1933,6 +1943,471 @@ console.log("英文 locale 下数据格式与存储值不变");
   check(
     "zh 下 [来自 …] 来源标记显示前缀仍为「来自」",
     hostZh.querySelector(".zz-insight-source-tag")?.textContent === "来自 Kindle · 2024/01/02"
+  );
+  resetZh();
+}
+
+/* =====================================================================
+   7b. 英文 locale 下导入账本落盘探针：zh 与 en 完全一致（基线中文存储字面量）
+   ===================================================================== */
+console.log("英文 locale 下账本落盘探针（zh/en 相等）");
+{
+  function probeBookNote(name: string, key: string, author: string): string {
+    return [
+      "---",
+      "start: 2024/01/01",
+      `book_key: ${key}`,
+      "cover:",
+      `name: ${name}`,
+      "author:",
+      `  - ${author}`,
+      "description:",
+      "score:",
+      "category:",
+      "source:",
+      "  - Kindle",
+      "status: 在读",
+      "---",
+      "",
+      "## 读书卡片",
+      ""
+    ].join("\n");
+  }
+
+  function probeFiles(): Record<string, string> {
+    return {
+      "Books/Existing Book.md": probeBookNote("Existing Book", "KEYEXIST", "Existing Author"),
+      "Books/Atomic Habits.md": probeBookNote("Atomic Habits", "KEYATOM", "James Clear")
+    };
+  }
+
+  async function runStorageProbe(language: "zh" | "en", scenario: "kindle" | "apple" | "tauriview") {
+    resetZh();
+    setLanguage(language);
+    const env = makeImportEnv({}, {}, probeFiles());
+    await env.service.init();
+    const clippingsText = [
+      "Atomic Habits (James Clear)",
+      "- Your Highlight on page 12 | Location 10-12 | Added on Tuesday, January 2, 2024 10:00:00 AM",
+      "Small habits compound over time.",
+      "=========="
+    ].join("\n");
+    let parseResult: ImportParseResult;
+    if (scenario === "kindle") {
+      const unknownKindle = [
+        "- Your Highlight on page 12 | Location 10-12 | Added on Tuesday, January 2, 2024 10:00:00 AM",
+        "Unknown meta quote",
+        "=========="
+      ].join("\n");
+      parseResult = env.service.parseKindleFile("My Clippings.txt", new TextEncoder().encode(unknownKindle));
+      const preview = await env.service.prepareImport(parseResult);
+      const groups = preview.groups.map((group) => ({ ...group }));
+      const unknownGroup = groups.find((group) => group.sourceBookId === "kindle:unknown");
+      if (!unknownGroup) throw new Error("missing kindle unknown group");
+      unknownGroup.action = "existing";
+      unknownGroup.targetBookKey = "KEYEXIST";
+      unknownGroup.existingSources = ["Kindle"];
+      unknownGroup.appendSourceTag = false;
+      unknownGroup.conflictReason = undefined;
+      await env.service.executeImport({ parseResult, groups });
+    } else if (scenario === "apple") {
+      const cocoaNow = Math.floor(FIXED_NOW.getTime() / 1000) - 978307200;
+      parseResult = mapAppleBooksSqlite({
+        annotationRows: [
+          {
+            pk: 1,
+            uuid: "UUID-VALID",
+            type: 2,
+            asset_id: "ASSET-1",
+            selected_text: "Small habits compound over time.",
+            note: "",
+            creation_date: cocoaNow
+          },
+          {
+            pk: 2,
+            uuid: "UUID-ORPHAN",
+            type: 2,
+            asset_id: "ORPHAN1",
+            selected_text: "Orphan quote",
+            note: "",
+            creation_date: cocoaNow
+          }
+        ],
+        libraryRows: [
+          { asset_id: "ASSET-1", title: "Atomic Habits", author: "James Clear", content_type: 1 }
+        ],
+        now: FIXED_NOW
+      });
+      const preview = await env.service.prepareImport(parseResult);
+      const groups = preview.groups.map((group) => ({ ...group }));
+      const orphanGroup = groups.find((group) => group.sourceBookId === "apple:asset:ORPHAN1");
+      if (!orphanGroup) throw new Error("missing apple orphan group");
+      orphanGroup.action = "skip";
+      orphanGroup.rememberSkip = true;
+      orphanGroup.targetBookKey = "";
+      await env.service.executeImport({ parseResult, groups });
+    } else {
+      parseResult = parseTauriViewDataset(
+        {
+          fileName: "",
+          libraryJsonText: JSON.stringify({
+            books: [{ id: "b1", title: "Atomic Habits", author: "James Clear", kind: "epub" }]
+          }),
+          annotationFiles: {
+            b1: JSON.stringify([
+              { id: "h1", text: "Small habits compound over time.", note: "", createdAt: FIXED_NOW.getTime() }
+            ]),
+            orphan1: JSON.stringify([
+              { id: "h2", text: "Orphan quote", note: "", createdAt: FIXED_NOW.getTime() }
+            ])
+          }
+        },
+        { now: FIXED_NOW }
+      );
+      const preview = await env.service.prepareImport(parseResult);
+      const groups = preview.groups.map((group) => ({ ...group }));
+      const orphanGroup = groups.find((group) => group.sourceBookId === "tauriview:book:orphan1");
+      if (!orphanGroup) throw new Error("missing tauriview orphan group");
+      orphanGroup.action = "skip";
+      orphanGroup.rememberSkip = true;
+      orphanGroup.targetBookKey = "";
+      await env.service.executeImport({ parseResult, groups });
+    }
+    const ledgerRaw = env.app.vault.adapter.files.get(".obsidian/plugins/zhaizhai/import-state.json") ?? "";
+    return { ledgerRaw, ledger: JSON.parse(ledgerRaw) as Record<string, any>, parseResult };
+  }
+
+  check(
+    "Kindle 账本 locationLabel 四个基线分支在 en/zh locale 下输出一致中文",
+    formatKindleStorageLocationLabel(12, { start: 10, end: 12 }) === "第 12 页 · 位置 #10-12"
+      && formatKindleStorageLocationLabel(undefined, { start: 10, end: 12 }) === "位置 #10-12"
+      && formatKindleStorageLocationLabel(12, null) === "第 12 页"
+      && formatKindleStorageLocationLabel(undefined, null) === "位置信息仅存账本"
+      && (() => {
+        setLanguage("zh");
+        const zh = [
+          formatKindleStorageLocationLabel(12, { start: 10, end: 12 }),
+          formatKindleStorageLocationLabel(undefined, { start: 10, end: 12 }),
+          formatKindleStorageLocationLabel(12, null),
+          formatKindleStorageLocationLabel(undefined, null)
+        ].join("|");
+        setLanguage("en");
+        const en = [
+          formatKindleStorageLocationLabel(12, { start: 10, end: 12 }),
+          formatKindleStorageLocationLabel(undefined, { start: 10, end: 12 }),
+          formatKindleStorageLocationLabel(12, null),
+          formatKindleStorageLocationLabel(undefined, null)
+        ].join("|");
+        return zh === en;
+      })()
+  );
+
+  // ---- Kindle：未知书名 Mapping.sourceTitle + items.extra.locationLabel ----
+  const kindleZh = await runStorageProbe("zh", "kindle");
+  const kindleEn = await runStorageProbe("en", "kindle");
+  const kindleEnItem = Object.values(kindleEn.ledger.items)[0] as Record<string, any>;
+  const kindleEnMapping = (kindleEn.ledger.bookMappings as Array<Record<string, any>>)[0];
+  check(
+    "en Kindle 账本：未知书名 bookMappings.sourceTitle 与 items.extra.locationLabel 均保持基线中文，与 zh 落盘逐字节一致",
+    kindleZh.ledgerRaw === kindleEn.ledgerRaw
+      && kindleEnMapping?.sourceTitle === "（未识别书名 / 元数据缺失）"
+      && kindleEnItem?.extra?.locationLabel === "第 12 页 · 位置 #10-12"
+      && kindleEn.ledger.runs?.[0]?.fileLabel === "My Clippings.txt"
+      && kindleZh.ledger.bookMappings?.[0]?.sourceTitle === kindleEnMapping?.sourceTitle,
+    JSON.stringify({ zh: kindleZh.ledger, en: kindleEn.ledger }, null, 2).slice(0, 2000)
+  );
+
+  // ---- Apple：默认 fileLabel + 孤儿 skippedBooks.sourceTitle + items.extra.locationLabel ----
+  const appleZh = await runStorageProbe("zh", "apple");
+  const appleEn = await runStorageProbe("en", "apple");
+  const appleEnItem = Object.values(appleEn.ledger.items)[0] as Record<string, any>;
+  const appleEnSkipped = (appleEn.ledger.skippedBooks as Array<Record<string, any>>)[0];
+  check(
+    "en Apple 账本：默认 runs.fileLabel / 孤儿 skippedBooks.sourceTitle / extra.locationLabel 保持基线中文，与 zh 落盘逐字节一致",
+    appleZh.ledgerRaw === appleEn.ledgerRaw
+      && appleEn.ledger.runs?.[0]?.fileLabel === "Apple Books 副本（AEAnnotation + BKLibrary）"
+      && appleEnSkipped?.sourceTitle === "（未匹配书目 · ORPHAN1）"
+      && appleEnItem?.extra?.locationLabel === "EPUB · 页码/章节留空（CFI 仅存账本）"
+      && appleEn.ledger.runs?.[0]?.fileLabel === appleZh.ledger.runs?.[0]?.fileLabel,
+    JSON.stringify({ zh: appleZh.ledger, en: appleEn.ledger }, null, 2).slice(0, 2200)
+  );
+
+  // ---- TauriView：默认 fileLabel + 孤儿 skippedBooks.sourceTitle ----
+  const tauriZh = await runStorageProbe("zh", "tauriview");
+  const tauriEn = await runStorageProbe("en", "tauriview");
+  const tauriEnSkipped = (tauriEn.ledger.skippedBooks as Array<Record<string, any>>)[0];
+  check(
+    "en TauriView 账本：默认 runs.fileLabel 与孤儿 skippedBooks.sourceTitle 保持基线中文，与 zh 落盘逐字节一致",
+    tauriZh.ledgerRaw === tauriEn.ledgerRaw
+      && tauriEn.ledger.runs?.[0]?.fileLabel === "TauriView 本地书库"
+      && tauriEnSkipped?.sourceTitle === "未匹配书目（orphan1）"
+      && tauriEn.ledger.runs?.[0]?.fileLabel === tauriZh.ledger.runs?.[0]?.fileLabel,
+    JSON.stringify({ zh: tauriZh.ledger, en: tauriEn.ledger }, null, 2).slice(0, 2200)
+  );
+
+  // ---- 空 quotePreview（summarizeQuote）写入账本仍为基线中文 ----
+  function emptyQuoteLedgerProbe(language: "zh" | "en"): string {
+    resetZh();
+    setLanguage(language);
+    const state = recordActiveItem(emptyImportState(), {
+      sourceId: "s-empty",
+      sourceHash: "hash-empty",
+      bookKey: "KEYEMPTY",
+      cardPath: "Excerpts/empty.md",
+      importedAt: FIXED_NOW.toISOString(),
+      status: "active",
+      source: "kindle",
+      sourceBookId: "b-empty",
+      quotePreview: summarizeQuote(""),
+      sourceDate: "2024/01/02"
+    });
+    return serializeImportState(state);
+  }
+  const emptyZh = emptyQuoteLedgerProbe("zh");
+  const emptyEn = emptyQuoteLedgerProbe("en");
+  check(
+    "en 空 quotePreview 落盘仍为基线中文占位且 zh/en 序列化完全一致",
+    summarizeQuote("") === "（无摘抄正文）"
+      && emptyZh === emptyEn
+      && emptyEn.includes('"quotePreview": "（无摘抄正文）"'),
+    `${emptyZh} | ${emptyEn}`
+  );
+
+  // ---- 英文界面渲染账本/预览时按需本地化存储占位，不改变存储值 ----
+  const doc = new MockDocument();
+  placeGlobals(doc);
+  const placeholderLedger = {
+    version: 1 as const,
+    updatedAt: "2026-12-24T10:00:00.000Z",
+    bookMappings: [
+      {
+        source: "kindle" as const,
+        sourceBookId: "kindle:unknown",
+        sourceTitle: IMPORT_STORAGE_TEXT.kindleUnknownTitle,
+        sourceAuthor: "",
+        bookKey: "KEYEXIST",
+        updatedAt: "2026-12-24T10:00:00.000Z"
+      }
+    ],
+    items: {},
+    ignored: [
+      {
+        sourceId: "s-placeholder",
+        source: "apple" as const,
+        bookKey: "KEYATOM",
+        bookName: "（未匹配书目 · ORPHAN1）",
+        quotePreview: IMPORT_STORAGE_TEXT.emptyQuotePreview,
+        sourceDate: "2024/01/02",
+        cardPath: "Excerpts/empty.md",
+        deletedAt: "2026-12-24T10:00:00.000Z",
+        reason: "manual-skip" as const
+      }
+    ],
+    skippedBooks: [],
+    runs: [
+      {
+        id: "run-1",
+        at: "2026/12/24 10:00",
+        source: "tauriview" as const,
+        fileLabel: IMPORT_STORAGE_TEXT.tauriDefaultFileName,
+        createdCount: 0,
+        createdBooks: 0,
+        skippedImported: 0,
+        skippedIgnored: 1,
+        skippedInvalid: 0,
+        failedCount: 0
+      }
+    ]
+  };
+  setLanguage("en");
+  const placeholderFx = makeWorkspace(doc, { ledgerState: placeholderLedger });
+  const placeholderState = (placeholderFx.workspace as unknown as { state: Record<string, unknown> }).state;
+  Object.assign(placeholderState, { view: "ledger", ledgerTab: "ignored", ledgerSourceFilter: "all", ledgerBookFilter: "all", ledgerSearch: "" });
+  const ignoredEnRoot = placeholderFx.paint();
+  const ignoredEnText = ignoredEnRoot.textContent;
+  check(
+    "en 账本渲染：基线中文占位（bookName/quotePreview）按显示映射为英文，不修改存储值",
+    ignoredEnText.includes("(Unmatched book · ORPHAN1)")
+      && ignoredEnText.includes("(No excerpt text)")
+      && !ignoredEnText.includes("（未匹配书目 · ORPHAN1）")
+      && !ignoredEnText.includes("（无摘抄正文）")
+      && placeholderLedger.ignored[0].bookName === "（未匹配书目 · ORPHAN1）"
+      && placeholderLedger.ignored[0].quotePreview === "（无摘抄正文）",
+    ignoredEnText
+  );
+  Object.assign(placeholderState, { ledgerTab: "mappings" });
+  const mappingsEnRoot = placeholderFx.paint();
+  const mappingsEnText = mappingsEnRoot.textContent;
+  check(
+    "en 账本渲染：基线中文 bookMappings.sourceTitle / runs.fileLabel 显示为英文",
+    mappingsEnText.includes("(Unknown title / missing metadata)")
+      && mappingsEnText.includes("TauriView local library")
+      && !mappingsEnText.includes(IMPORT_STORAGE_TEXT.kindleUnknownTitle)
+      && !mappingsEnText.includes(IMPORT_STORAGE_TEXT.tauriDefaultFileName)
+      && placeholderLedger.bookMappings[0].sourceTitle === IMPORT_STORAGE_TEXT.kindleUnknownTitle
+      && placeholderLedger.runs[0].fileLabel === IMPORT_STORAGE_TEXT.tauriDefaultFileName,
+    mappingsEnText
+  );
+  resetZh();
+  const placeholderZhFx = makeWorkspace(doc, { ledgerState: placeholderLedger });
+  const placeholderZhState = (placeholderZhFx.workspace as unknown as { state: Record<string, unknown> }).state;
+  Object.assign(placeholderZhState, { view: "ledger", ledgerTab: "ignored", ledgerSourceFilter: "all", ledgerBookFilter: "all", ledgerSearch: "" });
+  const ignoredZhText = placeholderZhFx.paint().textContent;
+  check(
+    "zh 账本渲染恢复基线中文占位（未匹配书目 / 无摘抄正文 / 手动跳过）",
+    ignoredZhText.includes("（未匹配书目 · ORPHAN1）")
+      && ignoredZhText.includes("（无摘抄正文）")
+      && ignoredZhText.includes("导入时手动跳过")
+  );
+
+  // ---- 预览界面（Step 3 / Step 4）渲染基线中文占位时按需本地化显示 ----
+  setLanguage("en");
+  const previewFx = makeWorkspace(doc);
+  const storedUnknownGroup: ImportBookGroup = {
+    source: "kindle",
+    sourceBookId: "b-unknown",
+    sourceTitle: IMPORT_STORAGE_TEXT.kindleUnknownTitle,
+    sourceAuthor: "",
+    isUnknownMeta: true,
+    matchOrigin: "unknown",
+    candidates: [],
+    action: "pending",
+    targetBookKey: "",
+    rememberSkip: false,
+    conflictReason: "Source has no valid title",
+    newBookDraft: { name: "", author: "", source: "Kindle", status: "在读" }
+  };
+  const storedUnknownItem = makeItem({
+    sourceId: "s-unknown",
+    sourceBookId: "b-unknown",
+    sourceBookTitle: IMPORT_STORAGE_TEXT.kindleUnknownTitle
+  });
+  const previewState = (previewFx.workspace as unknown as { state: Record<string, unknown> }).state;
+  Object.assign(previewState, {
+    step: 3,
+    source: "kindle",
+    parseResult: makeParseResult({ items: [storedUnknownItem] }),
+    groups: [storedUnknownGroup],
+    classified: [{ item: storedUnknownItem, group: storedUnknownGroup, bucket: "skipped", label: "Skipped" }],
+    summary: {
+      newCount: 0,
+      mergeCount: 0,
+      undecidedMergeCount: 0,
+      conflictCount: 0,
+      importedCount: 0,
+      ignoredCount: 0,
+      skippedCount: 1,
+      pendingBooks: 1,
+      newBooksCount: 0
+    },
+    plannedPaths: {},
+    mergeDecisions: {},
+    previewError: null,
+    busy: false
+  });
+  const storedPreviewEnText = previewFx.paint().textContent;
+  Object.assign(previewState, {
+    step: 4,
+    parseResult: makeParseResult({
+      source: "apple",
+      skippedRecords: [
+        {
+          key: "apple:skip:pdf:1",
+          source: "apple",
+          category: "pdf",
+          label: "PDF highlights are out of scope (2 skipped)",
+          count: 1,
+          quotePreview: IMPORT_STORAGE_TEXT.emptyQuotePreview,
+          bookTitle: IMPORT_STORAGE_TEXT.appleOrphanTitleNoAsset
+        }
+      ]
+    }),
+    source: "apple",
+    groups: [],
+    classified: [],
+    summary: {
+      newCount: 0,
+      mergeCount: 0,
+      undecidedMergeCount: 0,
+      conflictCount: 0,
+      importedCount: 0,
+      ignoredCount: 0,
+      skippedCount: 1,
+      pendingBooks: 0,
+      newBooksCount: 0
+    },
+    deferredItemsExpanded: true
+  });
+  const storedDeferredEnText = previewFx.paint().textContent;
+  check(
+    "en 预览渲染：Step 3 未知书名与 Step 4 跳过明细占位按显示映射本地化，不改写存储值",
+    storedPreviewEnText.includes("(Unknown title / missing metadata)")
+      && !storedPreviewEnText.includes(IMPORT_STORAGE_TEXT.kindleUnknownTitle)
+      && storedDeferredEnText.includes("(Unmatched book)")
+      && storedDeferredEnText.includes("(No excerpt text)")
+      && !storedDeferredEnText.includes(IMPORT_STORAGE_TEXT.emptyQuotePreview)
+      && storedUnknownGroup.sourceTitle === IMPORT_STORAGE_TEXT.kindleUnknownTitle,
+    `${storedPreviewEnText}\n---\n${storedDeferredEnText}`
+  );
+
+  // ---- localizeImportStoredText 显示映射覆盖全部已知基线占位/默认名 ----
+  setLanguage("zh");
+  const zhMapped = [
+    IMPORT_STORAGE_TEXT.kindleUnknownTitle,
+    IMPORT_STORAGE_TEXT.appleOrphanTitleNoAsset,
+    "（未匹配书目 · ORPHAN1）",
+    "（元数据缺失）",
+    "（元数据缺失 · ASSET1）",
+    "未匹配书目（orphan1）",
+    IMPORT_STORAGE_TEXT.tauriUnknownBookTitle,
+    IMPORT_STORAGE_TEXT.appleLocationLabel,
+    IMPORT_STORAGE_TEXT.kindleLocationLedgerOnly,
+    "第 12 页 · 位置 #10-12",
+    "第 12 页",
+    "位置 #10-12",
+    IMPORT_STORAGE_TEXT.emptyQuotePreview,
+    IMPORT_STORAGE_TEXT.appleDefaultFileName,
+    IMPORT_STORAGE_TEXT.appleAutoOriginalFileName,
+    IMPORT_STORAGE_TEXT.appleCopyFileName,
+    IMPORT_STORAGE_TEXT.tauriDefaultFileName,
+    "TauriView 手动选择（3 个标注文件）"
+  ].map((value) => localizeImportStoredText(value));
+  const sourceValues = [
+    IMPORT_STORAGE_TEXT.kindleUnknownTitle,
+    IMPORT_STORAGE_TEXT.appleOrphanTitleNoAsset,
+    "（未匹配书目 · ORPHAN1）",
+    "（元数据缺失）",
+    "（元数据缺失 · ASSET1）",
+    "未匹配书目（orphan1）",
+    IMPORT_STORAGE_TEXT.tauriUnknownBookTitle,
+    IMPORT_STORAGE_TEXT.appleLocationLabel,
+    IMPORT_STORAGE_TEXT.kindleLocationLedgerOnly,
+    "第 12 页 · 位置 #10-12",
+    "第 12 页",
+    "位置 #10-12",
+    IMPORT_STORAGE_TEXT.emptyQuotePreview,
+    IMPORT_STORAGE_TEXT.appleDefaultFileName,
+    IMPORT_STORAGE_TEXT.appleAutoOriginalFileName,
+    IMPORT_STORAGE_TEXT.appleCopyFileName,
+    IMPORT_STORAGE_TEXT.tauriDefaultFileName,
+    "TauriView 手动选择（3 个标注文件）"
+  ];
+  setLanguage("en");
+  const enMapped = sourceValues.map((value) => localizeImportStoredText(value));
+  check(
+    "localizeImportStoredText：zh 下映射结果保持基线中文文案，en 下全部转为英文且不改写原值",
+    zhMapped.every((value, index) => value === sourceValues[index])
+      && enMapped.every((value) => value.trim().length > 0 && !hasCjk(value))
+      && enMapped[0] === "(Unknown title / missing metadata)"
+      && enMapped[2] === "(Unmatched book · ORPHAN1)"
+      && enMapped[4] === "(Missing metadata · ASSET1)"
+      && enMapped[5] === "Unmatched book (orphan1)"
+      && enMapped[9] === "Page 12 · Location #10-12"
+      && enMapped[12] === "(No excerpt text)"
+      && enMapped[13] === "Apple Books copy (AEAnnotation + BKLibrary)"
+      && enMapped[17] === "TauriView manual selection (3 annotation files)"
+      && localizeImportStoredText("My Own Book") === "My Own Book"
+      && localizeImportStoredText("") === ""
   );
   resetZh();
 }
