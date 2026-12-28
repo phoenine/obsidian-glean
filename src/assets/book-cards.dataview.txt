@@ -20,9 +20,12 @@ if (!currentBookKey) {
     const container = dv.el("div", "", { cls: "x-card-grid" });
 
     for (const p of pages) {
-      const moodClass = p.mood ? `x-mood-${String(p.mood).trim()}` : "";
+      const mood = p.mood ? String(p.mood).trim() : "";
+      const moodClass = mood ? `x-mood-${mood}` : "";
+      const cardClass = `x-card x-card-clickable${mood ? " zz-mood" : ""}${moodClass ? ` ${moodClass}` : ""}`;
       const card = container.createEl("article", {
-        cls: `x-card x-card-clickable ${moodClass}`
+        cls: cardClass,
+        attr: mood ? { "data-zz-mood": mood } : {}
       });
 
       // 点击整张卡片跳转

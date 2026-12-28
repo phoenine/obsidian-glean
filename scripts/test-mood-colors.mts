@@ -34,6 +34,16 @@ import {
 } from "../src/utils/mood-colors.ts";
 import { aggregateMoods, resolveMoodPaletteMap } from "../src/utils/explore-logic.ts";
 import { buildMoodDistribution, computeReadingStats } from "../src/utils/stats-logic.ts";
+import {
+  MOOD_THEME_STYLE_ID,
+  MoodThemeStyleController,
+  buildMoodThemeCss,
+  createMoodThemeStyleHost,
+  deriveMoodCardThemeTokens,
+  escapeCssIdentifier,
+  escapeCssString,
+  type MoodThemeStyleElement
+} from "../src/utils/mood-theme.ts";
 import type { Excerpt } from "../src/types.ts";
 
 let failures = 0;
@@ -58,6 +68,77 @@ function excerpt(overrides: Partial<Excerpt>): Excerpt {
 }
 
 const isHex = (value: unknown): boolean => /^#[0-9a-f]{6}$/.test(String(value));
+
+interface ParsedCssRule {
+  selector: string;
+  body: string;
+}
+
+/** 轻量 CSS 规则切分（跳过转义字符与字符串，供注入 / 作用域断言）。 */
+function parseCssRules(css: string): ParsedCssRule[] {
+  const withoutComments = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const rules: ParsedCssRule[] = [];
+  let selector = "";
+  let body = "";
+  let inBody = false;
+  let quote = "";
+  for (let index = 0; index < withoutComments.length; index += 1) {
+    const char = withoutComments[index];
+    if (char === "\\") {
+      const pair = `${char}${withoutComments[index + 1] ?? ""}`;
+      if (inBody) body += pair;
+      else selector += pair;
+      index += 1;
+      continue;
+    }
+    if (quote) {
+      if (inBody) body += char;
+      else selector += char;
+      if (char === quote) quote = "";
+      continue;
+    }
+    if (char === "\"" || char === "'") {
+      quote = char;
+      if (inBody) body += char;
+      else selector += char;
+      continue;
+    }
+    if (!inBody && char === "{") {
+      inBody = true;
+      body = "";
+      continue;
+    }
+    if (inBody && char === "}") {
+      rules.push({ selector: selector.trim(), body });
+      selector = "";
+      body = "";
+      inBody = false;
+      continue;
+    }
+    if (inBody) body += char;
+    else selector += char;
+  }
+  return rules;
+}
+
+function selectorList(selector: string): string[] {
+  return selector.split(",\n").map((item) => item.trim()).filter(Boolean);
+}
+
+/** 从动态 CSS 中按心情读取新模板钩子规则里的卡片 CSS 变量。 */
+function extractMoodTokens(css: string, mood: string, dark: boolean): Record<string, string> {
+  const hook = `.x-card.zz-mood[data-zz-mood="${escapeCssString(mood)}"]`;
+  const target = dark ? `body.theme-dark ${hook}` : hook;
+  const rule = parseCssRules(css).find((item) => selectorList(item.selector).includes(target));
+  if (!rule) return {};
+  const tokens: Record<string, string> = {};
+  const tokenRegex = /(--zz-mood-card-[a-z-]+)\s*:\s*(#[0-9a-f]{6})\s*;/g;
+  let match: RegExpExecArray | null;
+  while ((match = tokenRegex.exec(rule.body))) {
+    tokens[match[1]] = match[2];
+  }
+  return tokens;
+}
 
 console.log("颜色校验与规范化");
 check("6 位 hex 归一化为小写（去首尾空白）", normalizeHexColor(" #3E84E6 ") === "#3e84e6");
@@ -602,6 +683,564 @@ check(
     return legacyMoodNames.every((mood) =>
       JSON.stringify(direct[mood]) === JSON.stringify(unifiedMap[mood])
     );
+  })()
+);
+
+console.log("笔记卡片动态 CSS 生成（Item 69）");
+const cardTokenSamples = [
+  ...DEFAULT_MOOD_NAMES.map((name) => ({ name, palette: getMoodPalettePair(name, DEFAULT_MOOD_COLORS[name]) })),
+  { name: "专注", palette: getMoodPalettePair("专注", "#ff8800") },
+  { name: "夜读", palette: getMoodPalettePair("夜读", "#0b7285") },
+  { name: "灵感", palette: getMoodPalettePair("灵感", "#c94f8a") }
+];
+for (const { name, palette } of cardTokenSamples) {
+  const tokens = deriveMoodCardThemeTokens(palette);
+  check(
+    `卡片 token「${name}」浅/深色全部为合法 hex 且两套不同`,
+    [tokens.light, tokens.dark].every((item) =>
+      [item.dot, item.bg, item.bgEnd, item.border, item.text, item.stripeFrom, item.stripeTo, item.tagBg, item.tagText]
+        .every(isHex)
+    )
+      && tokens.light.bg !== tokens.dark.bg
+      && tokens.light.text !== tokens.dark.text,
+    JSON.stringify(tokens)
+  );
+  check(
+    `卡片 token「${name}」文字在卡片渐变底与标签底达 WCAG AA`,
+    contrastRatio(tokens.light.text, tokens.light.bg) >= 4.5
+      && contrastRatio(tokens.light.text, tokens.light.bgEnd) >= 4.5
+      && contrastRatio(tokens.light.text, tokens.light.tagBg) >= 4.5
+      && contrastRatio(tokens.dark.text, tokens.dark.bg) >= 4.5
+      && contrastRatio(tokens.dark.text, tokens.dark.bgEnd) >= 4.5
+      && contrastRatio(tokens.dark.text, tokens.dark.tagBg) >= 4.5,
+    JSON.stringify(tokens)
+  );
+}
+
+const defaultThemeCss = buildMoodThemeCss(DEFAULT_MOOD_NAMES, [], DEFAULT_MOOD_COLORS);
+check(
+  "动态 CSS 含来源注释并覆盖默认 5 色全部心情",
+  defaultThemeCss.startsWith("/* 拾墨 Glean")
+    && DEFAULT_MOOD_NAMES.every((name) => defaultThemeCss.includes(`data-zz-mood="${name}"`)),
+  defaultThemeCss.slice(0, 200)
+);
+for (const name of DEFAULT_MOOD_NAMES) {
+  const expectedPair = getMoodPalettePair(name, DEFAULT_MOOD_COLORS[name]);
+  const lightTokens = extractMoodTokens(defaultThemeCss, name, false);
+  const darkTokens = extractMoodTokens(defaultThemeCss, name, true);
+  check(
+    `默认心情「${name}」动态 CSS 浅色 token 与方案 A 定稿一致`,
+    Object.keys(lightTokens).length === 9
+      && lightTokens["--zz-mood-card-dot"] === DEFAULT_MOOD_COLORS[name]
+      && lightTokens["--zz-mood-card-dot"] === expectedPair.light.dot
+      && lightTokens["--zz-mood-card-bg"] === expectedPair.light.bg
+      && lightTokens["--zz-mood-card-border"] === expectedPair.light.border
+      && lightTokens["--zz-mood-card-text"] === expectedPair.light.text,
+    JSON.stringify(lightTokens)
+  );
+  check(
+    `默认心情「${name}」动态 CSS 深色 token 与统一配色一致`,
+    Object.keys(darkTokens).length === 9
+      && darkTokens["--zz-mood-card-dot"] === expectedPair.dark.dot
+      && darkTokens["--zz-mood-card-dot"] === expectedDarkDots[name]
+      && darkTokens["--zz-mood-card-bg"] === expectedPair.dark.bg
+      && darkTokens["--zz-mood-card-border"] === expectedPair.dark.border
+      && darkTokens["--zz-mood-card-text"] === expectedPair.dark.text,
+    JSON.stringify(darkTokens)
+  );
+}
+
+const customThemeCss = buildMoodThemeCss(
+  ["冷静", "专注"],
+  [],
+  { "冷静": "#112233", "专注": "#ff8800" }
+);
+const focusPair = getMoodPalettePair("专注", "#ff8800");
+const focusLightTokens = extractMoodTokens(customThemeCss, "专注", false);
+const focusDarkTokens = extractMoodTokens(customThemeCss, "专注", true);
+check(
+  "自定义配置色优先于默认/自动色并写入浅深色 token",
+  focusLightTokens["--zz-mood-card-dot"] === "#ff8800"
+    && focusLightTokens["--zz-mood-card-bg"] === focusPair.light.bg
+    && focusLightTokens["--zz-mood-card-border"] === focusPair.light.border
+    && focusLightTokens["--zz-mood-card-text"] === focusPair.light.text
+    && focusDarkTokens["--zz-mood-card-dot"] === focusPair.dark.dot
+    && focusDarkTokens["--zz-mood-card-bg"] === focusPair.dark.bg,
+  JSON.stringify({ focusLightTokens, focusDarkTokens })
+);
+check(
+  "默认心情被配置色覆盖时以配置色为准",
+  extractMoodTokens(customThemeCss, "冷静", false)["--zz-mood-card-dot"] === "#112233"
+    && extractMoodTokens(customThemeCss, "冷静", false)["--zz-mood-card-bg"]
+      === getMoodPalettePair("冷静", "#112233").light.bg
+);
+
+const legacyThemeCss = buildMoodThemeCss(legacyConfiguredMoods, legacyExcerpts, legacyMoodColors);
+const themeMoodNames = [...legacyConfiguredMoods, ...legacyMoodNames];
+check(
+  "动态 CSS 覆盖设置心情与全部遗留自定义心情",
+  themeMoodNames.every((mood) => {
+    const light = extractMoodTokens(legacyThemeCss, mood, false);
+    const dark = extractMoodTokens(legacyThemeCss, mood, true);
+    return Object.keys(light).length === 9 && Object.keys(dark).length === 9;
+  })
+);
+const legacyThemeLightDots = legacyMoodNames.map(
+  (mood) => extractMoodTokens(legacyThemeCss, mood, false)["--zz-mood-card-dot"]
+);
+const legacyThemeDarkDots = legacyMoodNames.map(
+  (mood) => extractMoodTokens(legacyThemeCss, mood, true)["--zz-mood-card-dot"]
+);
+check(
+  "多个遗留自定义心情动态 CSS 色互不撞色且避开默认/已配置色",
+  new Set(legacyThemeLightDots).size === legacyMoodNames.length
+    && new Set(legacyThemeDarkDots).size === legacyMoodNames.length
+    && legacyThemeLightDots.every((color) =>
+      isHex(color)
+      && color !== "#c94f8a"
+      && !Object.values(DEFAULT_MOOD_COLORS).includes(color)
+    ),
+  JSON.stringify(legacyThemeLightDots)
+);
+check(
+  "动态 CSS 卡片色点与统一映射/聚合统计跨消费点一致",
+  legacyMoodNames.every((mood) => {
+    const mapPalette = lookupMoodPalette(unifiedMap, mood)!;
+    const statRow = statRowsForward.find((row) => row.label === mood)!;
+    const light = extractMoodTokens(legacyThemeCss, mood, false);
+    const dark = extractMoodTokens(legacyThemeCss, mood, true);
+    return light["--zz-mood-card-dot"] === mapPalette.light.dot
+      && dark["--zz-mood-card-dot"] === mapPalette.dark.dot
+      && light["--zz-mood-card-dot"] === statRow.dotColor
+      && dark["--zz-mood-card-dot"] === statRow.darkDotColor
+      && light["--zz-mood-card-bg"] === mapPalette.light.bg
+      && dark["--zz-mood-card-bg"] === mapPalette.dark.bg;
+  })
+);
+const legacyThemeCssReversed = buildMoodThemeCss(
+  [...legacyConfiguredMoods].reverse(),
+  [...legacyExcerpts].reverse(),
+  legacyMoodColors
+);
+check(
+  "动态 CSS 遗留心情配色对设置/摘抄顺序变化稳定",
+  legacyMoodNames.every((mood) =>
+    extractMoodTokens(legacyThemeCssReversed, mood, false)["--zz-mood-card-dot"]
+      === extractMoodTokens(legacyThemeCss, mood, false)["--zz-mood-card-dot"]
+    && extractMoodTokens(legacyThemeCssReversed, mood, true)["--zz-mood-card-dot"]
+      === extractMoodTokens(legacyThemeCss, mood, true)["--zz-mood-card-dot"]
+  )
+);
+const initialThemeCss = buildMoodThemeCss(["冷静", "专注"], [], { "专注": "#ff8800" });
+check(
+  "摘抄为空时初始注入覆盖全部设置心情",
+  Boolean(extractMoodTokens(initialThemeCss, "冷静", false)["--zz-mood-card-dot"])
+    && Boolean(extractMoodTokens(initialThemeCss, "专注", false)["--zz-mood-card-dot"])
+    && !initialThemeCss.includes('data-zz-mood="顿悟"')
+);
+const refreshedThemeCss = buildMoodThemeCss(
+  ["冷静", "专注"],
+  [excerpt({ path: "legacy/new.md", mood: "顿悟" })],
+  { "专注": "#ff8800" }
+);
+check(
+  "摘抄新增遗留自定义心情后重建样式包含该心情",
+  refreshedThemeCss.includes('data-zz-mood="顿悟"')
+    && Boolean(extractMoodTokens(refreshedThemeCss, "顿悟", false)["--zz-mood-card-dot"])
+    && Boolean(extractMoodTokens(refreshedThemeCss, "顿悟", true)["--zz-mood-card-dot"])
+);
+
+console.log("心情名 CSS 转义与注入防护");
+check(
+  "escapeCssIdentifier 按 CSS.escape 口径转义空白/引号/反斜杠/首数字并保留中文",
+  escapeCssIdentifier("冷静") === "冷静"
+    && escapeCssIdentifier("夜 读") === "夜\\ 读"
+    && escapeCssIdentifier("a\"b") === "a\\\"b"
+    && escapeCssIdentifier("a'b") === "a\\'b"
+    && escapeCssIdentifier("a\\b") === "a\\\\b"
+    && escapeCssIdentifier("1abc") === "\\31 abc"
+    && escapeCssIdentifier("-") === "\\-"
+    && escapeCssIdentifier("</style>") === "\\3c \\/style\\3e "
+);
+check(
+  "escapeCssString 转义双引号/反斜杠/空白/控制字符与 </style>",
+  escapeCssString("冷静") === "冷静"
+    && escapeCssString("夜 读") === "夜\\ 读"
+    && escapeCssString("a\"b") === "a\\\"b"
+    && escapeCssString("a'b") === "a\\'b"
+    && escapeCssString("a\\b") === "a\\\\b"
+    && escapeCssString("a\nb") === "a\\a b"
+    && escapeCssString("</style>") === "\\3c \\/style\\3e "
+);
+const maliciousMoods = [
+  "夜 读",
+  "a\"b",
+  "a'b",
+  "a\\b",
+  "</style><script>alert(1)</script>",
+  "evil\"; } body { background: red; } .x {",
+  "semi;colon{brace}",
+  "line\nbreak",
+  "1digit",
+  "$dollar@at",
+  "emoji😀"
+];
+const legacyMaliciousMood = "legacy\"</style>\\mood";
+const maliciousCss = buildMoodThemeCss(
+  ["冷静", ...maliciousMoods],
+  [excerpt({ path: "malicious/legacy.md", mood: legacyMaliciousMood })],
+  { "冷静": "#3e84e6" }
+);
+const maliciousRules = parseCssRules(maliciousCss);
+const expectedMaliciousMoodCount = 1 + maliciousMoods.length + 1;
+check(
+  "恶意/特殊心情名生成 CSS 不抛错且不出现原始 </style> 或脚本标签",
+  !/<\/style/i.test(maliciousCss)
+    && !/<script/i.test(maliciousCss)
+    && !maliciousCss.includes("background: red")
+    && !maliciousCss.includes("} body {")
+);
+check(
+  "恶意/特殊心情名生成规则数量稳定（每个心情 6 条规则）",
+  maliciousRules.length === expectedMaliciousMoodCount * 6,
+  `got ${maliciousRules.length}, expected ${expectedMaliciousMoodCount * 6}`
+);
+check(
+  "恶意/特殊心情名所有规则选择器均限定在 .x-card 作用域",
+  maliciousRules.every((rule) =>
+    selectorList(rule.selector).every((selector) =>
+      selector.startsWith(".x-card") || selector.startsWith("body.theme-dark .x-card")
+    )
+  )
+);
+check(
+  "恶意/特殊心情名规则体只包含预期声明与合法 hex 颜色",
+  maliciousRules.every((rule) => {
+    const declarations = rule.body.split(";").map((item) => item.trim()).filter(Boolean);
+    return declarations.length > 0 && declarations.every((declaration) => {
+      const colonIndex = declaration.indexOf(":");
+      if (colonIndex <= 0) return false;
+      const property = declaration.slice(0, colonIndex).trim();
+      const value = declaration.slice(colonIndex + 1).trim();
+      if (property.startsWith("--zz-mood-card-")) return isHex(value);
+      if (property === "border-color" || property === "color" || property === "background") {
+        return value.length > 0 && !/red|script|<\/?style/i.test(value);
+      }
+      return false;
+    });
+  })
+);
+check(
+  "特殊心情名属性值转义后写入 data-zz-mood 选择器",
+  maliciousMoods.every((mood) =>
+    maliciousCss.includes(`data-zz-mood="${escapeCssString(mood)}"`)
+      && maliciousCss.includes(`.x-card.x-mood-${escapeCssIdentifier(mood)}`)
+  )
+    && maliciousCss.includes(`data-zz-mood="${escapeCssString(legacyMaliciousMood)}"`)
+);
+
+console.log("旧模板兼容与新钩子作用域");
+const defaultThemeRules = parseCssRules(defaultThemeCss);
+check(
+  "动态 CSS 同时生成新稳定钩子与旧模板兼容类规则（卡片/::after/.x-tag）",
+  DEFAULT_MOOD_NAMES.every((name) =>
+    defaultThemeCss.includes(`.x-card.zz-mood[data-zz-mood="${name}"]`)
+      && defaultThemeCss.includes(`.x-card.zz-mood[data-zz-mood="${name}"]::after`)
+      && defaultThemeCss.includes(`.x-card.zz-mood[data-zz-mood="${name}"] .x-tag`)
+      && defaultThemeCss.includes(`.x-card.x-mood-${name}`)
+      && defaultThemeCss.includes(`.x-card.x-mood-${name}::after`)
+      && defaultThemeCss.includes(`.x-card.x-mood-${name} .x-tag`)
+  )
+);
+check(
+  "动态 CSS 包含 body.theme-dark 深浅色覆盖规则",
+  DEFAULT_MOOD_NAMES.every((name) =>
+    defaultThemeCss.includes(`body.theme-dark .x-card.zz-mood[data-zz-mood="${name}"]`)
+      && defaultThemeCss.includes(`body.theme-dark .x-card.zz-mood[data-zz-mood="${name}"]::after`)
+      && defaultThemeCss.includes(`body.theme-dark .x-card.zz-mood[data-zz-mood="${name}"] .x-tag`)
+      && defaultThemeCss.includes(`body.theme-dark .x-card.x-mood-${name}`)
+      && defaultThemeCss.includes(`body.theme-dark .x-card.x-mood-${name}::after`)
+      && defaultThemeCss.includes(`body.theme-dark .x-card.x-mood-${name} .x-tag`)
+  )
+);
+check(
+  "动态 CSS 无裸全局/非 x-card 规则（不污染工作台与全站）",
+  defaultThemeRules.every((rule) =>
+    selectorList(rule.selector).every((selector) =>
+      selector.startsWith(".x-card") || selector.startsWith("body.theme-dark .x-card")
+    )
+  )
+    && !defaultThemeCss.includes(".markdown-preview-view")
+    && !defaultThemeCss.includes(".zhaizhai-view")
+    && !/^\s*:root\b/m.test(defaultThemeCss)
+    && !/^\s*body\s*\{/m.test(defaultThemeCss)
+    && !/^\s*\*\s*\{/m.test(defaultThemeCss)
+    && !/^\s*\.x-tag\s*\{/m.test(defaultThemeCss)
+);
+check(
+  "旧模板覆盖规则优先级高于 KnowledgeOS 单类与深色卡规则",
+  defaultThemeCss.includes(".x-card.zz-mood[data-zz-mood=\"冷静\"],\n.x-card.x-mood-冷静 {")
+    && defaultThemeCss.includes("body.theme-dark .x-card.x-mood-冷静 {")
+    && defaultThemeCss.includes("body.theme-dark .x-card.zz-mood[data-zz-mood=\"冷静\"],\nbody.theme-dark .x-card.x-mood-冷静 {")
+    && defaultThemeRules.every((rule) => {
+      const selectors = selectorList(rule.selector);
+      return selectors.every((selector) => {
+        const baseSelector = selector.replace("body.theme-dark ", "");
+        return baseSelector.startsWith(".x-card.zz-mood[data-zz-mood=")
+          || baseSelector.startsWith(".x-card.x-mood-");
+      });
+    })
+);
+
+console.log("笔记卡片 dataviewjs 模板资产断言");
+const templateSource = await readFile("src/assets/book-cards.dataview.txt", "utf8");
+check(
+  "笔记卡片模板保留 x-card/x-mood 兼容类并新增稳定属性与类",
+  templateSource.includes("x-card x-card-clickable")
+    && templateSource.includes("x-mood-${mood}")
+    && templateSource.includes("zz-mood")
+    && templateSource.includes("\"data-zz-mood\": mood")
+    && templateSource.includes("attr:")
+    && templateSource.includes("const mood = p.mood ? String(p.mood).trim() : \"\";")
+);
+check(
+  "笔记卡片模板保留洗牌/跳转/标签/章节页码/insight 行为",
+  templateSource.includes("Math.random()")
+    && templateSource.includes("openLinkText(p.file.path")
+    && templateSource.includes("x-tag")
+    && templateSource.includes("x-meta")
+    && templateSource.includes("x-insight")
+    && templateSource.includes("✦ ${p.insight}")
+);
+
+class TemplateFakeElement {
+  tag: string;
+  cls: string;
+  text: string;
+  attrs: Record<string, string>;
+  children: TemplateFakeElement[] = [];
+  listeners: Array<{ type: string; handler: () => void }> = [];
+
+  constructor(tag: string, options: Record<string, unknown> = {}) {
+    this.tag = tag;
+    this.cls = typeof options.cls === "string" ? options.cls : "";
+    this.text = typeof options.text === "string" ? options.text : "";
+    this.attrs = options.attr && typeof options.attr === "object"
+      ? { ...(options.attr as Record<string, string>) }
+      : {};
+  }
+
+  createEl(tag: string, options: Record<string, unknown> = {}): TemplateFakeElement {
+    const child = new TemplateFakeElement(tag, options);
+    this.children.push(child);
+    return child;
+  }
+
+  addEventListener(type: string, handler: () => void): void {
+    this.listeners.push({ type, handler });
+  }
+}
+
+function runBookCardsTemplate(pages: Array<Record<string, unknown>>): TemplateFakeElement {
+  const container = new TemplateFakeElement("div", { cls: "x-card-grid" });
+  const dv = {
+    current: () => ({ book_key: "BOOK_KEY" }),
+    pages: () => ({
+      where() {
+        return this;
+      },
+      array: () => pages
+    }),
+    paragraph: () => undefined,
+    el: () => container
+  };
+  const app = { workspace: { openLinkText: () => undefined } };
+  const code = templateSource.split("{{EXCERPTS_FOLDER}}").join("读书卡片");
+  const originalRandom = Math.random;
+  Math.random = () => 0.999999999;
+  try {
+    new Function("dv", "app", code)(dv, app);
+  } finally {
+    Math.random = originalRandom;
+  }
+  return container;
+}
+
+const templateContainer = runBookCardsTemplate([
+  {
+    quote: "正常心情。",
+    mood: "冷静",
+    tags: "认知",
+    chapter: 1,
+    page: 2,
+    insight: "感悟",
+    book: "[[《认知觉醒》]]"
+  },
+  { quote: "空心情。", mood: "" },
+  { quote: "缺失心情。" },
+  { quote: "空白心情。", mood: "   " },
+  { quote: "带空格心情。", mood: "夜 读" }
+]);
+const templateCards = templateContainer.children;
+check(
+  "模板对 p.mood 为空/缺失安全且不产生心情钩子",
+  templateCards.length === 5
+    && templateCards[1].cls === "x-card x-card-clickable"
+    && templateCards[2].cls === "x-card x-card-clickable"
+    && templateCards[3].cls === "x-card x-card-clickable"
+    && !("data-zz-mood" in templateCards[1].attrs)
+    && !("data-zz-mood" in templateCards[2].attrs)
+    && !("data-zz-mood" in templateCards[3].attrs),
+  templateCards.map((card) => JSON.stringify({ cls: card.cls, attrs: card.attrs })).join("\n")
+);
+check(
+  "模板卡片同时写入稳定钩子与 x-mood 兼容类",
+  templateCards[0].cls === "x-card x-card-clickable zz-mood x-mood-冷静"
+    && templateCards[0].attrs["data-zz-mood"] === "冷静"
+    && templateCards[4].cls.startsWith("x-card x-card-clickable zz-mood")
+    && templateCards[4].attrs["data-zz-mood"] === "夜 读",
+  JSON.stringify(templateCards.map((card) => ({ cls: card.cls, attrs: card.attrs })))
+);
+check(
+  "模板仍渲染标签/来源/章节页码与 ✦ 感悟",
+  (() => {
+    const normalCard = templateCards[0];
+    const head = normalCard.children.find((child) => child.cls === "x-card-head");
+    const body = normalCard.children.find((child) => child.cls === "x-card-body");
+    const foot = normalCard.children.find((child) => child.cls === "x-card-foot");
+    const tag = head?.children.find((child) => child.cls === "x-tag");
+    const quote = body?.children.find((child) => child.cls === "x-quote");
+    const source = foot?.children.find((child) => child.cls === "x-source");
+    const meta = foot?.children.find((child) => child.cls === "x-meta");
+    const insight = foot?.children.find((child) => child.cls === "x-insight");
+    return tag?.text === "# 认知"
+      && quote?.text.includes("正常心情")
+      && source?.text.includes("认知觉醒")
+      && meta?.text === "第1章，第2页"
+      && insight?.text === "✦ 感悟";
+  })()
+);
+
+console.log("动态样式注入生命周期与幂等");
+class FakeMoodStyleElement implements MoodThemeStyleElement {
+  id = "";
+  textContent: string | null = null;
+  attributes = new Map<string, string>();
+  removed = false;
+
+  constructor(private doc: FakeMoodDocument) {}
+
+  setAttribute(name: string, value: string): void {
+    this.attributes.set(name, value);
+  }
+
+  remove(): void {
+    if (this.removed) return;
+    this.removed = true;
+    this.doc.removeStyle(this);
+  }
+}
+
+class FakeMoodDocument {
+  styles: FakeMoodStyleElement[] = [];
+  head = {
+    appendChild: (element: FakeMoodStyleElement): void => {
+      this.styles.push(element);
+    }
+  };
+
+  createElement(tag: string): FakeMoodStyleElement {
+    if (tag !== "style") throw new Error(`Unexpected tag: ${tag}`);
+    return new FakeMoodStyleElement(this);
+  }
+
+  getElementById(id: string): FakeMoodStyleElement | null {
+    return this.styles.find((style) => style.id === id) ?? null;
+  }
+
+  querySelectorAll(selector: string): FakeMoodStyleElement[] {
+    if (!selector.startsWith("#")) return [];
+    const id = selector.slice(1);
+    return this.styles.filter((style) => style.id === id);
+  }
+
+  removeStyle(element: FakeMoodStyleElement): void {
+    const index = this.styles.indexOf(element);
+    if (index >= 0) this.styles.splice(index, 1);
+  }
+}
+
+const fakeMoodDocument = new FakeMoodDocument();
+const moodStyleController = new MoodThemeStyleController(
+  createMoodThemeStyleHost(fakeMoodDocument as unknown as Document)
+);
+moodStyleController.update(DEFAULT_MOOD_NAMES, [], DEFAULT_MOOD_COLORS);
+const firstStyle = fakeMoodDocument.styles[0];
+check(
+  "注入创建唯一 #zz-mood-theme style 并写入默认配色",
+  fakeMoodDocument.styles.length === 1
+    && firstStyle.id === MOOD_THEME_STYLE_ID
+    && firstStyle.attributes.get("data-zz-mood-theme") === "true"
+    && firstStyle.textContent === buildMoodThemeCss(DEFAULT_MOOD_NAMES, [], DEFAULT_MOOD_COLORS)
+    && Boolean(firstStyle.textContent?.includes("--zz-mood-card-dot: #3e84e6;"))
+);
+moodStyleController.update(DEFAULT_MOOD_NAMES, [], DEFAULT_MOOD_COLORS);
+check(
+  "重复注入幂等：仅保留一份 style 且复用同一元素",
+  fakeMoodDocument.styles.length === 1 && fakeMoodDocument.styles[0] === firstStyle
+);
+moodStyleController.update(
+  ["专注"],
+  [excerpt({ path: "legacy/theme.md", mood: "顿悟" })],
+  { "专注": "#ff8800" }
+);
+check(
+  "设置/摘抄变化后更新同一 style 内容",
+  fakeMoodDocument.styles.length === 1
+    && fakeMoodDocument.styles[0] === firstStyle
+    && Boolean(firstStyle.textContent?.includes('data-zz-mood="专注"'))
+    && Boolean(firstStyle.textContent?.includes("--zz-mood-card-dot: #ff8800;"))
+    && Boolean(firstStyle.textContent?.includes('data-zz-mood="顿悟"'))
+    && !firstStyle.textContent?.includes('data-zz-mood="冷静"')
+);
+const duplicateStyle = fakeMoodDocument.createElement("style");
+duplicateStyle.id = MOOD_THEME_STYLE_ID;
+fakeMoodDocument.head.appendChild(duplicateStyle);
+moodStyleController.update(["冷静"], [], { "冷静": "#112233" });
+check(
+  "预设重复 style 时仅保留一份并更新内容",
+  fakeMoodDocument.styles.length === 1
+    && fakeMoodDocument.styles[0] === firstStyle
+    && duplicateStyle.removed
+    && Boolean(fakeMoodDocument.styles[0].textContent?.includes("--zz-mood-card-dot: #112233;"))
+);
+moodStyleController.remove();
+check(
+  "卸载 remove 移除样式",
+  fakeMoodDocument.styles.length === 0 && firstStyle.removed
+);
+moodStyleController.remove();
+check("卸载后再次 remove 不抛错且保持为空", fakeMoodDocument.styles.length === 0);
+moodStyleController.update(["冷静"], [], { "冷静": "#112233" });
+check(
+  "移除后再次注入重新创建样式",
+  fakeMoodDocument.styles.length === 1
+    && fakeMoodDocument.styles[0] !== firstStyle
+    && fakeMoodDocument.styles[0].id === MOOD_THEME_STYLE_ID
+    && Boolean(fakeMoodDocument.styles[0].textContent?.includes('data-zz-mood="冷静"'))
+);
+const mainLifecycleSource = await readFile("src/main.ts", "utf8");
+check(
+  "main.ts 在 onload 注入、设置/摘抄刷新时重建、onunload 移除",
+  (() => {
+    const source = mainLifecycleSource;
+    return source.includes("new MoodThemeStyleController(createMoodThemeStyleHost(document))")
+      && source.includes("this.refreshMoodTheme();")
+      && source.includes("this.moodThemeStyle?.remove();")
+      && source.includes("this.moodThemeStyle = null;")
+      && /refreshViews\(path\?: string\): void \{\s*if \(path !== undefined && !this\.isRelevantPath\(path\)\) return;\s*this\.refreshMoodTheme\(\);/.test(source)
+      && /refreshMoodTheme\(\): void \{[\s\S]*?this\.moodThemeStyle\.update\(this\.settings\.moods, excerpts, this\.settings\.moodColors\);/.test(source)
+      && /async saveSettings\(\): Promise<void> \{\s*await this\.saveData\(this\.settings\);\s*this\.refreshViews\(\);/.test(source);
   })()
 );
 

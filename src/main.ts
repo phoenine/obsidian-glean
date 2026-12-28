@@ -9,6 +9,7 @@ import { BookFormModal } from "./ui/book-form-modal";
 import { ExcerptFormModal } from "./ui/excerpt-form-modal";
 import { ZhaiZhaiView } from "./ui/center-view";
 import { classifyZhaiZhaiLeaves, isMainAreaLeaf, type ExcerptReturnTo } from "./utils/view-logic";
+import { MoodThemeStyleController, createMoodThemeStyleHost } from "./utils/mood-theme";
 
 export default class ZhaiZhaiPlugin extends Plugin {
   settings: ZhaiZhaiSettings;
@@ -17,6 +18,7 @@ export default class ZhaiZhaiPlugin extends Plugin {
   thinkingAi: ThinkingAi;
   imports: ImportService;
   private unloaded = false;
+  private moodThemeStyle: MoodThemeStyleController | null = null;
 
   async onload(): Promise<void> {
     this.unloaded = false;
@@ -33,6 +35,10 @@ export default class ZhaiZhaiPlugin extends Plugin {
       new Notice(`拾墨导入账本读取失败：${this.imports.getLoadError()}`);
     }
     this.thinkingAi = new ThinkingAi();
+
+    // 笔记阅读视图 x-card 卡片跟随心情配色：注入全局样式，并在设置 / 摘抄刷新时重建。
+    this.moodThemeStyle = new MoodThemeStyleController(createMoodThemeStyleHost(document));
+    this.refreshMoodTheme();
 
     this.registerView(ZHAIZHAI_VIEW_TYPE, (leaf) => new ZhaiZhaiView(leaf, this));
 
@@ -81,12 +87,17 @@ export default class ZhaiZhaiPlugin extends Plugin {
 
     // 旧版本把拾墨挂在左右侧栏；布局恢复后清理这些遗留 leaf，必要时在中间主区重新打开。
     this.app.workspace.onLayoutReady(() => {
-      if (!this.unloaded) this.migrateLegacyLeaves();
+      if (!this.unloaded) {
+        this.refreshMoodTheme();
+        this.migrateLegacyLeaves();
+      }
     });
   }
 
   onunload(): void {
     this.unloaded = true;
+    this.moodThemeStyle?.remove();
+    this.moodThemeStyle = null;
     this.app.workspace.detachLeavesOfType(ZHAIZHAI_VIEW_TYPE);
   }
 
@@ -168,6 +179,7 @@ export default class ZhaiZhaiPlugin extends Plugin {
 
   refreshViews(path?: string): void {
     if (path !== undefined && !this.isRelevantPath(path)) return;
+    this.refreshMoodTheme();
     for (const leaf of this.app.workspace.getLeavesOfType(ZHAIZHAI_VIEW_TYPE)) {
       if (!isMainAreaLeaf(leaf, this.app.workspace.rootSplit)) continue;
       const view = leaf.view;
@@ -175,6 +187,13 @@ export default class ZhaiZhaiPlugin extends Plugin {
         view.render();
       }
     }
+  }
+
+  /** 重建笔记卡片心情配色样式：设置心情 ∪ 已加载摘抄数据中的遗留自定义心情。 */
+  refreshMoodTheme(): void {
+    if (!this.moodThemeStyle || !this.excerpts) return;
+    const excerpts = this.excerpts.listExcerpts();
+    this.moodThemeStyle.update(this.settings.moods, excerpts, this.settings.moodColors);
   }
 
   /** 清理旧版本遗留在左右侧栏 / 非主区的拾墨 leaf，必要时迁移到中间主区。 */
