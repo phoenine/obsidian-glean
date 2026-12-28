@@ -26,6 +26,7 @@ import {
   buildEmbedMoodCssVars,
   buildEmbedMoodPaletteMap,
   buildEmbedOpenNoteLabel,
+  buildEmbedWorkspaceLabel,
   createSeededRandom,
   deriveBookEmbedEmptyState,
   filterEmbedExcerpts,
@@ -470,9 +471,16 @@ console.log("筛选 / 排序 / 随机锁定 / 截断 / 空态");
     formatEmbedExcerptDate("2024/02/02") === "2024-02-02"
       && formatEmbedExcerptDate("2024-02-02") === "2024-02-02"
       && formatEmbedExcerptDate("") === ""
-      && buildEmbedOpenNoteLabel("读书卡片/文章摘要_1.md") === "打开原笔记：文章摘要_1.md"
-      && buildEmbedCardAriaLabel({ quote: "", chapter: 1, page: 2 }).includes("打开拾墨摘抄详情")
+      && BOOK_EMBED_COPY.openNoteButton === "打开原文笔记"
+      && BOOK_EMBED_COPY.openWorkspaceButton === "在拾墨工作台查看"
+      && buildEmbedOpenNoteLabel("读书卡片/文章摘要_1.md") === "打开原文笔记：文章摘要_1.md"
+      && buildEmbedCardAriaLabel({ quote: "", chapter: 1, page: 2 }).includes("打开原文笔记")
       && buildEmbedCardAriaLabel({ quote: "一".repeat(40), chapter: 1, page: 2 }).includes("…")
+      && buildEmbedCardAriaLabel({ path: "读书卡片/文章摘要_1.md", quote: "任意摘抄", chapter: 1, page: 2 })
+        === "打开原文笔记：文章摘要_1.md"
+      && buildEmbedWorkspaceLabel("读书卡片/文章摘要_1.md").includes("在拾墨工作台查看此摘抄")
+      && buildEmbedWorkspaceLabel("读书卡片/文章摘要_1.md").includes("文章摘要_1.md")
+      && buildEmbedWorkspaceLabel("").includes("在拾墨工作台查看此摘抄")
   );
 }
 
@@ -817,15 +825,121 @@ console.log("样式作用域与源码静态检查");
       && !embedCss.includes("metadata-add-button")
       && !/\.theme-dark\s*\{/.test(embedCss)
   );
+  const printStart = embedCss.indexOf("@media print");
+  const reducedMotionStart = embedCss.indexOf("@media (prefers-reduced-motion: reduce)");
+  const printCss = printStart >= 0 && reducedMotionStart > printStart
+    ? embedCss.slice(printStart, reducedMotionStart)
+    : "";
   check(
-    "新增 CSS 覆盖 Container Query 3/2/1 列断点",
-    parsed.atRules.some((rule) => rule.includes("@container zz-book-embed (min-width: 560px)"))
-      && parsed.atRules.some((rule) => rule.includes("@container zz-book-embed (min-width: 920px)"))
+    "新增 CSS 使用 CSS multi-column 瀑布流与 540/820/1160 四/三/二/一列容器查询断点",
+    parsed.atRules.some((rule) => rule.includes("@container zz-book-embed (min-width: 540px)"))
+      && parsed.atRules.some((rule) => rule.includes("@container zz-book-embed (min-width: 820px)"))
+      && parsed.atRules.some((rule) => rule.includes("@container zz-book-embed (min-width: 1160px)"))
+      && !parsed.atRules.some((rule) => rule.includes("@container zz-book-embed (min-width: 560px)"))
+      && !parsed.atRules.some((rule) => rule.includes("@container zz-book-embed (min-width: 920px)"))
       && embedCss.includes("container-name: zz-book-embed")
       && embedCss.includes("container-type: inline-size")
-      && embedCss.includes("grid-template-columns: repeat(2, minmax(0, 1fr))")
-      && embedCss.includes("grid-template-columns: repeat(3, minmax(0, 1fr))")
-      && embedCss.includes("grid-template-columns: 1fr;")
+      && embedCss.includes("column-count: 1;")
+      && embedCss.includes("column-count: 2;")
+      && embedCss.includes("column-count: 3;")
+      && embedCss.includes("column-count: 4;")
+      && embedCss.includes("column-gap: 14px;")
+      && embedCss.includes("display: block;")
+      && embedCss.includes("break-inside: avoid;")
+      && embedCss.includes("display: inline-block;")
+      && embedCss.includes("width: 100%;")
+      && embedCss.includes("margin: 0 0 14px;")
+  );
+  check(
+    "新增 CSS 打印显式切回 2 列 CSS Grid 防 PDF 跨页撕裂",
+    printCss.includes("@media print")
+      && printCss.includes("column-count: auto;")
+      && printCss.includes("display: grid;")
+      && printCss.includes("grid-template-columns: repeat(2, minmax(0, 1fr));")
+      && printCss.includes("display: flex;")
+      && printCss.includes("flex-direction: column;")
+      && printCss.includes("margin: 0;")
+      && printCss.includes("padding: 0;")
+      && printCss.includes("break-inside: avoid;")
+      && printCss.includes("page-break-inside: avoid;")
+      && printCss.includes("print-color-adjust: exact;")
+      && printCss.includes(".zz-be-toolbar")
+      && printCss.includes("display: none;")
+  );
+  check(
+    "新增 CSS 重置 Obsidian 默认 button 样式（含 box-shadow/height/border-radius 且零 !important）",
+    [
+      ".zz-book-embed button.zz-be-open-book",
+      ".zz-book-embed button.zz-be-sort-btn",
+      ".zz-book-embed button.zz-be-shuffle-btn",
+      ".zz-book-embed button.zz-be-open-note",
+      ".zz-book-embed button.zz-be-expand-btn",
+      ".zz-book-embed button.zz-be-new-excerpt"
+    ].every((selector) => embedCss.includes(selector))
+      && embedCss.includes("appearance: none;")
+      && embedCss.includes("background-color: transparent;")
+      && embedCss.includes("background-image: none;")
+      && embedCss.includes("height: auto;")
+      && embedCss.includes("min-height: 0;")
+      && embedCss.includes("min-width: 0;")
+      && embedCss.includes("border: 0;")
+      && embedCss.includes("border-radius: 0;")
+      && embedCss.includes("box-shadow: none;")
+      && embedCss.includes("padding: 0 34px 10px 0;")
+      && !embedCss.includes("!important")
+  );
+  check(
+    "新增 CSS 外层去框化与浅/深色暖纸色卡片 token",
+    embedCss.includes("--zz-be-card-bg: #fffdf9;")
+      && embedCss.includes("--zz-be-card-bg-end: #fcf6ea;")
+      && embedCss.includes("--zz-be-card-bg: #282622;")
+      && embedCss.includes("--zz-be-card-bg-end: #211f1b;")
+      && embedCss.includes("border-radius: 18px;")
+      && embedCss.includes("linear-gradient(155deg, var(--zz-be-c-bg) 0%, var(--zz-be-c-bg-end) 100%)")
+      && embedCss.includes("background: transparent;")
+      && embedCss.includes("border: 0;")
+      && embedCss.includes("border-radius: 0;")
+      && !embedCss.includes("min-height: 24px;")
+      && !embedCss.includes("flex: 1;")
+      && embedCss.includes("position: absolute;")
+      && embedCss.includes("right: 10px;")
+      && embedCss.includes("top: 11px;")
+      && embedCss.includes("top: 13px;")
+      && embedCss.includes(".zz-be-card-top:has(.zz-be-tags:empty)")
+      && embedCss.includes(".zz-be-card-inner > .zz-be-excerpt:first-child")
+  );
+  check(
+    "新增 CSS 定义 v4 批注色 token（浅/深色）并与心情卡同色系派生",
+    [
+      "--zz-be-insight-bg: rgba(62, 127, 52, 0.072);",
+      "--zz-be-insight-bar: rgba(62, 127, 52, 0.54);",
+      "--zz-be-insight-text: #2c5727;",
+      "--zz-be-insight-strong: #1e401a;",
+      "--zz-be-insight-mark: #3e7f34;",
+      "--zz-be-insight-code-bg: rgba(62, 127, 52, 0.11);",
+      "--zz-be-insight-code-text: #224b1d;",
+      "--zz-be-insight-bg: rgba(139, 198, 129, 0.095);",
+      "--zz-be-insight-bar: rgba(139, 198, 129, 0.55);",
+      "--zz-be-insight-text: #badcb3;",
+      "--zz-be-insight-strong: #d8f2d2;",
+      "--zz-be-insight-mark: #8bc681;",
+      "--zz-be-insight-code-bg: rgba(139, 198, 129, 0.15);",
+      "--zz-be-insight-code-text: #cde8c7;",
+      "--zz-be-insight-bg: color-mix(in srgb, var(--zz-be-c-accent) 8.5%, transparent);",
+      "--zz-be-insight-bar: color-mix(in srgb, var(--zz-be-c-accent) 56%, transparent);",
+      "--zz-be-insight-code-bg: color-mix(in srgb, var(--zz-be-c-accent) 13%, transparent);",
+      "--zz-be-insight-bg: color-mix(in srgb, var(--zz-be-c-accent) 12%, transparent);",
+      "--zz-be-insight-bar: color-mix(in srgb, var(--zz-be-c-accent) 60%, transparent);",
+      "--zz-be-insight-code-bg: color-mix(in srgb, var(--zz-be-c-accent) 18%, transparent);"
+    ].every((token) => embedCss.includes(token))
+      && embedCss.includes("background: var(--zz-be-insight-bg);")
+      && embedCss.includes("border-left: 2.5px solid var(--zz-be-insight-bar);")
+      && embedCss.includes("border-radius: 4px 10px 10px 4px;")
+      && embedCss.includes("color: var(--zz-be-insight-text);")
+      && embedCss.includes("color: var(--zz-be-insight-mark);")
+      && embedCss.includes("color: var(--zz-be-insight-strong);")
+      && embedCss.includes("color: var(--zz-be-insight-code-text);")
+      && /\.zz-book-embed \.zz-be-excerpt\s*\{[^}]*color: var\(--zz-be-c-text\);/s.test(embedCss)
   );
   check(
     "新增 CSS 覆盖 3px 情绪色条、标签胶囊、感悟安全样式与隐藏按钮",
@@ -1017,8 +1131,7 @@ const EXCERPT_E2 = [
   "insight:",
   "chapter: 1",
   "page: 5",
-  "tags:",
-  "  - 认知",
+  "tags: []",
   "mood: 认知",
   "---",
   ""
@@ -1213,40 +1326,114 @@ console.log("基础渲染 / 标签与感悟安全 / 点击分流");
     e1Card?.querySelector(".zz-be-chapter")?.textContent === "第2章，第12页"
       && e1Card?.querySelector(".zz-be-date")?.textContent === "2024-02-02"
   );
+  const e1OpenBtn = e1Card?.querySelector(".zz-be-open-note");
+  const e2OpenBtn = e2Card?.querySelector(".zz-be-open-note");
+  const e2Inner = e2Card?.querySelector(".zz-be-card-inner");
   check(
-    "卡片 aria-label / 打开原笔记按钮无障碍标签",
-    (e1Card?.getAttribute("aria-label") ?? "").includes("打开拾墨摘抄详情")
-      && (e1Card?.querySelector(".zz-be-open-note")?.getAttribute("aria-label") ?? "").includes("打开原笔记：e1.md")
+    "无标签卡片不渲染空 .zz-be-card-top，正文紧贴首行；悬停工作台按钮直挂卡片",
+    container.querySelectorAll(".zz-be-card-top").length === 1
+      && e1Card?.querySelector(".zz-be-card-top .zz-be-tags .zz-be-tag") !== null
+      && e2Card?.querySelector(".zz-be-card-top") === null
+      && e2Card?.querySelector(".zz-be-tags") === null
+      && e2Inner?.children[0]?.classList.contains("zz-be-excerpt") === true
+      && e1OpenBtn?.parentElement === e1Card
+      && e2OpenBtn?.parentElement === e2Card
+      && e1OpenBtn?.parentElement?.classList.contains("zz-be-card-top") === false,
+    JSON.stringify({
+      tops: container.querySelectorAll(".zz-be-card-top").length,
+      e1TagInTop: e1Card?.querySelector(".zz-be-card-top .zz-be-tags .zz-be-tag") !== null,
+      e2Top: e2Card?.querySelector(".zz-be-card-top") === null,
+      e2Tags: e2Card?.querySelector(".zz-be-tags") === null,
+      e2First: e2Inner?.children[0]?.className,
+      e1BtnParent: e1OpenBtn?.parentElement === e1Card,
+      e2BtnParent: e2OpenBtn?.parentElement === e2Card,
+      e1ParentCls: e1OpenBtn?.parentElement?.className
+    })
+  );
+  check(
+    "卡片 aria-label 指向原文笔记；右上角按钮为「在拾墨工作台查看」且图标/无障碍标签/键盘可达",
+    e1Card?.getAttribute("aria-label") === "打开原文笔记：e1.md"
+      && e1Card?.getAttribute("role") === "button"
+      && e1Card?.getAttribute("tabindex") === "0"
+      && e2Card?.getAttribute("aria-label") === "打开原文笔记：e2.md"
+      && e1OpenBtn?.getAttribute("type") === "button"
+      && e1OpenBtn?.getAttribute("title") === "在拾墨工作台查看"
+      && (e1OpenBtn?.getAttribute("aria-label") ?? "").includes("在拾墨工作台查看此摘抄")
+      && (e1OpenBtn?.getAttribute("aria-label") ?? "").includes("e1.md")
+      && e1OpenBtn?.querySelector(".svg-icon")?.getAttribute("data-icon") === "layout-grid"
+      && e1OpenBtn?.getAttribute("tabindex") !== "-1"
   );
 
   const contentsBefore = JSON.stringify([...env.app.vault.contents.entries()]);
-  e1Card?.click();
+  const excerptCallsBeforeCardClick = env.calls.excerpt.length;
+  const linksBeforeCardClick = env.app.workspace.openedLinks.length;
+  const cardClickEvent = new MockEvent("click", { bubbles: true });
+  e1Card?.dispatchEvent(cardClickEvent);
+  const cardOpened = env.app.workspace.openedLinks[env.app.workspace.openedLinks.length - 1];
   check(
-    "点击卡片在拾墨工作台打开摘抄详情（带 book-detail 与 bookKey 上下文）",
-    env.calls.excerpt.length === 1
-      && env.calls.excerpt[0].path === "读书卡片/e1.md"
-      && JSON.stringify(env.calls.excerpt[0].options) === JSON.stringify({ returnTo: "book-detail", bookKey: "KEYA" })
+    "默认点击卡片在 Obsidian 打开对应原文笔记（沿用 sourcePath）并阻止冒泡、不触发工作台",
+    cardClickEvent.propagationStopped
+      && env.calls.excerpt.length === excerptCallsBeforeCardClick
+      && env.app.workspace.openedLinks.length === linksBeforeCardClick + 1
+      && cardOpened?.linktext === "读书卡片/e1.md"
+      && cardOpened?.sourcePath === "Books/《认知觉醒》.md"
+      && cardOpened?.newLeaf === false
   );
-  const excerptCallsBeforeNote = env.calls.excerpt.length;
-  e1Card?.querySelector(".zz-be-open-note")?.click();
+  const excerptCallsBeforeWorkspace = env.calls.excerpt.length;
+  const linksBeforeWorkspace = env.app.workspace.openedLinks.length;
+  const workspaceClickEvent = new MockEvent("click", { bubbles: true });
+  e1Card?.querySelector(".zz-be-open-note")?.dispatchEvent(workspaceClickEvent);
   check(
-    "点击右上角打开原笔记不触发详情并调用 openLinkText",
-    env.calls.excerpt.length === excerptCallsBeforeNote
-      && env.app.workspace.openedLinks.some((entry) => entry.linktext === "读书卡片/e1.md" && entry.newLeaf === false)
+    "点击右上角「在拾墨工作台查看」阻止冒泡并调用 showExcerptInWorkspace（带 book-detail 与 bookKey 上下文）",
+    workspaceClickEvent.propagationStopped
+      && env.app.workspace.openedLinks.length === linksBeforeWorkspace
+      && env.calls.excerpt.length === excerptCallsBeforeWorkspace + 1
+      && env.calls.excerpt[env.calls.excerpt.length - 1].path === "读书卡片/e1.md"
+      && JSON.stringify(env.calls.excerpt[env.calls.excerpt.length - 1].options)
+        === JSON.stringify({ returnTo: "book-detail", bookKey: "KEYA" })
   );
   const linksBeforeMeta = env.app.workspace.openedLinks.length;
+  const excerptCallsBeforeMeta = env.calls.excerpt.length;
   e1Card?.dispatchEvent(new MockEvent("click", { bubbles: true, metaKey: true }));
   check(
-    "Cmd/Ctrl+点击卡片打开原笔记（新标签）且不触发工作台详情",
-    env.calls.excerpt.length === excerptCallsBeforeNote
+    "Cmd/Ctrl+点击卡片以新标签打开原文笔记且不触发工作台",
+    env.calls.excerpt.length === excerptCallsBeforeMeta
       && env.app.workspace.openedLinks.length === linksBeforeMeta + 1
+      && env.app.workspace.openedLinks[env.app.workspace.openedLinks.length - 1].linktext === "读书卡片/e1.md"
       && env.app.workspace.openedLinks[env.app.workspace.openedLinks.length - 1].newLeaf === true
   );
-  e2Card?.dispatchEvent(new MockEvent("keydown", { key: "Enter", bubbles: true }));
+  const linksBeforeEnter = env.app.workspace.openedLinks.length;
+  const excerptCallsBeforeEnter = env.calls.excerpt.length;
+  const enterEvent = new MockEvent("keydown", { key: "Enter", bubbles: true });
+  e2Card?.dispatchEvent(enterEvent);
   check(
-    "键盘 Enter 打开摘抄详情",
-    env.calls.excerpt.length === excerptCallsBeforeNote + 1
-      && env.calls.excerpt[env.calls.excerpt.length - 1].path === "读书卡片/e2.md"
+    "键盘 Enter 打开原文笔记并阻止默认与冒泡",
+    enterEvent.defaultPrevented
+      && enterEvent.propagationStopped
+      && env.calls.excerpt.length === excerptCallsBeforeEnter
+      && env.app.workspace.openedLinks.length === linksBeforeEnter + 1
+      && env.app.workspace.openedLinks[env.app.workspace.openedLinks.length - 1].linktext === "读书卡片/e2.md"
+      && env.app.workspace.openedLinks[env.app.workspace.openedLinks.length - 1].newLeaf === false
+  );
+  const linksBeforeSpace = env.app.workspace.openedLinks.length;
+  const spaceEvent = new MockEvent("keydown", { key: " ", bubbles: true });
+  e2Card?.dispatchEvent(spaceEvent);
+  check(
+    "键盘 Space 打开原文笔记并阻止默认与冒泡",
+    spaceEvent.defaultPrevented
+      && spaceEvent.propagationStopped
+      && env.app.workspace.openedLinks.length === linksBeforeSpace + 1
+      && env.app.workspace.openedLinks[env.app.workspace.openedLinks.length - 1].linktext === "读书卡片/e2.md"
+      && env.app.workspace.openedLinks[env.app.workspace.openedLinks.length - 1].newLeaf === false
+  );
+  const linksBeforeOtherKey = env.app.workspace.openedLinks.length;
+  const otherKeyEvent = new MockEvent("keydown", { key: "Tab", bubbles: true });
+  e2Card?.dispatchEvent(otherKeyEvent);
+  check(
+    "非 Enter/Space 按键不触发打开原文或阻止默认",
+    !otherKeyEvent.defaultPrevented
+      && !otherKeyEvent.propagationStopped
+      && env.app.workspace.openedLinks.length === linksBeforeOtherKey
   );
   container.querySelector(".zz-be-open-book")?.click();
   check(
@@ -1300,6 +1487,15 @@ console.log("排序 / 洗一洗 / limit 展开");
       && container.querySelector(".zz-book-embed")?.getAttribute("data-sort") === "random"
       && container.querySelector('.zz-be-sort-btn[data-sort="random"]')?.getAttribute("aria-pressed") === "true"
       && cardTexts(container).length === 2
+  );
+  const masonryGrid = container.querySelector(".zz-be-grid");
+  check(
+    "展开/排序/洗一洗后卡片仍为瀑布流网格的直接子项（DOM 顺序即阅读与焦点顺序）",
+    masonryGrid !== null
+      && masonryGrid.children.length === 2
+      && masonryGrid.children.every((child) => child.classList.contains("zz-be-card"))
+      && masonryGrid.children.map((child) => child.querySelector(".zz-be-excerpt")?.textContent ?? "").join("|")
+        === cardTexts(container).join("|")
   );
   child.unload();
 }

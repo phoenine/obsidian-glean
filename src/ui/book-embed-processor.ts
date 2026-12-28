@@ -16,7 +16,7 @@ import {
   buildEmbedCardAriaLabel,
   buildEmbedMoodCssVars,
   buildEmbedMoodPaletteMap,
-  buildEmbedOpenNoteLabel,
+  buildEmbedWorkspaceLabel,
   deriveBookEmbedEmptyState,
   filterEmbedExcerpts,
   formatEmbedCountLabel,
@@ -462,6 +462,7 @@ export class BookEmbedRenderChild extends MarkdownRenderChild {
   ): void {
     const mood = String(excerpt.mood ?? "").trim();
     const moodVars = mood ? buildEmbedMoodCssVars(mood, paletteMap) : null;
+    const bookKey = resolution.bookKey || resolution.book?.bookKey || "";
     const card = parent.createEl("article", {
       cls: `zz-be-card${moodVars ? " zz-mood-themed" : ""}`,
       attr: {
@@ -477,35 +478,36 @@ export class BookEmbedRenderChild extends MarkdownRenderChild {
     }
 
     card.createDiv({ cls: "zz-be-card-bar", attr: { "aria-hidden": "true" } });
-    const inner = card.createDiv({ cls: "zz-be-card-inner" });
-    const top = inner.createDiv({ cls: "zz-be-card-top" });
-
-    const tagsData = formatEmbedTags(excerpt.tags);
-    const tagsWrap = top.createDiv({ cls: "zz-be-tags" });
-    for (const label of tagsData.visible) {
-      tagsWrap.createSpan({ cls: "zz-be-tag", text: label, attr: { title: label } });
-    }
-    if (tagsData.hiddenCount > 0) {
-      tagsWrap.createSpan({
-        cls: "zz-be-tag zz-be-tag--more",
-        text: `+${tagsData.hiddenCount}`,
-        attr: { title: `全部标签：${tagsData.all.join("、")}` }
-      });
-    }
-
-    const openNoteBtn = top.createEl("button", {
+    const openNoteBtn = card.createEl("button", {
       cls: "zz-be-open-note",
       attr: {
         type: "button",
-        title: BOOK_EMBED_COPY.openNoteButton,
-        "aria-label": buildEmbedOpenNoteLabel(excerpt.path)
+        title: BOOK_EMBED_COPY.openWorkspaceButton,
+        "aria-label": buildEmbedWorkspaceLabel(excerpt.path)
       }
     });
-    setIcon(openNoteBtn, "external-link");
+    setIcon(openNoteBtn, "layout-grid");
     openNoteBtn.addEventListener("click", (event) => {
       event.stopPropagation();
-      this.openOriginalNote(excerpt.path, Boolean(event.metaKey || event.ctrlKey));
+      this.openExcerptDetail(excerpt, bookKey);
     });
+
+    const inner = card.createDiv({ cls: "zz-be-card-inner" });
+    const tagsData = formatEmbedTags(excerpt.tags);
+    if (tagsData.visible.length > 0) {
+      const top = inner.createDiv({ cls: "zz-be-card-top" });
+      const tagsWrap = top.createDiv({ cls: "zz-be-tags" });
+      for (const label of tagsData.visible) {
+        tagsWrap.createSpan({ cls: "zz-be-tag", text: label, attr: { title: label } });
+      }
+      if (tagsData.hiddenCount > 0) {
+        tagsWrap.createSpan({
+          cls: "zz-be-tag zz-be-tag--more",
+          text: `+${tagsData.hiddenCount}`,
+          attr: { title: `全部标签：${tagsData.all.join("、")}` }
+        });
+      }
+    }
 
     inner.createEl("p", { cls: "zz-be-excerpt", text: excerpt.quote ?? "" });
 
@@ -523,21 +525,16 @@ export class BookEmbedRenderChild extends MarkdownRenderChild {
     const dateLabel = formatEmbedExcerptDate(excerpt.created);
     if (dateLabel) footer.createSpan({ cls: "zz-be-date", text: dateLabel });
 
-    const bookKey = resolution.bookKey || resolution.book?.bookKey || "";
     card.addEventListener("click", (event) => {
       event.stopPropagation();
-      if (event.metaKey || event.ctrlKey) {
-        this.openOriginalNote(excerpt.path, true);
-        return;
-      }
-      this.openExcerptDetail(excerpt, bookKey);
+      this.openOriginalNote(excerpt.path, Boolean(event.metaKey || event.ctrlKey));
     });
     card.addEventListener("keydown", (event) => {
       if (event.target !== card) return;
       if (event.key !== "Enter" && event.key !== " ") return;
       event.preventDefault();
       event.stopPropagation();
-      this.openExcerptDetail(excerpt, bookKey);
+      this.openOriginalNote(excerpt.path, Boolean(event.metaKey || event.ctrlKey));
     });
   }
 
@@ -584,8 +581,11 @@ export class BookEmbedRenderChild extends MarkdownRenderChild {
   private openOriginalNote(path: string, newLeaf: boolean): void {
     const workspace = this.plugin.app?.workspace;
     if (!workspace || typeof workspace.openLinkText !== "function") return;
+    const linkPath = String(path ?? "").trim();
+    if (!linkPath) return;
     try {
-      const result = workspace.openLinkText(path, "", newLeaf) as unknown;
+      const sourcePath = String(this.ctx.sourcePath ?? "");
+      const result = workspace.openLinkText(linkPath, sourcePath, newLeaf) as unknown;
       if (result && typeof (result as Promise<void>).catch === "function") {
         (result as Promise<void>).catch(() => undefined);
       }

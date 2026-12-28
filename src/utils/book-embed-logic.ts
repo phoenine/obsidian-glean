@@ -47,7 +47,8 @@ export const BOOK_EMBED_COPY = Object.freeze({
   newExcerptButton: "新建摘抄",
   openBookButton: "在拾墨打开本书",
   shuffleButton: "洗一洗",
-  openNoteButton: "打开原笔记",
+  openNoteButton: "打开原文笔记",
+  openWorkspaceButton: "在拾墨工作台查看",
   expandPrefix: "展开全部剩余",
   sortLabels: Object.freeze({
     random: "随机",
@@ -500,16 +501,29 @@ export function deriveBookEmbedEmptyState(input: BookEmbedEmptyInput): BookEmbed
   return null;
 }
 
-/** 卡片右上角打开原笔记按钮的无障碍标签。 */
+/** 卡片默认点击（打开原文笔记）的无障碍标签。 */
 export function buildEmbedOpenNoteLabel(path: string): string {
   const name = String(path ?? "").split("/").pop() || path;
   return `${BOOK_EMBED_COPY.openNoteButton}：${name}`;
 }
 
-export function buildEmbedCardAriaLabel(excerpt: Pick<Excerpt, "quote" | "chapter" | "page">): string {
+/** 卡片右上角「在拾墨工作台查看」按钮的无障碍标签。 */
+export function buildEmbedWorkspaceLabel(path: string): string {
+  const name = String(path ?? "").split("/").pop() || String(path ?? "");
+  return name
+    ? `${BOOK_EMBED_COPY.openWorkspaceButton}此摘抄：${name}`
+    : `${BOOK_EMBED_COPY.openWorkspaceButton}此摘抄`;
+}
+
+export function buildEmbedCardAriaLabel(
+  excerpt: Pick<Excerpt, "quote" | "chapter" | "page"> & { path?: string }
+): string {
+  if (typeof excerpt.path === "string" && excerpt.path.trim()) {
+    return buildEmbedOpenNoteLabel(excerpt.path);
+  }
   const clean = String(excerpt.quote ?? "").replace(/\s+/g, " ").trim();
   const snippet = clean.length > 28 ? `${clean.slice(0, 28)}…` : clean;
-  return `打开拾墨摘抄详情：${snippet || "摘抄卡片"}`;
+  return `${BOOK_EMBED_COPY.openNoteButton}：${snippet || "摘抄卡片"}`;
 }
 
 /* ============================ 卡片心情内联变量 ============================ */
