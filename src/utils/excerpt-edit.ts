@@ -7,6 +7,7 @@ import type { Excerpt, ExcerptEditSnapshot, ExcerptFieldUpdates } from "../types
 import { splitList } from "./form";
 import { normalizeTagLabels } from "./tags";
 import { collectMoodOptions } from "./view-logic";
+import { t } from "../i18n";
 
 export const EXCERPT_EDITABLE_FIELDS = ["quote", "insight", "chapter", "page", "tags", "mood"] as const;
 export type ExcerptEditFieldName = (typeof EXCERPT_EDITABLE_FIELDS)[number];
@@ -118,16 +119,18 @@ export function parseExcerptNumberInput(
   raw: string | number | null | undefined,
   label: "章节" | "页码"
 ): ExcerptNumberParseResult {
+  const localizedLabel = label === "章节" ? t("common.chapterLabel") : t("common.pageLabel");
+  const invalidMessage = (): string => t("excerpt.validation.numberInvalid", { label: localizedLabel });
   if (raw === null || raw === undefined) return { ok: true, value: undefined };
   if (typeof raw === "number") {
     if (Number.isSafeInteger(raw) && raw >= 0) return { ok: true, value: raw };
-    return { ok: false, message: `${label}需为非负整数` };
+    return { ok: false, message: invalidMessage() };
   }
   const trimmed = raw.trim();
   if (!trimmed) return { ok: true, value: undefined };
-  if (!/^\d+$/.test(trimmed)) return { ok: false, message: `${label}需为非负整数` };
+  if (!/^\d+$/.test(trimmed)) return { ok: false, message: invalidMessage() };
   const parsed = Number(trimmed);
-  if (!Number.isSafeInteger(parsed)) return { ok: false, message: `${label}需为非负整数` };
+  if (!Number.isSafeInteger(parsed)) return { ok: false, message: invalidMessage() };
   return { ok: true, value: parsed };
 }
 
@@ -140,7 +143,7 @@ export function parseExcerptTagsInput(value: string): string[] {
 export function validateExcerptEditDraft(draft: ExcerptEditDraft): ExcerptEditValidation {
   const quote = draft.quote.trim();
   if (!quote) {
-    return { ok: false, field: "quote", message: "摘抄内容不能为空" };
+    return { ok: false, field: "quote", message: t("excerpt.validation.quoteEmpty") };
   }
   const chapter = parseExcerptNumberInput(draft.chapter, "章节");
   if (!chapter.ok) {
@@ -174,7 +177,7 @@ export function validateExcerptEditSession(session: ExcerptEditSession): Excerpt
 
   if (draft.quote !== baselineDraft.quote) {
     const quote = draft.quote.trim();
-    if (!quote) return { ok: false, field: "quote", message: "摘抄内容不能为空" };
+    if (!quote) return { ok: false, field: "quote", message: t("excerpt.validation.quoteEmpty") };
     updates.quote = quote;
     changed.push("quote");
   }
@@ -210,18 +213,22 @@ export function getExcerptEditLegacyWarnings(rawBaseline: ExcerptEditSnapshot, d
   const warnings: string[] = [];
   if (rawBaseline.chapter !== "" && draft.chapter === rawBaseline.chapter) {
     const parsed = parseExcerptNumberInput(rawBaseline.chapter, "章节");
-    if (!parsed.ok) warnings.push(`章节旧值「${rawBaseline.chapter}」不是非负整数，不修改将原样保留`);
+    if (!parsed.ok) {
+      warnings.push(t("excerpt.validation.chapterLegacy", { value: rawBaseline.chapter }));
+    }
   }
   if (rawBaseline.page !== "" && draft.page === rawBaseline.page) {
     const parsed = parseExcerptNumberInput(rawBaseline.page, "页码");
-    if (!parsed.ok) warnings.push(`页码旧值「${rawBaseline.page}」不是非负整数，不修改将原样保留`);
+    if (!parsed.ok) {
+      warnings.push(t("excerpt.validation.pageLegacy", { value: rawBaseline.page }));
+    }
   }
   const normalizedRawTags = normalizeTagLabels(rawBaseline.tags);
   const displayTags = draftFromSnapshot(rawBaseline).tags;
   if (draft.tags === displayTags) {
     const roundTrip = parseExcerptTagsInput(displayTags);
     if (roundTrip.join("\u0000") !== normalizedRawTags.join("\u0000")) {
-      warnings.push(`标签旧值「${rawBaseline.tags.join(", ")}」含分隔符，不修改将原样保留`);
+      warnings.push(t("excerpt.validation.tagsLegacy", { value: rawBaseline.tags.join(", ") }));
     }
   }
   return warnings;

@@ -1,4 +1,5 @@
 import type { AiModelConfig, AiRuntime } from "../types";
+import { t } from "../i18n";
 
 export interface AiBaseUrlValidationResult {
   ok: boolean;
@@ -19,34 +20,34 @@ export function validateAiBaseUrl(raw: unknown): AiBaseUrlValidationResult {
   const rawValue = typeof raw === "string" ? raw : "";
   const value = rawValue.trim();
   if (!value) {
-    return { ok: false, value: "", error: "API 地址不能为空" };
+    return { ok: false, value: "", error: t("ai.config.emptyUrl") };
   }
   if (/\s/.test(rawValue)) {
-    return { ok: false, value: "", error: "API 地址不能包含空白字符" };
+    return { ok: false, value: "", error: t("ai.config.whitespace") };
   }
   if (!/^https?:\/\//i.test(value)) {
-    return { ok: false, value: "", error: "API 地址只支持 http:// 或 https:// 开头" };
+    return { ok: false, value: "", error: t("ai.config.scheme") };
   }
   let parsed: URL;
   try {
     parsed = new URL(value);
   } catch {
-    return { ok: false, value: "", error: "API 地址格式不正确" };
+    return { ok: false, value: "", error: t("ai.config.invalidFormat") };
   }
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    return { ok: false, value: "", error: "API 地址只支持 http:// 或 https:// 开头" };
+    return { ok: false, value: "", error: t("ai.config.scheme") };
   }
   if (!parsed.hostname) {
-    return { ok: false, value: "", error: "API 地址缺少主机名" };
+    return { ok: false, value: "", error: t("ai.config.missingHost") };
   }
   if (parsed.username || parsed.password) {
-    return { ok: false, value: "", error: "API 地址不能包含用户名或密码" };
+    return { ok: false, value: "", error: t("ai.config.credentials") };
   }
   if (parsed.search || parsed.hash || value.includes("?") || value.includes("#")) {
-    return { ok: false, value: "", error: "API 地址不能包含查询参数或 # 片段" };
+    return { ok: false, value: "", error: t("ai.config.queryOrHash") };
   }
   if (pathnameContainsHiddenQueryOrHash(parsed.pathname)) {
-    return { ok: false, value: "", error: "API 地址路径不能包含编码后的 ? 或 #" };
+    return { ok: false, value: "", error: t("ai.config.encodedQueryOrHash") };
   }
   return { ok: true, value, error: "" };
 }
@@ -57,13 +58,13 @@ export function validateAiBaseUrl(raw: unknown): AiBaseUrlValidationResult {
  */
 export function formatAiBaseUrlForDisplay(raw: unknown): string {
   const text = typeof raw === "string" ? raw.trim() : "";
-  if (!text) return "该地址";
+  if (!text) return t("ai.config.fallbackAddress");
   try {
     const parsed = new URL(text);
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return "该地址";
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return t("ai.config.fallbackAddress");
     return `${parsed.protocol}//${parsed.host}`;
   } catch {
-    return "该地址";
+    return t("ai.config.fallbackAddress");
   }
 }
 
@@ -93,8 +94,16 @@ export function isAiConfigEnabled(config: Pick<AiModelConfig, "runtime"> | null 
 }
 
 export const AI_RUNTIME_LABELS: Record<AiRuntime, string> = {
-  "openai-compatible": "OpenAI 兼容",
-  "ollama": "Ollama（本地）",
-  "lm-studio": "LM Studio（本地）",
-  "disabled": "关闭"
+  get "openai-compatible"(): string {
+    return t("settings.ai.runtime.openai");
+  },
+  get "ollama"(): string {
+    return t("settings.ai.runtime.ollama");
+  },
+  get "lm-studio"(): string {
+    return t("settings.ai.runtime.lmStudio");
+  },
+  get "disabled"(): string {
+    return t("settings.ai.runtime.disabled");
+  }
 };

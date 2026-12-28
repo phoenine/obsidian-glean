@@ -1,5 +1,6 @@
 import { App, Modal, Notice, setIcon } from "obsidian";
 import type { CardMigrationPlan } from "../services/book-card-migration-service";
+import { t } from "../i18n";
 
 export interface BookCardMigrationModalOptions {
   plan: CardMigrationPlan;
@@ -48,32 +49,37 @@ export class BookCardMigrationModal extends Modal {
     const titleWrap = titleEl.createDiv({ cls: "zz-modal-title-wrap" });
     const iconEl = titleWrap.createSpan({ cls: "zz-card-migration-icon", attr: { "aria-hidden": "true" } });
     setIcon(iconEl, "shuffle");
-    titleWrap.createSpan({ cls: "zz-modal-title", text: "转换旧版摘抄卡片墙" });
+    titleWrap.createSpan({ cls: "zz-modal-title", text: t("migration.title") });
 
     const intro = contentEl.createDiv({ cls: "zz-card-migration-intro" });
     intro.createEl("p", {
       cls: "zz-card-migration-summary",
-      text: `发现 ${count} 本可转换的书籍笔记。确认后，正文里的旧 dataviewjs 摘抄卡片墙会替换为拾墨内置卡片块（\`\`\`zhaizhai-book），frontmatter、标题与其他正文保持不变。`
+      text: t("migration.summary", { count })
     });
     intro.createEl("p", {
       cls: "zz-card-migration-warning",
-      text: "该操作会直接改写原笔记且不可撤销，建议先备份或确认笔记已纳入版本管理。未点击「转换」前不会写入任何文件。"
+      text: t("migration.warning")
     });
 
     const skipParts = [
-      `已是新卡片墙 ${plan.alreadyConverted} 本`,
-      `自定义 dataviewjs ${plan.customDataviewjs} 本`,
-      `无卡片墙 ${plan.noLegacyBlock} 本`
+      t("migration.skipAlready", { count: plan.alreadyConverted }),
+      t("migration.skipCustom", { count: plan.customDataviewjs }),
+      t("migration.skipNone", { count: plan.noLegacyBlock })
     ];
-    if (plan.readErrors.length > 0) skipParts.push(`读取失败 ${plan.readErrors.length} 本`);
+    if (plan.readErrors.length > 0) {
+      skipParts.push(t("migration.skipReadError", { count: plan.readErrors.length }));
+    }
     const skipEl = contentEl.createDiv({ cls: "zz-card-migration-skip" });
-    skipEl.createSpan({ cls: "zz-card-migration-skip-label", text: "已跳过：" });
+    skipEl.createSpan({ cls: "zz-card-migration-skip-label", text: t("migration.skippedLabel") });
     skipEl.createSpan({ text: skipParts.join(" · ") });
 
-    contentEl.createDiv({ cls: "zz-card-migration-list-title", text: `将转换的文件（共 ${count} 本）` });
+    contentEl.createDiv({
+      cls: "zz-card-migration-list-title",
+      text: t("migration.listTitle", { count })
+    });
     const listEl = contentEl.createDiv({
       cls: "zz-card-migration-list",
-      attr: { role: "list", "aria-label": "将转换的书籍笔记" }
+      attr: { role: "list", "aria-label": t("migration.listAria") }
     });
     for (const target of plan.convertible) {
       const row = listEl.createDiv({
@@ -86,12 +92,12 @@ export class BookCardMigrationModal extends Modal {
     const footEl = contentEl.createDiv({ cls: "zz-card-migration-foot" });
     const cancelBtn = footEl.createEl("button", {
       cls: "zz-btn zz-card-migration-cancel",
-      text: "取消",
+      text: t("migration.cancel"),
       attr: { type: "button" }
     });
     const confirmBtn = footEl.createEl("button", {
       cls: "zz-btn zz-btn-primary zz-card-migration-confirm",
-      text: `转换 ${count} 本书`,
+      text: t("migration.confirm", { count }),
       attr: { type: "button" }
     });
 
@@ -118,7 +124,7 @@ export class BookCardMigrationModal extends Modal {
       await this.options.onConfirm();
     } catch (error) {
       console.error("拾墨旧版卡片墙转换失败", error);
-      new Notice(`转换失败：${error instanceof Error ? error.message : String(error)}`);
+      new Notice(t("migration.failed", { message: error instanceof Error ? error.message : String(error) }));
     } finally {
       this.busy = false;
       this.close();

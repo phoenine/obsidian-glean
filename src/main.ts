@@ -12,6 +12,13 @@ import { ExcerptFormModal } from "./ui/excerpt-form-modal";
 import { ZhaiZhaiView } from "./ui/center-view";
 import { classifyZhaiZhaiLeaves, isMainAreaLeaf, type ExcerptReturnTo } from "./utils/view-logic";
 import { MoodThemeStyleController, createMoodThemeStyleHost } from "./utils/mood-theme";
+import { getCurrentLocale, setLanguageFromSettings, t, type TranslationKey } from "./i18n";
+
+interface LocalizedCommandDefinition {
+  id: string;
+  nameKey: TranslationKey;
+  callback: () => void;
+}
 
 export default class ZhaiZhaiPlugin extends Plugin {
   settings: ZhaiZhaiSettings;
@@ -23,6 +30,8 @@ export default class ZhaiZhaiPlugin extends Plugin {
   private settingTab: ZhaiZhaiSettingTab | null = null;
   private moodThemeStyle: MoodThemeStyleController | null = null;
   private bookEmbedRefreshListeners = new Set<() => void>();
+  private ribbonEl: HTMLElement | null = null;
+  private commandsRegistered = false;
 
   async onload(): Promise<void> {
     this.unloaded = false;
@@ -35,8 +44,9 @@ export default class ZhaiZhaiPlugin extends Plugin {
       pluginDir: this.manifest.dir
     });
     await this.imports.init();
-    if (this.imports.getLoadError()) {
-      new Notice(`拾墨导入账本读取失败：${this.imports.getLoadError()}`);
+    const importLoadError = this.imports.getLoadError();
+    if (importLoadError) {
+      new Notice(t("main.notice.importLedgerLoadError", { error: importLoadError }));
     }
     this.thinkingAi = new ThinkingAi();
 
@@ -47,31 +57,8 @@ export default class ZhaiZhaiPlugin extends Plugin {
     this.registerView(ZHAIZHAI_VIEW_TYPE, (leaf) => new ZhaiZhaiView(leaf, this));
     registerBookEmbedProcessor(this);
 
-    this.addRibbonIcon("book-open", "打开拾墨", () => void this.activateView());
-
-    this.addCommand({
-      id: "open-sidebar",
-      name: "打开拾墨工作台",
-      callback: () => void this.activateView()
-    });
-
-    this.addCommand({
-      id: "new-book",
-      name: "新建书籍",
-      callback: () => new BookFormModal(this).open()
-    });
-
-    this.addCommand({
-      id: "new-excerpt",
-      name: "新建摘抄",
-      callback: () => new ExcerptFormModal(this, this.getActiveBook()).open()
-    });
-
-    this.addCommand({
-      id: "convert-legacy-book-card-walls",
-      name: "拾墨：转换旧版卡片墙",
-      callback: () => openBookCardMigrationFlow(this)
-    });
+    this.ribbonEl = this.addRibbonIcon("book-open", t("main.ribbon.open"), () => void this.activateView());
+    this.registerLocalizedCommands();
 
     this.settingTab = new ZhaiZhaiSettingTab(this.app, this);
     this.addSettingTab(this.settingTab);
@@ -109,10 +96,72 @@ export default class ZhaiZhaiPlugin extends Plugin {
   onunload(): void {
     this.unloaded = true;
     this.settingTab = null;
+    this.ribbonEl = null;
+    this.commandsRegistered = false;
     this.bookEmbedRefreshListeners.clear();
     this.moodThemeStyle?.remove();
     this.moodThemeStyle = null;
     this.app.workspace.detachLeavesOfType(ZHAIZHAI_VIEW_TYPE);
+  }
+
+  /** 命令定义（name 按当前 locale 惰性取文案；命令 ID 与回调保持不变）。 */
+  private commandDefinitions(): LocalizedCommandDefinition[] {
+    return [
+      {
+        id: "open-sidebar",
+        nameKey: "main.command.openWorkspace",
+        callback: () => void this.activateView()
+      },
+      {
+        id: "new-book",
+        nameKey: "main.command.newBook",
+        callback: () => new BookFormModal(this).open()
+      },
+      {
+        id: "new-excerpt",
+        nameKey: "main.command.newExcerpt",
+        callback: () => new ExcerptFormModal(this, this.getActiveBook()).open()
+      },
+      {
+        id: "convert-legacy-book-card-walls",
+        nameKey: "main.command.convertLegacyCards",
+        callback: () => openBookCardMigrationFlow(this)
+      }
+    ];
+  }
+
+  private registerLocalizedCommands(): void {
+    for (const definition of this.commandDefinitions()) {
+      this.addCommand({
+        id: definition.id,
+        name: t(definition.nameKey),
+        callback: definition.callback
+      });
+    }
+    this.commandsRegistered = true;
+  }
+
+  /**
+   * 语言切换后即时更新命令面板名称与丝带 tooltip：
+   * - 命令：若 Obsidian 提供 removeCommand，则按同一 ID / 回调重新注册新名称；
+   * - 旧版本无 removeCommand 时保留已注册名称，重载 Obsidian 后生效；
+   * - 丝带：更新返回图标元素的 aria-label（Obsidian tooltip 来源）。
+   */
+  private updateLocalizedRegistrations(): void {
+    if (this.commandsRegistered && typeof this.removeCommand === "function") {
+      for (const definition of this.commandDefinitions()) {
+        try {
+          this.removeCommand(definition.id);
+        } catch (error) {
+          console.error("拾墨移除命令失败", error);
+        }
+      }
+      this.commandsRegistered = false;
+      this.registerLocalizedCommands();
+    }
+    if (this.ribbonEl && typeof this.ribbonEl.setAttribute === "function") {
+      this.ribbonEl.setAttribute("aria-label", t("main.ribbon.open"));
+    }
   }
 
   /**
@@ -211,7 +260,7 @@ export default class ZhaiZhaiPlugin extends Plugin {
     } catch (error) {
       console.error("拾墨打开设置页失败", error);
     }
-    new Notice("无法打开拾墨设置，请在 Obsidian 设置 → 第三方插件 → 拾墨 中查看。");
+    new Notice(t("main.notice.openSettingsFailed"));
   }
 
   private scheduleSettingsFocus(focusField: FolderFocusField): void {
@@ -251,7 +300,9 @@ export default class ZhaiZhaiPlugin extends Plugin {
   }
 
   private notifyImportLedgerError(error: unknown): void {
-    new Notice(`拾墨导入账本更新失败：${error instanceof Error ? error.message : String(error)}`);
+    new Notice(t("main.notice.importLedgerUpdateError", {
+      error: error instanceof Error ? error.message : String(error)
+    }));
   }
 
   refreshViews(path?: string): void {
@@ -315,11 +366,23 @@ export default class ZhaiZhaiPlugin extends Plugin {
 
   async loadSettings(): Promise<void> {
     this.settings = normalizeSettings(await this.loadData());
+    setLanguageFromSettings(this.settings);
   }
 
   async saveSettings(): Promise<void> {
     await this.saveData(this.settings);
     this.refreshViews();
+    if (this.syncLanguageFromSettings()) {
+      this.updateLocalizedRegistrations();
+      this.refreshViews();
+    }
     this.notifyBookEmbeds();
+  }
+
+  /** 同步当前设置的语言到 i18n；返回解析后的界面 locale 是否发生变化。 */
+  private syncLanguageFromSettings(): boolean {
+    const previousLocale = getCurrentLocale();
+    setLanguageFromSettings(this.settings);
+    return getCurrentLocale() !== previousLocale;
   }
 }

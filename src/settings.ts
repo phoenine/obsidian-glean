@@ -1,17 +1,18 @@
 import { App, Notice, PluginSettingTab, Setting, normalizePath, setIcon } from "obsidian";
 import type ZhaiZhaiPlugin from "./main";
 import { BOOK_STATUS_OPTIONS, DEFAULT_BOOKS_FOLDER, DEFAULT_EXCERPTS_FOLDER } from "./constants";
-import type { AiModelConfig, AiRuntime, BookCardsMode, ZhaiZhaiSettings } from "./types";
+import type { AiModelConfig, AiRuntime, AppLanguage, BookCardsMode, ZhaiZhaiSettings } from "./types";
 import { testConnection } from "./services/ai/ai-transport";
 import { AiEnableConfirmModal } from "./ui/ai-enable-confirm-modal";
 import { AI_RUNTIME_LABELS, isAiRuntimeEnabled, validateAiBaseUrl } from "./utils/ai-config";
 import { normalizeBookCardsMode } from "./utils/book-embed-logic";
 import { normalizeFolderSetting, validateFolderPath } from "./utils/folder-path";
+import { setLanguageFromSettings, t, type TranslationKey } from "./i18n";
+import { statusOptions } from "./i18n/labels";
 import {
   DEFAULT_MOOD_COLORS,
   DEFAULT_MOOD_NAMES,
   MOOD_COLOR_SWATCHES,
-  MOOD_HEX_ERROR_MESSAGE,
   buildMoodColorsRecord,
   defaultMoodOptions,
   getMoodPalettePair,
@@ -41,6 +42,7 @@ const DEFAULT_AI_CONFIG: AiModelConfig = {
 };
 
 export const DEFAULT_SETTINGS: ZhaiZhaiSettings = {
+  language: "auto",
   booksFolder: DEFAULT_BOOKS_FOLDER,
   excerptsFolder: DEFAULT_EXCERPTS_FOLDER,
   moods: [...DEFAULT_MOOD_NAMES],
@@ -63,6 +65,7 @@ export function normalizeSettings(saved: unknown): ZhaiZhaiSettings {
   const moodConfig = normalizeMoodSettings(raw);
   const bookCardsMode = normalizeBookCardsMode(raw);
   return {
+    language: normalizeLanguage(raw.language),
     booksFolder: normalizeFolder(raw.booksFolder, DEFAULT_SETTINGS.booksFolder),
     excerptsFolder: normalizeFolder(raw.excerptsFolder, DEFAULT_SETTINGS.excerptsFolder),
     moods: moodConfig.moods,
@@ -164,6 +167,18 @@ function normalizeStatus(value: unknown): string {
   return DEFAULT_SETTINGS.defaultStatus;
 }
 
+/** 界面语言只接受 auto / zh / en，非法或缺失回退 auto（跟随 Obsidian）。 */
+function normalizeLanguage(value: unknown): AppLanguage {
+  if (value === "auto" || value === "zh" || value === "en") return value;
+  return DEFAULT_SETTINGS.language;
+}
+
+const LANGUAGE_OPTIONS: ReadonlyArray<{ value: AppLanguage; labelKey: TranslationKey }> = Object.freeze([
+  { value: "auto", labelKey: "settings.language.auto" },
+  { value: "zh", labelKey: "settings.language.zh" },
+  { value: "en", labelKey: "settings.language.en" }
+]);
+
 interface MoodEditorRow {
   id: string;
   name: string;
@@ -206,6 +221,12 @@ function applyMoodPaletteVars(element: HTMLElement, palette: MoodPalettePair): v
   for (const [key, value] of Object.entries(vars)) {
     element.style.setProperty(key, value);
   }
+}
+
+function isMoodNameError(rowError: string, trimmedName: string): boolean {
+  if (!rowError) return false;
+  return rowError.includes(t("settings.mood.errEmptyName"))
+    || rowError.includes(t("settings.mood.errDuplicateName", { name: trimmedName }));
 }
 
 export class ZhaiZhaiSettingTab extends PluginSettingTab {
@@ -325,20 +346,41 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
   }
 
   private renderFolderSection(containerEl: HTMLElement): void {
-    this.renderSectionHeading(containerEl, "目录");
+    this.renderSectionHeading(containerEl, t("settings.section.general"));
+
+    const languageSetting = new Setting(containerEl)
+      .setName(t("settings.language.name"))
+      .setDesc(t("settings.language.desc"))
+      .addDropdown((dropdown) => {
+        dropdown.selectEl.addClass("zz-language-select");
+        for (const option of LANGUAGE_OPTIONS) {
+          dropdown.addOption(option.value, t(option.labelKey));
+        }
+        dropdown.setValue(this.plugin.settings.language);
+        dropdown.onChange(async (value) => {
+          const nextLanguage: AppLanguage = value === "zh" || value === "en" ? value : "auto";
+          if (this.plugin.settings.language === nextLanguage) return;
+          this.plugin.settings.language = nextLanguage;
+          await this.plugin.saveSettings();
+          // 兜底同步：确保 locale 与刚保存的语言设置一致后再重绘设置页。
+          setLanguageFromSettings(this.plugin.settings);
+          this.display();
+        });
+      });
+    languageSetting.settingEl.addClass("zz-setting-language");
 
     const booksSetting = new Setting(containerEl)
-      .setName("书籍目录")
-      .setDesc("新建书籍笔记存放的文件夹，不存在时将自动创建")
+      .setName(t("settings.booksFolder.name"))
+      .setDesc(t("settings.booksFolder.desc"))
       .addText((text) => {
         text.inputEl.addClass("zz-folder-input", "zz-books-folder-input");
         text
-          .setPlaceholder("例如：Books")
+          .setPlaceholder(t("settings.booksFolder.placeholder"))
           .setValue(this.plugin.settings.booksFolder)
           .onChange(async (value) => {
             const result = validateFolderPath(value);
             if (!result.ok) {
-              new Notice(`书籍目录无效：${result.error}`);
+              new Notice(t("settings.booksFolder.invalid", { error: result.error }));
               return;
             }
             this.plugin.settings.booksFolder = result.value;
@@ -353,17 +395,17 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
     booksSetting.settingEl.addClass("zz-setting-books-folder");
 
     const excerptsSetting = new Setting(containerEl)
-      .setName("摘抄目录")
-      .setDesc("保存摘抄笔记存放的文件夹，不存在时将自动创建")
+      .setName(t("settings.excerptsFolder.name"))
+      .setDesc(t("settings.excerptsFolder.desc"))
       .addText((text) => {
         text.inputEl.addClass("zz-folder-input", "zz-excerpts-folder-input");
         text
-          .setPlaceholder("例如：Excerpts")
+          .setPlaceholder(t("settings.excerptsFolder.placeholder"))
           .setValue(this.plugin.settings.excerptsFolder)
           .onChange(async (value) => {
             const result = validateFolderPath(value);
             if (!result.ok) {
-              new Notice(`摘抄目录无效：${result.error}`);
+              new Notice(t("settings.excerptsFolder.invalid", { error: result.error }));
               return;
             }
             this.plugin.settings.excerptsFolder = result.value;
@@ -379,15 +421,15 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
   }
 
   private renderCaptureSection(containerEl: HTMLElement): void {
-    this.renderSectionHeading(containerEl, "摘抄与书籍");
+    this.renderSectionHeading(containerEl, t("settings.section.capture"));
 
     const statusSetting = new Setting(containerEl)
-      .setName("默认状态")
-      .setDesc("新建书籍时的默认阅读状态")
+      .setName(t("settings.status.name"))
+      .setDesc(t("settings.status.desc"))
       .addDropdown((dropdown) => {
         dropdown.selectEl.addClass("zz-default-status-select");
-        for (const option of BOOK_STATUS_OPTIONS) {
-          dropdown.addOption(option, option);
+        for (const option of statusOptions()) {
+          dropdown.addOption(option.value, option.label);
         }
         dropdown.setValue(this.plugin.settings.defaultStatus);
         dropdown.onChange(async (value) => {
@@ -401,12 +443,13 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
   }
 
   private renderMoodSettings(parent: HTMLElement): void {
+    // 文案键（见 src/i18n）：心情选项 / 添加心情 / 恢复默认。
     const head = parent.createDiv({ cls: "setting-item zz-mood-setting-head" });
     const info = head.createDiv({ cls: "setting-item-info" });
-    info.createDiv({ cls: "setting-item-name", text: "心情选项" });
+    info.createDiv({ cls: "setting-item-name", text: t("settings.mood.name") });
     info.createDiv({
       cls: "setting-item-description",
-      text: "自定义摘抄可选的心情与颜色，点击色值可打开色板快速调整"
+      text: t("settings.mood.desc")
     });
     this.moodCountEl = head.createSpan({ cls: "zz-mood-count" });
 
@@ -420,7 +463,7 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
   }
 
   private renderAiSection(containerEl: HTMLElement): void {
-    this.renderSectionHeading(containerEl, "AI 教练");
+    this.renderSectionHeading(containerEl, t("settings.section.ai"));
 
     let apiBaseUrlInputEl: HTMLInputElement | null = null;
     let apiKeyInputEl: HTMLInputElement | null = null;
@@ -478,14 +521,14 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
     };
 
     const runtimeSetting = new Setting(containerEl)
-      .setName("AI 服务商")
-      .setDesc("用于摘抄推荐类比与思考点评的 AI 服务，选「关闭」可停用")
+      .setName(t("settings.ai.runtime.name"))
+      .setDesc(t("settings.ai.runtime.desc"))
       .addDropdown((dropdown) => {
         dropdown.selectEl.addClass("zz-ai-runtime-select");
-        dropdown.addOption("openai-compatible", "OpenAI 兼容");
-        dropdown.addOption("ollama", "Ollama（本地）");
-        dropdown.addOption("lm-studio", "LM Studio（本地）");
-        dropdown.addOption("disabled", "关闭");
+        dropdown.addOption("openai-compatible", AI_RUNTIME_LABELS["openai-compatible"]);
+        dropdown.addOption("ollama", AI_RUNTIME_LABELS["ollama"]);
+        dropdown.addOption("lm-studio", AI_RUNTIME_LABELS["lm-studio"]);
+        dropdown.addOption("disabled", AI_RUNTIME_LABELS["disabled"]);
         dropdown.setValue(this.plugin.settings.aiModel.runtime);
         dropdown.onChange(async (value) => {
           const nextRuntime = value as AiRuntime;
@@ -508,12 +551,12 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
     runtimeSetting.settingEl.addClass("zz-setting-ai-runtime");
     disabledHintEl = runtimeSetting.infoEl.createDiv({
       cls: "zz-ai-disabled-hint",
-      text: "选择服务商并确认后启用"
+      text: t("settings.ai.disabledHint")
     });
 
     const baseUrlSetting = new Setting(containerEl)
-      .setName("API 地址")
-      .setDesc("服务商提供的接口地址，本地服务可直接使用默认地址")
+      .setName(t("settings.ai.baseUrl.name"))
+      .setDesc(t("settings.ai.baseUrl.desc"))
       .addText((text) => {
         apiBaseUrlInputEl = text.inputEl;
         text.inputEl.type = "url";
@@ -553,14 +596,14 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
 
     const apiKeySetting = new Setting(containerEl);
     apiKeySetting
-      .setName("API Key")
-      .setDesc("仅保存在本地插件配置 data.json，未加密；请勿在共享设备上保存敏感 Key；云端服务需要填写，本地模型可留空")
+      .setName(t("settings.ai.apiKey.name"))
+      .setDesc(t("settings.ai.apiKey.desc"))
       .addText((text) => {
         apiKeyInputEl = text.inputEl;
         text.inputEl.type = "password";
         text.inputEl.addClass("zz-mono-input", "zz-secret-input");
         text
-          .setPlaceholder("输入 API Key")
+          .setPlaceholder(t("settings.ai.apiKey.placeholder"))
           .setValue(this.plugin.settings.aiModel.apiKey)
           .onChange(async (value) => {
             this.plugin.settings.aiModel.apiKey = value.trim();
@@ -572,9 +615,9 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
           cls: "zz-secret-toggle",
           attr: {
             type: "button",
-            "aria-label": "显示 API Key",
+            "aria-label": t("settings.ai.apiKey.show"),
             "aria-pressed": "false",
-            title: "显示 API Key"
+            title: t("settings.ai.apiKey.show")
           }
         });
         setIcon(toggleBtn, "eye");
@@ -583,7 +626,7 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
           if (toggleBtn.disabled) return;
           visible = !visible;
           text.inputEl.type = visible ? "text" : "password";
-          const label = visible ? "隐藏 API Key" : "显示 API Key";
+          const label = visible ? t("settings.ai.apiKey.hide") : t("settings.ai.apiKey.show");
           toggleBtn.setAttribute("aria-pressed", visible ? "true" : "false");
           toggleBtn.setAttribute("aria-label", label);
           toggleBtn.setAttribute("title", label);
@@ -595,8 +638,8 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
     aiFieldRowEls.push(apiKeySetting.settingEl);
 
     const modelSetting = new Setting(containerEl)
-      .setName("模型")
-      .setDesc("填写要使用的模型名称，如 gpt-4o-mini、deepseek-chat 等")
+      .setName(t("settings.ai.model.name"))
+      .setDesc(t("settings.ai.model.desc"))
       .addText((text) => {
         modelInputEl = text.inputEl;
         text.inputEl.addClass("zz-mono-input", "zz-ai-model-input");
@@ -618,7 +661,7 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
       const validation = validateAiBaseUrl(rawUrl);
       if (!validation.ok) {
         setBaseUrlError(validation.error);
-        new Notice(`无法测试连接：${validation.error}`);
+        new Notice(t("settings.ai.test.cannotTest", { error: validation.error }));
         apiBaseUrlInputEl?.focus();
         return;
       }
@@ -628,11 +671,11 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
       aiTestBusy = true;
       if (testButtonEl) {
         testButtonEl.disabled = true;
-        testButtonEl.textContent = "测试中…";
+        testButtonEl.textContent = t("settings.ai.test.testing");
         testButtonEl.setAttribute("aria-busy", "true");
       }
       if (testResultEl) {
-        testResultEl.textContent = "正在测试连接…";
+        testResultEl.textContent = t("settings.ai.test.inProgress");
         testResultEl.classList.remove("is-success", "is-error");
         testResultEl.classList.add("is-visible", "is-testing");
       }
@@ -647,7 +690,7 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
       } finally {
         aiTestBusy = false;
         if (testButtonEl) {
-          testButtonEl.textContent = "测试连接";
+          testButtonEl.textContent = t("settings.ai.test.button");
           testButtonEl.removeAttribute("aria-busy");
         }
         syncAiDisabledState();
@@ -655,14 +698,14 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
     };
 
     const testSetting = new Setting(containerEl)
-      .setName("测试连接")
-      .setDesc("发送一次轻量请求检查 API 地址与 API Key 是否可用，不会发送摘抄内容")
+      .setName(t("settings.ai.test.name"))
+      .setDesc(t("settings.ai.test.desc"))
       .addButton((button) => {
         testButtonEl = button.buttonEl;
         button.buttonEl.addClass("zz-ai-test-btn");
         button
-          .setButtonText("测试连接")
-          .setTooltip("发送一次轻量请求检查连接")
+          .setButtonText(t("settings.ai.test.button"))
+          .setTooltip(t("settings.ai.test.tooltip"))
           .onClick(() => {
             void runAiConnectionTest();
           });
@@ -686,8 +729,8 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
     const leftEl = summaryEl.createSpan({ cls: "zz-collapsible-left" });
     const chevronEl = leftEl.createSpan({ cls: "zz-collapsible-chevron", attr: { "aria-hidden": "true" } });
     setIcon(chevronEl, "chevron-right");
-    leftEl.createSpan({ cls: "setting-item-name", text: "高级与兼容" });
-    summaryEl.createSpan({ cls: "zz-collapsible-meta", text: "2 项兼容设置" });
+    leftEl.createSpan({ cls: "setting-item-name", text: t("settings.section.advanced") });
+    summaryEl.createSpan({ cls: "zz-collapsible-meta", text: t("settings.advanced.meta") });
     detailsEl.addEventListener("toggle", () => {
       summaryEl.setAttribute("aria-expanded", detailsEl.hasAttribute("open") ? "true" : "false");
     });
@@ -695,12 +738,12 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
     const bodyEl = detailsEl.createDiv({ cls: "zz-collapsible-body" });
 
     const dataviewSetting = new Setting(bodyEl)
-      .setName("新建书籍附带摘抄卡片墙")
-      .setDesc("控制在书籍笔记正文里写入哪种摘抄卡片墙；仅影响新建书籍，已有笔记不受影响");
+      .setName(t("settings.advanced.bookCards.name"))
+      .setDesc(t("settings.advanced.bookCards.desc"));
     dataviewSetting.settingEl.addClass("zz-setting-book-wall");
     const dataviewHintEl = dataviewSetting.infoEl.createDiv({
       cls: "setting-item-description zz-book-cards-hint",
-      text: "需安装 Dataview 插件"
+      text: t("settings.advanced.bookCards.dataviewHint")
     });
     const syncBookCardsHint = (mode: BookCardsMode): void => {
       if (mode === "dataviewjs") {
@@ -714,9 +757,9 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
     syncBookCardsHint(this.plugin.settings.bookCardsMode);
     dataviewSetting.addDropdown((dropdown) => {
       dropdown.selectEl.addClass("zz-book-cards-select");
-      dropdown.addOption("embed", "拾墨内置卡片墙（推荐）");
-      dropdown.addOption("none", "不写入（保持笔记简洁）");
-      dropdown.addOption("dataviewjs", "Dataview 兼容块（旧版）");
+      dropdown.addOption("embed", t("settings.advanced.bookCards.embed"));
+      dropdown.addOption("none", t("settings.advanced.bookCards.none"));
+      dropdown.addOption("dataviewjs", t("settings.advanced.bookCards.dataviewjs"));
       dropdown.setValue(this.plugin.settings.bookCardsMode);
       dropdown.onChange(async (value) => {
         const mode: BookCardsMode = value === "none" || value === "dataviewjs" ? value : "embed";
@@ -728,8 +771,8 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
     });
 
     const bracketsSetting = new Setting(bodyEl)
-      .setName("书名自动加书名号《》")
-      .setDesc("新建书籍文件命名为《书名》.md，已有文件不受影响")
+      .setName(t("settings.advanced.brackets.name"))
+      .setDesc(t("settings.advanced.brackets.desc"))
       .addToggle((toggle) => {
         toggle.toggleEl.addClass("zz-toggle");
         toggle
@@ -763,7 +806,7 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
 
     const list = container.createDiv({
       cls: "zz-mood-list",
-      attr: { role: "list", "aria-label": "心情选项列表" }
+      attr: { role: "list", "aria-label": t("settings.mood.listAria") }
     });
     this.moodRows.forEach((row, index) => this.renderMoodRow(list, row, index));
 
@@ -777,7 +820,7 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
     });
     const addIcon = addBtn.createSpan({ cls: "zz-mood-action-icon", attr: { "aria-hidden": "true" } });
     setIcon(addIcon, "plus");
-    addBtn.createSpan({ text: "添加心情" });
+    addBtn.createSpan({ text: t("settings.mood.add") });
     addBtn.addEventListener("click", () => {
       void this.addMoodRow();
     });
@@ -788,7 +831,7 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
     });
     const resetIcon = resetBtn.createSpan({ cls: "zz-mood-action-icon", attr: { "aria-hidden": "true" } });
     setIcon(resetIcon, "rotate-ccw");
-    resetBtn.createSpan({ text: "恢复默认" });
+    resetBtn.createSpan({ text: t("settings.mood.reset") });
     resetBtn.addEventListener("click", () => {
       void this.resetMoodRows();
     });
@@ -823,8 +866,10 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
         type: "button",
         "aria-haspopup": "dialog",
         "aria-expanded": "false",
-        title: "选择颜色",
-        "aria-label": `更改「${row.name.trim() || "未命名心情"}」颜色`
+        title: t("settings.mood.chooseColorTitle"),
+        "aria-label": t("settings.mood.changeColorAria", {
+          name: row.name.trim() || t("common.unnamedMood")
+        })
       }
     });
     dotBtnEl.createSpan({ cls: "zz-mood-dot zz-mood-themed", attr: { "aria-hidden": "true" } });
@@ -833,8 +878,8 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
       cls: "zz-mood-name-input",
       attr: {
         type: "text",
-        placeholder: "输入心情名称",
-        "aria-label": `心情名称 ${index + 1}`
+        placeholder: t("settings.mood.namePlaceholder"),
+        "aria-label": t("settings.mood.nameAria", { index: index + 1 })
       }
     });
     nameInputEl.value = row.name;
@@ -845,8 +890,8 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
         type: "button",
         "aria-haspopup": "dialog",
         "aria-expanded": "false",
-        title: "选择颜色",
-        "aria-label": `设置颜色 ${row.colorInput}`
+        title: t("settings.mood.chooseColorTitle"),
+        "aria-label": t("settings.mood.setColorAria", { color: row.colorInput })
       }
     });
     const chipEl = colorBtnEl.createSpan({ cls: "zz-mood-color-chip" });
@@ -918,13 +963,13 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
   private renderMoodPreviewBox(container: HTMLElement): void {
     const previewBox = container.createDiv({
       cls: "zz-mood-preview-box",
-      attr: { "aria-label": "心情卡片实时预览" }
+      attr: { "aria-label": t("settings.mood.previewBoxAria") }
     });
     const header = previewBox.createDiv({ cls: "zz-mood-preview-header" });
-    header.createSpan({ cls: "zz-mood-preview-label", text: "卡片标签实时预览" });
+    header.createSpan({ cls: "zz-mood-preview-label", text: t("settings.mood.previewLabel") });
     this.moodPreviewPillsEl = header.createDiv({
       cls: "zz-mood-preview-pills",
-      attr: { role: "tablist", "aria-label": "切换预览心情" }
+      attr: { role: "tablist", "aria-label": t("settings.mood.previewPillsAria") }
     });
 
     const cardEl = previewBox.createDiv({ cls: "zz-mood-preview-card zz-mood-themed" });
@@ -932,10 +977,10 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
     const tagEl = top.createSpan({ cls: "zz-mood-preview-tag zz-mood-themed" });
     tagEl.createSpan({ cls: "zz-mood-preview-tag-dot", attr: { "aria-hidden": "true" } });
     this.moodPreviewTagLabelEl = tagEl.createSpan({ cls: "zz-mood-preview-tag-label" });
-    top.createSpan({ cls: "zz-mood-preview-meta", text: "《卡片笔记写作法》 · 摘抄预览" });
+    top.createSpan({ cls: "zz-mood-preview-meta", text: t("settings.mood.previewMeta") });
     cardEl.createEl("p", {
       cls: "zz-mood-preview-quote",
-      text: "真正重要的不是记住多少句子，而是它们在当下激起了哪一层回响。"
+      text: t("settings.mood.previewQuote")
     });
     this.moodPreviewCardEl = cardEl;
   }
@@ -972,13 +1017,15 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
           type: "button",
           role: "tab",
           "aria-selected": row.id === activeRow?.id ? "true" : "false",
-          title: `预览「${row.name.trim() || "未命名心情"}」`
+          title: t("settings.mood.previewPillTitle", {
+            name: row.name.trim() || t("common.unnamedMood")
+          })
         }
       });
       applyMoodPaletteVars(pill, palette);
       if (row.id === activeRow?.id) pill.classList.add("is-active");
       pill.createSpan({ cls: "zz-mood-preview-pill-dot", attr: { "aria-hidden": "true" } });
-      pill.createSpan({ text: row.name.trim() || "未命名" });
+      pill.createSpan({ text: row.name.trim() || t("common.unnamed") });
       pill.addEventListener("click", () => {
         this.selectPreviewMood(row.id);
       });
@@ -987,7 +1034,7 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
     if (!activeRow) return;
     const activePalette = getMoodPalettePair(activeRow.name, normalizeHexColor(activeRow.color) ?? "#3e84e6");
     applyMoodPaletteVars(cardEl, activePalette);
-    tagLabelEl.textContent = activeRow.name.trim() || "未命名";
+    tagLabelEl.textContent = activeRow.name.trim() || t("common.unnamed");
   }
 
   private validateMoodEditorRows(): ReturnType<typeof validateMoodRows> {
@@ -999,7 +1046,9 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
     this.updateMoodRowsVisuals(validation);
     this.syncPopoverWithActiveRow({ preserveHexInput: options.preservePopoverHex });
     this.renderMoodPreview();
-    if (this.moodCountEl) this.moodCountEl.textContent = `${this.moodRows.length} 项`;
+    if (this.moodCountEl) {
+      this.moodCountEl.textContent = t("settings.mood.count", { count: this.moodRows.length });
+    }
     this.applyMoodValidation(validation);
     return validation;
   }
@@ -1016,7 +1065,7 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
       ref.hexEl.textContent = row.colorInput;
 
       const rowError = validation.rowErrors[index] ?? "";
-      const nameInvalid = rowError.includes("名称");
+      const nameInvalid = isMoodNameError(rowError, row.name.trim());
       const colorInvalid = normalizeHexColor(row.colorInput) === null;
       ref.nameInputEl.classList.toggle("is-invalid", nameInvalid);
       ref.nameInputEl.setAttribute("aria-invalid", nameInvalid ? "true" : "false");
@@ -1026,8 +1075,10 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
       const expanded = this.activePopoverRowId === row.id ? "true" : "false";
       ref.colorBtnEl.setAttribute("aria-expanded", expanded);
       ref.dotBtnEl.setAttribute("aria-expanded", expanded);
-      ref.colorBtnEl.setAttribute("aria-label", `设置颜色 ${row.colorInput || normalized}`);
-      ref.dotBtnEl.setAttribute("aria-label", `更改「${row.name.trim() || "未命名心情"}」颜色`);
+      ref.colorBtnEl.setAttribute("aria-label", t("settings.mood.setColorAria", { color: row.colorInput || normalized }));
+      ref.dotBtnEl.setAttribute("aria-label", t("settings.mood.changeColorAria", {
+        name: row.name.trim() || t("common.unnamedMood")
+      }));
 
       ref.errorEl.textContent = rowError;
       ref.errorEl.classList.toggle("is-visible", Boolean(rowError));
@@ -1035,8 +1086,10 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
 
       const deleteDisabled = this.moodRows.length <= 1;
       ref.deleteBtnEl.disabled = deleteDisabled;
-      const deleteLabel = `删除心情「${row.name.trim() || "未命名"}」`;
-      const deleteTitle = deleteDisabled ? "至少保留 1 个心情" : deleteLabel;
+      const deleteLabel = t("settings.mood.deleteAria", {
+        name: row.name.trim() || t("common.unnamed")
+      });
+      const deleteTitle = deleteDisabled ? t("settings.mood.keepOne") : deleteLabel;
       ref.deleteBtnEl.title = deleteTitle;
       ref.deleteBtnEl.setAttribute("aria-label", deleteTitle);
     }
@@ -1059,7 +1112,7 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
     if (this.hintTimer !== null) return;
     const errorCount = validation.rowErrors.filter(Boolean).length;
     if (errorCount > 0) {
-      this.moodStatusHintEl.textContent = `${errorCount} 项需要修正`;
+      this.moodStatusHintEl.textContent = t("settings.mood.needFix", { count: errorCount });
       this.moodStatusHintEl.className = "zz-mood-status-hint is-error";
     } else if (validation.generalError) {
       this.moodStatusHintEl.textContent = validation.generalError;
@@ -1127,7 +1180,7 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
     });
     this.previewMoodId = this.moodRows[0]?.id ?? null;
     this.renderMoodEditor();
-    this.showTransientHint("已恢复默认心情", "success");
+    this.showTransientHint(t("settings.mood.resetDone"), "success");
     await this.commitMoodEditor();
   }
 
@@ -1141,20 +1194,23 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
       cls: "zz-color-popover",
       attr: {
         role: "dialog",
-        "aria-label": "选择心情颜色",
+        "aria-label": t("settings.mood.popoverAria"),
         "aria-hidden": "true"
       }
     });
     const titleEl = rootEl.createDiv({ cls: "zz-color-popover-title" });
-    const titleTextEl = titleEl.createSpan({ cls: "zz-color-popover-title-text", text: "选择颜色" });
+    const titleTextEl = titleEl.createSpan({
+      cls: "zz-color-popover-title-text",
+      text: t("settings.mood.popoverTitle")
+    });
     titleEl.createSpan({
       cls: "zz-color-popover-title-meta",
-      text: `${MOOD_COLOR_SWATCHES.length} 预设 / 自定义`
+      text: t("settings.mood.popoverMeta", { count: MOOD_COLOR_SWATCHES.length })
     });
 
     const swatchesEl = rootEl.createDiv({
       cls: "zz-color-popover-swatches",
-      attr: { role: "listbox", "aria-label": "预设颜色" }
+      attr: { role: "listbox", "aria-label": t("settings.mood.swatchesAria") }
     });
     const swatchEls: HTMLButtonElement[] = [];
     for (const color of MOOD_COLOR_SWATCHES) {
@@ -1165,8 +1221,8 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
           role: "option",
           "aria-selected": "false",
           "data-color": color,
-          title: `使用颜色 ${color}`,
-          "aria-label": `使用颜色 ${color}`
+          title: t("settings.mood.swatchAria", { color }),
+          "aria-label": t("settings.mood.swatchAria", { color })
         }
       });
       swatch.style.setProperty("--zz-swatch-color", color);
@@ -1179,11 +1235,11 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
     const customEl = rootEl.createDiv({ cls: "zz-color-popover-custom" });
     const nativeWrap = customEl.createEl("label", {
       cls: "zz-color-native-wrap",
-      attr: { title: "打开系统取色器" }
+      attr: { title: t("settings.mood.nativePickerTitle") }
     });
     const nativeInputEl = nativeWrap.createEl("input", {
       cls: "zz-color-native-input",
-      attr: { type: "color", "aria-label": "原生取色器" }
+      attr: { type: "color", "aria-label": t("settings.mood.nativePickerAria") }
     });
     const hexInputEl = customEl.createEl("input", {
       cls: "zz-color-hex-input",
@@ -1192,7 +1248,7 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
         maxlength: "9",
         spellcheck: "false",
         placeholder: "#3e84e6",
-        "aria-label": "十六进制颜色值"
+        "aria-label": t("settings.mood.hexInputAria")
       }
     });
     const errorEl = rootEl.createDiv({ cls: "zz-color-popover-error", attr: { role: "alert" } });
@@ -1270,13 +1326,15 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
     if (!refs || !activeId) return;
     const row = this.findMoodRow(activeId);
     if (!row) return;
-    refs.titleTextEl.textContent = `${row.name.trim() || "未命名心情"} · 颜色`;
+    refs.titleTextEl.textContent = t("settings.mood.popoverActiveTitle", {
+      name: row.name.trim() || t("common.unnamedMood")
+    });
     const normalized = normalizeHexColor(row.color) ?? "#3e84e6";
     refs.nativeInputEl.value = normalized;
     if (!options.preserveHexInput) refs.hexInputEl.value = row.colorInput;
     const inputValid = normalizeHexColor(row.colorInput) !== null;
     refs.hexInputEl.classList.toggle("is-invalid", !inputValid);
-    refs.errorEl.textContent = inputValid ? "" : MOOD_HEX_ERROR_MESSAGE;
+    refs.errorEl.textContent = inputValid ? "" : t("settings.mood.hexError");
     refs.errorEl.classList.toggle("is-visible", !inputValid);
     const currentNormalized = normalizeHexColor(row.colorInput) ?? row.color;
     for (const swatch of refs.swatchEls) {

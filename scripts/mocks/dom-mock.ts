@@ -497,6 +497,14 @@ export class MockWindow extends MockEventTarget {
     super();
     this.document = document;
   }
+
+  setTimeout(handler: (...args: unknown[]) => void, timeout?: number, ...args: unknown[]): unknown {
+    return globalThis.setTimeout(handler, timeout, ...args);
+  }
+
+  clearTimeout(id: unknown): void {
+    globalThis.clearTimeout(id as ReturnType<typeof setTimeout>);
+  }
 }
 
 export class MockDocument extends MockEventTarget {

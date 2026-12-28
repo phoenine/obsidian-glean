@@ -9,6 +9,7 @@ import { normalizeTagLabels } from "../utils/tags";
 import { excerptBelongsToBook, isLegacyMatchKey, normalizeBookKey, readBookKeyFromContent } from "../utils/book-key";
 import { normalizeFolderSetting } from "../utils/folder-path";
 import { ensureVaultFolder } from "../utils/vault-folders";
+import { t } from "../i18n";
 import {
   EXCERPT_FIELD_ORDER,
   parseExcerptEditSnapshot,
@@ -125,7 +126,7 @@ export class ExcerptService {
   }): Promise<TFile> {
     const bookKey = normalizeBookKey(input.bookKey);
     if (!bookKey || isLegacyMatchKey(bookKey)) {
-      throw new Error("目标书籍缺少有效 book_key，已拒绝写入空 book_key 摘抄");
+      throw new Error(t("service.excerpt.bookKeyMissing"));
     }
     const fields: Record<string, unknown> = {
       created: formatSlashDateLocal(input.created),
@@ -207,7 +208,7 @@ export class ExcerptService {
   async ensureExcerptBookKey(file: TFile, bookKey: string): Promise<{ bookKey: string; changed: boolean }> {
     const key = normalizeBookKey(bookKey);
     if (!key || isLegacyMatchKey(key)) {
-      throw new Error("目标书籍缺少有效 book_key，无法补齐摘抄 book_key");
+      throw new Error(t("service.excerpt.bookKeyBackfillMissing"));
     }
     const content = await this.app.vault.read(file);
     const existing = readBookKeyFromContent(content);
@@ -231,7 +232,9 @@ export class ExcerptService {
     const content = await this.app.vault.read(file);
     const parsed = parseExcerptEditSnapshot(content);
     if (!parsed.ok || !parsed.snapshot) {
-      throw new Error(`无法解析摘抄 frontmatter：${parsed.error ?? "格式错误"}`);
+      throw new Error(t("service.excerpt.frontmatterParseFailed", {
+        error: parsed.error ?? t("service.excerpt.frontmatterParseInvalid")
+      }));
     }
     return parsed.snapshot;
   }
@@ -242,16 +245,16 @@ export class ExcerptService {
    */
   async deleteExcerpt(file: TFile): Promise<void> {
     if (!this.isExcerptPath(file.path)) {
-      throw new Error(`只能删除摘抄目录中的文件：${file.path}`);
+      throw new Error(t("service.excerpt.onlyExcerptsFolder", { path: file.path }));
     }
     const current = this.app.vault.getAbstractFileByPath(file.path);
     if (!(current instanceof TFile)) {
-      throw new Error(`摘抄文件不存在：${file.path}`);
+      throw new Error(t("service.excerpt.fileMissing", { path: file.path }));
     }
     // 确认弹窗持有的是原摘抄的 TFile；同一路径可能已被同步或外部操作替换。
     // 不要把原摘抄的删除确认转移到新文件上。
     if (current !== file) {
-      throw new Error("摘抄已被替换，请关闭弹窗并重新确认删除");
+      throw new Error(t("service.excerpt.replaced"));
     }
     await this.app.fileManager.trashFile(current);
   }
@@ -308,7 +311,7 @@ export class ExcerptService {
     }
     const key = normalizeBookKey(book.bookKey);
     if (!key || isLegacyMatchKey(key)) {
-      throw new Error("目标书籍缺少 book_key 且无法读取书籍文件，已取消保存");
+      throw new Error(t("service.excerpt.bookKeyUnreadable"));
     }
     return key;
   }

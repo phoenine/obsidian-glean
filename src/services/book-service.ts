@@ -7,6 +7,7 @@ import { buildBookEmbedCodeBlock, resolveBookCardsMode } from "../utils/book-emb
 import { appendFrontmatterSource, serializeFrontmatter, toStringList, updateFrontmatterFields } from "../utils/frontmatter";
 import { normalizeFolderSetting } from "../utils/folder-path";
 import { ensureVaultFolder } from "../utils/vault-folders";
+import { t } from "../i18n";
 import {
   excerptBelongsToBook,
   generateBookKey,
@@ -86,7 +87,7 @@ export class BookService {
     const settings = this.getSettings();
     const name = input.name.trim();
     if (!name) {
-      new Notice("书名不能为空");
+      new Notice(t("service.book.nameRequired"));
       return null;
     }
     const fileName = this.buildFileName(name);
@@ -94,7 +95,7 @@ export class BookService {
     const targetPath = `${folderPath}/${fileName}`;
     const existing = this.app.vault.getAbstractFileByPath(targetPath);
     if (existing instanceof TFile) {
-      new Notice(`书籍已存在：${fileName}`);
+      new Notice(t("service.book.alreadyExists", { fileName }));
       return null;
     }
 
@@ -166,7 +167,7 @@ export class BookService {
   async ensureBookKey(target: TFile | { file?: TFile }): Promise<BookKeyResult> {
     const file = target instanceof TFile ? target : target.file;
     if (!(file instanceof TFile)) {
-      throw new Error("目标书籍文件不存在，无法补齐 book_key");
+      throw new Error(t("service.book.targetMissing"));
     }
     const content = await this.app.vault.read(file);
     const existing = readBookKeyFromContent(content);

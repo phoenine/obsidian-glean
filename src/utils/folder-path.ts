@@ -4,6 +4,8 @@
  * - 绝对路径、盘符、`.` / `..`、非法字符等一律拒绝；
  * - 合法目录统一为 `/` 分隔、无首尾斜杠的相对路径。
  */
+import { t } from "../i18n";
+
 export type FolderPathValidation =
   | { ok: true; value: string }
   | { ok: false; error: string };
@@ -11,12 +13,12 @@ export type FolderPathValidation =
 const INVALID_SEGMENT_CHARS = /[\\/:*?"<>|\u0000-\u001f]/;
 
 export function validateFolderPath(raw: unknown): FolderPathValidation {
-  if (typeof raw !== "string") return { ok: false, error: "目录必须为文本" };
+  if (typeof raw !== "string") return { ok: false, error: t("folder.notText") };
   const trimmed = raw.trim();
-  if (!trimmed) return { ok: false, error: "目录不能为空（避免写入 Vault 根目录）" };
-  if (/^[A-Za-z]:/.test(trimmed)) return { ok: false, error: "不能使用盘符或绝对路径" };
+  if (!trimmed) return { ok: false, error: t("folder.emptyRoot") };
+  if (/^[A-Za-z]:/.test(trimmed)) return { ok: false, error: t("folder.driveAbsolute") };
   const slashed = trimmed.replace(/\\/g, "/");
-  if (slashed.startsWith("/")) return { ok: false, error: "不能使用绝对路径" };
+  if (slashed.startsWith("/")) return { ok: false, error: t("folder.absolute") };
   const segments: string[] = [];
   for (const rawSegment of slashed.split("/")) {
     const segment = rawSegment.trim();
@@ -25,17 +27,17 @@ export function validateFolderPath(raw: unknown): FolderPathValidation {
       continue;
     }
     if (segment === "." || segment === "..") {
-      return { ok: false, error: "路径不能包含 . 或 .." };
+      return { ok: false, error: t("folder.dotSegments") };
     }
     if (INVALID_SEGMENT_CHARS.test(segment)) {
-      return { ok: false, error: `目录名包含非法字符：${segment}` };
+      return { ok: false, error: t("folder.illegalChars", { segment }) };
     }
     if (/[. ]$/.test(segment)) {
-      return { ok: false, error: `目录名不能以空格或句点结尾：${segment}` };
+      return { ok: false, error: t("folder.trailingSpaceDot", { segment }) };
     }
     segments.push(segment);
   }
-  if (segments.length === 0) return { ok: false, error: "目录不能为空" };
+  if (segments.length === 0) return { ok: false, error: t("folder.empty") };
   return { ok: true, value: segments.join("/") };
 }
 

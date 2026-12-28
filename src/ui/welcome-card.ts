@@ -1,6 +1,7 @@
 import { setIcon } from "obsidian";
 import { DEFAULT_BOOKS_FOLDER, DEFAULT_EXCERPTS_FOLDER } from "../constants";
 import { normalizeFolderSetting } from "../utils/folder-path";
+import { t } from "../i18n";
 
 export interface WelcomeCardOptions {
   booksFolder: string;
@@ -31,17 +32,17 @@ export function renderWelcomeCard(parent: HTMLElement, options: WelcomeCardOptio
   const heading = head.createDiv({ cls: "zz-welcome-heading" });
   heading.createEl("h1", {
     cls: "zz-welcome-title",
-    text: "欢迎使用拾墨 Glean",
+    text: t("welcome.title"),
     attr: { id: "zz-welcome-heading" }
   });
   heading.createEl("p", {
     cls: "zz-welcome-subtitle",
-    text: "把书摘沉淀为本地 Markdown 卡片，用费曼六步与 AI 教练深化思考。"
+    text: t("welcome.subtitle")
   });
 
   const storage = card.createDiv({ cls: "zz-welcome-storage" });
   const storageMain = storage.createDiv({ cls: "zz-welcome-storage-main" });
-  storageMain.createSpan({ cls: "zz-welcome-storage-label", text: "存储位置" });
+  storageMain.createSpan({ cls: "zz-welcome-storage-label", text: t("welcome.storage.label") });
   const paths = storageMain.createSpan({ cls: "zz-welcome-storage-paths" });
   const booksPath = folderWithSlash(options.booksFolder, DEFAULT_BOOKS_FOLDER);
   const excerptsPath = folderWithSlash(options.excerptsFolder, DEFAULT_EXCERPTS_FOLDER);
@@ -49,20 +50,20 @@ export function renderWelcomeCard(parent: HTMLElement, options: WelcomeCardOptio
     cls: "zz-welcome-path-chip zz-welcome-path-books",
     text: booksPath
   });
-  paths.createSpan({ cls: "zz-welcome-path-sep", text: "与" });
+  paths.createSpan({ cls: "zz-welcome-path-sep", text: t("welcome.storage.and") });
   paths.createSpan({
     cls: "zz-welcome-path-chip zz-welcome-path-excerpts",
     text: excerptsPath
   });
   storageMain.createSpan({
     cls: "zz-welcome-storage-note",
-    text: "目录不存在时将自动创建"
+    text: t("welcome.storage.note")
   });
   const changeBtn = storage.createEl("button", {
     cls: "zz-welcome-change-btn",
-    attr: { type: "button", "aria-label": "更改目录" }
+    attr: { type: "button", "aria-label": t("welcome.changeFolder") }
   });
-  changeBtn.createSpan({ cls: "zz-welcome-change-label", text: "更改目录" });
+  changeBtn.createSpan({ cls: "zz-welcome-change-label", text: t("welcome.changeFolder") });
   const changeChevron = changeBtn.createSpan({
     cls: "zz-welcome-change-chevron",
     attr: { "aria-hidden": "true" }
@@ -78,10 +79,10 @@ export function renderWelcomeCard(parent: HTMLElement, options: WelcomeCardOptio
   const importTop = importBtn.createSpan({ cls: "zz-welcome-action-top" });
   const importIcon = importTop.createSpan({ cls: "zz-welcome-action-icon", attr: { "aria-hidden": "true" } });
   setIcon(importIcon, "download");
-  importTop.createSpan({ text: "导入 Kindle / Apple Books 高亮" });
+  importTop.createSpan({ text: t("welcome.import.title") });
   importBtn.createSpan({
     cls: "zz-welcome-action-desc",
-    text: "一键批量导入本地划线，自动去重且不覆盖笔记修改"
+    text: t("welcome.import.desc")
   });
   importBtn.addEventListener("click", () => options.onImport());
 
@@ -92,10 +93,10 @@ export function renderWelcomeCard(parent: HTMLElement, options: WelcomeCardOptio
   const newBookTop = newBookBtn.createSpan({ cls: "zz-welcome-action-top" });
   const newBookIcon = newBookTop.createSpan({ cls: "zz-welcome-action-icon", attr: { "aria-hidden": "true" } });
   setIcon(newBookIcon, "plus");
-  newBookTop.createSpan({ text: "新建第一本书" });
+  newBookTop.createSpan({ text: t("welcome.newBook.title") });
   newBookBtn.createSpan({
     cls: "zz-welcome-action-desc",
-    text: "手动添加正在读的书，立即开始整理摘抄"
+    text: t("welcome.newBook.desc")
   });
   newBookBtn.addEventListener("click", () => options.onNewBook());
 
@@ -103,7 +104,7 @@ export function renderWelcomeCard(parent: HTMLElement, options: WelcomeCardOptio
   const shield = footer.createSpan({ cls: "zz-welcome-footer-icon", attr: { "aria-hidden": "true" } });
   setIcon(shield, "shield");
   footer.createSpan({
-    text: "全部数据保存为你库中的本地纯 Markdown 笔记，不绑定云端；AI 教练可选且默认关闭。"
+    text: t("welcome.footer")
   });
 
   return wrap;

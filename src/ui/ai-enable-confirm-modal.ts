@@ -1,4 +1,5 @@
 import { App, Modal, setIcon } from "obsidian";
+import { t } from "../i18n";
 
 export interface AiEnableConfirmModalOptions {
   /** 将要启用的服务商白话名称（如「OpenAI 兼容」「Ollama（本地）」）。 */
@@ -47,21 +48,21 @@ export class AiEnableConfirmModal extends Modal {
     const titleWrap = titleEl.createDiv({ cls: "zz-modal-title-wrap" });
     const iconEl = titleWrap.createSpan({ cls: "zz-ai-enable-icon", attr: { "aria-hidden": "true" } });
     setIcon(iconEl, "shield-alert");
-    titleWrap.createSpan({ cls: "zz-modal-title", text: "启用 AI 服务商？" });
+    titleWrap.createSpan({ cls: "zz-modal-title", text: t("aiEnable.title") });
 
     contentEl.createEl("p", {
       cls: "zz-ai-enable-intro",
-      text: `即将启用「${this.options.runtimeLabel}」。启用前请确认了解以下事项：`
+      text: t("aiEnable.intro", { runtime: this.options.runtimeLabel })
     });
 
     const points = contentEl.createEl("ul", {
       cls: "zz-ai-enable-points",
-      attr: { "aria-label": "启用前隐私说明" }
+      attr: { "aria-label": t("aiEnable.pointsAria") }
     });
     const items = [
-      "启用后，点击「AI 点评」或「推荐类比」时，会把摘抄原文、思考卡内容等发送到你填写的 API 地址（可能是第三方服务，也可能是本地服务）；不使用 AI 时不会发送任何数据。",
-      "API Key 仅保存在本地插件配置 data.json，未加密；请勿在共享设备保存敏感 Key。",
-      "可以随时在设置中切回「关闭」。"
+      t("aiEnable.point1"),
+      t("aiEnable.point2"),
+      t("aiEnable.point3")
     ];
     for (const item of items) {
       points.createEl("li", { text: item });
@@ -70,12 +71,12 @@ export class AiEnableConfirmModal extends Modal {
     const foot = contentEl.createDiv({ cls: "zz-delete-modal-foot" });
     const cancel = foot.createEl("button", {
       cls: "zz-btn zz-ai-enable-cancel",
-      text: "取消",
+      text: t("aiEnable.cancel"),
       attr: { type: "button" }
     });
     const confirm = foot.createEl("button", {
       cls: "zz-btn zz-btn-primary zz-ai-enable-confirm",
-      text: "同意并启用",
+      text: t("aiEnable.confirm"),
       attr: { type: "button" }
     });
 

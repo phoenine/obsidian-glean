@@ -38,6 +38,7 @@ import { normalizeBookKey } from "../utils/book-key";
 import type { MoodPalettePair } from "../utils/mood-colors";
 import { renderInsightCompact } from "../utils/insight-markdown";
 import { excerptPlaceLabel } from "../utils/view-logic";
+import { getCurrentLocale, t } from "../i18n";
 
 /** 卡片块渲染需要的最小插件宿主（真实 ZhaiZhaiPlugin 与测试替身均满足）。 */
 export interface BookEmbedPluginHost {
@@ -402,7 +403,7 @@ export class BookEmbedRenderChild extends MarkdownRenderChild {
     if (totalCount > 0) {
       const sortGroup = right.createDiv({
         cls: "zz-be-sort-group",
-        attr: { role: "group", "aria-label": "排序方式" }
+        attr: { role: "group", "aria-label": t("embed.sortGroupAria") }
       });
       for (const sort of SORT_BUTTONS) {
         const btn = sortGroup.createEl("button", {
@@ -425,7 +426,7 @@ export class BookEmbedRenderChild extends MarkdownRenderChild {
         attr: {
           type: "button",
           title: BOOK_EMBED_COPY.shuffleButton,
-          "aria-label": `${BOOK_EMBED_COPY.shuffleButton}，重新随机排序`
+          "aria-label": t("embed.shuffleAria", { label: BOOK_EMBED_COPY.shuffleButton })
         }
       });
       setIcon(shuffleBtn, "shuffle");
@@ -504,7 +505,11 @@ export class BookEmbedRenderChild extends MarkdownRenderChild {
         tagsWrap.createSpan({
           cls: "zz-be-tag zz-be-tag--more",
           text: `+${tagsData.hiddenCount}`,
-          attr: { title: `全部标签：${tagsData.all.join("、")}` }
+          attr: {
+            title: t("embed.allTagsTitle", {
+              tags: tagsData.all.join(t("common.listSeparator"))
+            })
+          }
         });
       }
     }
@@ -523,7 +528,7 @@ export class BookEmbedRenderChild extends MarkdownRenderChild {
     }
 
     const footer = inner.createDiv({ cls: "zz-be-card-footer" });
-    const place = excerptPlaceLabel(excerpt);
+    const place = localizedPlaceLabel(excerpt);
     if (place) footer.createSpan({ cls: "zz-be-chapter", text: place });
     const dateLabel = formatEmbedExcerptDate(excerpt.created);
     if (dateLabel) footer.createSpan({ cls: "zz-be-date", text: dateLabel });
@@ -635,4 +640,16 @@ export class BookEmbedRenderChild extends MarkdownRenderChild {
       }
     }
   }
+}
+
+/** 卡片底部章节/页码：中文沿用既有 excerptPlaceLabel，英文按当前语言拼接。 */
+function localizedPlaceLabel(excerpt: Pick<Excerpt, "chapter" | "page">): string {
+  if (getCurrentLocale() === "zh") return excerptPlaceLabel(excerpt);
+  const chapter = excerpt.chapter !== undefined && excerpt.chapter !== null && excerpt.chapter !== 0
+    ? t("common.placeChapter", { chapter: excerpt.chapter })
+    : "";
+  const page = excerpt.page !== undefined && excerpt.page !== null
+    ? t("common.placePage", { page: excerpt.page })
+    : "";
+  return [chapter, page].filter(Boolean).join(t("common.inlineSeparator"));
 }

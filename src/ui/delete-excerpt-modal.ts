@@ -3,7 +3,14 @@ import type ZhaiZhaiPlugin from "../main";
 import type { Book, Excerpt } from "../types";
 import type { CoachReview } from "../utils/coach-review";
 import type { ThinkingCard } from "../utils/thinking-card";
-import { collectExcerptAttachments, excerptPlaceLabel, summarizeExcerptQuote } from "../utils/view-logic";
+import { collectExcerptAttachments, summarizeExcerptQuote } from "../utils/view-logic";
+import { t, type TranslationKey } from "../i18n";
+
+const ATTACHMENT_LABEL_KEYS: Readonly<Record<string, TranslationKey>> = Object.freeze({
+  "个人感悟": "deleteModal.attachmentInsight",
+  "思考卡片": "deleteModal.attachmentThinking",
+  "教练点评": "deleteModal.attachmentReview"
+});
 
 export interface DeleteExcerptModalOptions {
   excerpt: Excerpt;
@@ -40,7 +47,7 @@ export class DeleteExcerptModal extends Modal {
     const titleWrap = titleEl.createDiv({ cls: "zz-modal-title-wrap" });
     const dangerIcon = titleWrap.createSpan({ cls: "zz-modal-danger-icon" });
     setIcon(dangerIcon, "trash");
-    titleWrap.createSpan({ cls: "zz-modal-title", text: "确认删除这条摘抄？" });
+    titleWrap.createSpan({ cls: "zz-modal-title", text: t("deleteModal.title") });
 
     const { excerpt, book, thinking, review } = this.options;
     const summary = contentEl.createDiv({ cls: "zz-delete-summary-card" });
@@ -51,31 +58,33 @@ export class DeleteExcerptModal extends Modal {
     setIcon(bookIcon, "book-open");
     bookName.createSpan({ text: bookLabel });
 
-    const meta = [excerptPlaceLabel(excerpt), excerpt.created].filter(Boolean).join(" · ");
+    const meta = [localizedPlaceLabel(excerpt), excerpt.created].filter(Boolean).join(" · ");
     if (meta) {
       sourceRow.createSpan({ cls: "zz-delete-meta-text", text: meta });
     }
 
     const quote = excerpt.quote ?? "";
+    const quoteSummary = quote.trim() ? summarizeExcerptQuote(quote) : t("common.emptyQuote");
     summary.createDiv({
       cls: "zz-delete-quote-preview",
-      text: summarizeExcerptQuote(quote),
+      text: quoteSummary,
       attr: { title: quote }
     });
 
     const attached = collectExcerptAttachments(excerpt, thinking, review);
     if (attached.length > 0) {
       const attachedRow = summary.createDiv({ cls: "zz-delete-attached-row" });
-      attachedRow.createSpan({ text: "同时包含：" });
+      attachedRow.createSpan({ text: t("deleteModal.includes") });
       for (const item of attached) {
-        attachedRow.createSpan({ cls: "zz-mini-badge", text: item });
+        const key = ATTACHMENT_LABEL_KEYS[item];
+        attachedRow.createSpan({ cls: "zz-mini-badge", text: key ? t(key) : item });
       }
     }
 
     const foot = contentEl.createDiv({ cls: "zz-delete-modal-foot" });
     const cancel = foot.createEl("button", {
       cls: "zz-btn",
-      text: "取消",
+      text: t("deleteModal.cancel"),
       attr: { type: "button" }
     });
     const confirm = foot.createEl("button", {
@@ -84,7 +93,7 @@ export class DeleteExcerptModal extends Modal {
     });
     const confirmIcon = confirm.createSpan({ cls: "zz-btn-icon" });
     setIcon(confirmIcon, "trash");
-    confirm.createSpan({ cls: "zz-btn-label", text: "删除" });
+    confirm.createSpan({ cls: "zz-btn-label", text: t("deleteModal.confirm") });
 
     cancel.addEventListener("click", () => this.close());
     confirm.addEventListener("click", () => void this.confirm(confirm));
@@ -128,8 +137,17 @@ export class DeleteExcerptModal extends Modal {
 }
 
 function formatBookLabel(book: Book | null): string {
-  if (!book) return "未关联书籍";
-  const name = book.name.trim();
-  if (!name) return "未关联书籍";
-  return name.startsWith("《") && name.endsWith("》") ? name : `《${name}》`;
+  const name = book?.name.trim() ?? "";
+  if (!name) return t("deleteModal.noBook");
+  return name.startsWith("《") && name.endsWith("》") ? name : t("common.bookTitle", { name });
+}
+
+function localizedPlaceLabel(excerpt: Excerpt): string {
+  const chapter = excerpt.chapter !== undefined && excerpt.chapter !== null && excerpt.chapter !== 0
+    ? t("common.placeChapter", { chapter: excerpt.chapter })
+    : "";
+  const page = excerpt.page !== undefined && excerpt.page !== null
+    ? t("common.placePage", { page: excerpt.page })
+    : "";
+  return [chapter, page].filter(Boolean).join(t("common.inlineSeparator"));
 }

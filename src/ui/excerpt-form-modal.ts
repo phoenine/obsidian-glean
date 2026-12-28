@@ -10,6 +10,7 @@ import {
   type ExcerptEditField
 } from "../utils/excerpt-edit";
 import type { ExcerptReturnTo } from "../utils/view-logic";
+import { t } from "../i18n";
 
 export interface ExcerptFormModalPreset {
   /** 从心情聚合钻取新建时预填当前浏览的心情。 */
@@ -39,7 +40,7 @@ export class ExcerptFormModal extends Modal {
     private preset: ExcerptFormModalPreset = {}
   ) {
     super(plugin.app);
-    this.titleEl.setText("新建摘抄");
+    this.titleEl.setText(t("excerptForm.title"));
   }
 
   onOpen(): void {
@@ -56,11 +57,11 @@ export class ExcerptFormModal extends Modal {
     const panel = formPanel(contentEl);
 
     new Setting(panel)
-      .setName("书籍")
+      .setName(t("excerptForm.book"))
       .addDropdown((dropdown) => {
         this.bookSelect = dropdown.selectEl;
         if (books.length === 0) {
-          dropdown.addOption("", "（请先在拾墨书架新建书籍）");
+          dropdown.addOption("", t("excerptForm.bookPlaceholderEmpty"));
         } else {
           for (const book of books) {
             dropdown.addOption(matchKeyForBook(book), book.name);
@@ -71,37 +72,37 @@ export class ExcerptFormModal extends Modal {
       });
 
     new Setting(panel)
-      .setName("摘抄内容")
+      .setName(t("excerptForm.quote"))
       .addTextArea((text) => {
         this.quoteEl = text.inputEl;
         text.inputEl.rows = 4;
-        text.inputEl.placeholder = "把书中最打动你的那句话摘抄到这里…";
+        text.inputEl.placeholder = t("excerptForm.quote.placeholder");
       });
 
     new Setting(panel)
-      .setName("个人感悟")
+      .setName(t("excerptForm.insight"))
       .addTextArea((text) => {
         this.insightEl = text.inputEl;
         text.inputEl.rows = 2;
         text.inputEl.addClass("zz-textarea-compact");
-        text.inputEl.placeholder = "可选，写下你的第一反应";
+        text.inputEl.placeholder = t("excerptForm.insight.placeholder");
       });
 
     const placeRow = pairRow(panel);
-    this.chapterEl = inlineInput(placeRow, "章节", "4");
+    this.chapterEl = inlineInput(placeRow, t("excerptForm.chapter"), "4");
     this.chapterEl.type = "text";
     this.chapterEl.inputMode = "numeric";
     this.chapterEl.pattern = "[0-9]*";
-    this.pageEl = inlineInput(placeRow, "页码", "23");
+    this.pageEl = inlineInput(placeRow, t("excerptForm.page"), "23");
     this.pageEl.type = "text";
     this.pageEl.inputMode = "numeric";
     this.pageEl.pattern = "[0-9]*";
 
     const metaRow = pairRow(panel);
-    this.tagsEl = inlineInput(metaRow, "标签", "ADHD, 育儿");
+    this.tagsEl = inlineInput(metaRow, t("excerptForm.tags"), t("excerptForm.tags.placeholder"));
     this.tagsEl.value = (this.preset.tags ?? []).join(", ");
-    this.moodEl = inlineSelect(metaRow, "心情");
-    this.moodEl.createEl("option", { text: "（无）", attr: { value: "" } });
+    this.moodEl = inlineSelect(metaRow, t("excerptForm.mood"));
+    this.moodEl.createEl("option", { text: t("excerptForm.moodNone"), attr: { value: "" } });
     const presetMood = (this.preset.mood ?? "").trim();
     const moodOptions = collectExcerptEditMoodOptions(
       this.plugin.settings.moods,
@@ -115,9 +116,9 @@ export class ExcerptFormModal extends Modal {
     if (this.moodEl.value !== presetMood) this.moodEl.value = "";
 
     const actions = contentEl.createDiv({ cls: "zz-modal-actions" });
-    const cancel = actions.createEl("button", { text: "取消" });
+    const cancel = actions.createEl("button", { text: t("excerptForm.cancel") });
     cancel.addEventListener("click", () => this.close());
-    const save = actions.createEl("button", { text: "保存摘抄" });
+    const save = actions.createEl("button", { text: t("excerptForm.save") });
     this.saveButton = save;
     save.addEventListener("click", () => void this.save());
   }
@@ -126,7 +127,7 @@ export class ExcerptFormModal extends Modal {
     if (this.saving) return;
     const book = this.booksByOption.get(this.bookSelect.value) ?? null;
     if (!book) {
-      new Notice("请先新建书籍，再添加摘抄");
+      new Notice(t("excerptForm.notice.bookRequired"));
       return;
     }
     const validation = validateExcerptEditDraft({
@@ -159,7 +160,7 @@ export class ExcerptFormModal extends Modal {
       file = await this.plugin.excerpts.createExcerpt(input);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      new Notice(`保存摘抄失败：${message}。表单内容已保留，请检查后重试。`);
+      new Notice(t("excerptForm.notice.saveFailed", { message }));
       return;
     } finally {
       this.saving = false;
@@ -167,7 +168,7 @@ export class ExcerptFormModal extends Modal {
     }
     if (!file) return;
     const savedKey = this.plugin.excerpts.getExcerptByFile(file)?.bookKey ?? book.bookKey;
-    new Notice("摘抄已保存");
+    new Notice(t("excerptForm.notice.saved"));
     this.close();
     try {
       await this.plugin.showExcerptInWorkspace(file.path, {
@@ -176,7 +177,7 @@ export class ExcerptFormModal extends Modal {
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      new Notice(`摘抄已保存，但打开摘抄详情失败：${message}`);
+      new Notice(t("excerptForm.notice.openFailed", { message }));
     }
   }
 

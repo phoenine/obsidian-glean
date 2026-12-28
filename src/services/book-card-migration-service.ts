@@ -4,6 +4,7 @@ import type { ZhaiZhaiSettings } from "../types";
 import { convertLegacyCardBlock } from "../utils/book-card-migration";
 import { normalizeFolderSetting } from "../utils/folder-path";
 import { BookCardMigrationModal } from "../ui/book-card-migration-modal";
+import { t } from "../i18n";
 
 export interface CardMigrationTarget {
   file: TFile;
@@ -135,15 +136,17 @@ export async function executeBookCardMigration(
 
 /** 转换结果人话摘要（失败与跳过按需显示）。 */
 export function formatCardMigrationNotice(result: CardMigrationExecutionResult): string {
-  const base = `已转换 ${result.converted} 本，失败 ${result.failed.length} 本`;
-  return result.skipped > 0 ? `${base}（跳过 ${result.skipped} 本）` : base;
+  const vars = { converted: result.converted, failed: result.failed.length, skipped: result.skipped };
+  return result.skipped > 0
+    ? t("migration.noticeResultSkipped", vars)
+    : t("migration.noticeResult", vars);
 }
 
 /** 命令入口：扫描 → 无可转换直接 Notice → 否则打开确认弹窗（确认前零写入）。 */
 export async function openBookCardMigrationFlow(host: BookCardMigrationHost): Promise<void> {
   const plan = await scanBookCardMigration(host.app, host.settings);
   if (plan.convertible.length === 0) {
-    new Notice("没有需要转换的旧版卡片墙");
+    new Notice(t("migration.noticeNone"));
     return;
   }
   const modal = new BookCardMigrationModal(host.app, {

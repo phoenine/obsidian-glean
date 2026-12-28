@@ -1,6 +1,7 @@
 import { requestUrl } from "obsidian";
 import type { AiModelConfig } from "../../types";
 import { formatAiBaseUrlForDisplay, validateAiBaseUrl } from "../../utils/ai-config";
+import { t } from "../../i18n";
 
 const REQUEST_TIMEOUT_MS = 120000;
 export const CONNECTION_TEST_TIMEOUT_MS = 10000;
@@ -78,7 +79,10 @@ export class AiTransport {
 
     const safeBaseUrl = formatAiBaseUrlForDisplay(baseUrl);
     const timeoutMs = options.timeoutMs && options.timeoutMs > 0 ? options.timeoutMs : REQUEST_TIMEOUT_MS;
-    const timeoutMessage = `AI 请求超时（${formatTimeoutLabel(timeoutMs)}）。请检查 ${safeBaseUrl} 是否可达。`;
+    const timeoutMessage = t("ai.transport.timeout", {
+      timeout: formatTimeoutLabel(timeoutMs),
+      url: safeBaseUrl
+    });
     let response;
     try {
       response = await withTimeout(
@@ -95,7 +99,7 @@ export class AiTransport {
     } catch (error) {
       if (error instanceof AiTimeoutError) throw error;
       // 网络层错误可能携带请求地址或请求头，统一替换为不泄露任何凭据的简明原因。
-      throw new Error(`AI 请求失败：无法连接到 ${safeBaseUrl}，请检查网络或服务是否已启动。`);
+      throw new Error(t("ai.transport.networkError", { url: safeBaseUrl }));
     }
 
     if (response.status < 200 || response.status >= 300) {
@@ -104,11 +108,11 @@ export class AiTransport {
       const rawDetail = (response.text ?? "").slice(0, MAX_ERROR_BODY_SCAN_CHARS);
       const redactedDetail = redactSensitiveText(rawDetail, config.apiKey);
       const detail = redactedDetail.slice(0, 220).trim() || `HTTP ${response.status}`;
-      throw new Error(`AI 请求失败：${detail}`);
+      throw new Error(t("ai.transport.httpFailed", { detail }));
     }
     const content = response.json?.choices?.[0]?.message?.content;
     if (typeof content !== "string" || !content.trim()) {
-      throw new Error("AI 未返回有效内容。");
+      throw new Error(t("ai.transport.emptyContent"));
     }
     return content.trim();
   }
@@ -120,17 +124,17 @@ export class AiTransport {
  */
 export function assertModelConfig(config: AiModelConfig): string {
   if (config.runtime === "disabled") {
-    throw new Error("AI 教练未启用，可在设置中开启。");
+    throw new Error(t("ai.transport.disabledAssert"));
   }
   const urlValidation = validateAiBaseUrl(config.apiBaseUrl);
   if (!urlValidation.ok) {
-    throw new Error(`API 地址无效：${urlValidation.error}，请在拾墨设置中修正。`);
+    throw new Error(t("ai.transport.invalidUrlAssert", { error: urlValidation.error }));
   }
   if (!config.model.trim()) {
-    throw new Error("AI 模型 ID 为空，请在拾墨设置中配置。");
+    throw new Error(t("ai.transport.emptyModel"));
   }
   if (config.runtime === "openai-compatible" && !config.apiKey.trim()) {
-    throw new Error("API Key 为空，请在拾墨设置中配置。");
+    throw new Error(t("ai.transport.emptyKey"));
   }
   return urlValidation.value.replace(/\/+$/g, "");
 }
@@ -156,14 +160,14 @@ export async function testConnection(
   });
 
   if (config.runtime === "disabled") {
-    return fail("AI 教练未启用，请先选择服务商并确认启用。");
+    return fail(t("ai.transport.testDisabled"));
   }
   const validation = validateAiBaseUrl(config.apiBaseUrl);
   if (!validation.ok) {
-    return fail(`API 地址无效：${validation.error}。`);
+    return fail(t("ai.transport.testInvalidUrl", { error: validation.error }));
   }
   if (config.runtime === "openai-compatible" && !config.apiKey.trim()) {
-    return fail("API Key 为空，请在拾墨设置中填写后再测试连接。");
+    return fail(t("ai.transport.testMissingKey"));
   }
   const baseUrl = validation.value.replace(/\/+$/g, "");
   const headers: Record<string, string> = { Accept: "application/json" };
@@ -187,24 +191,24 @@ export async function testConnection(
       return {
         ok: true,
         status,
-        message: safe(`连接成功（HTTP ${status}，耗时 ${elapsedMs}ms）`),
+        message: safe(t("ai.transport.testSuccess", { status, elapsed: elapsedMs })),
         elapsedMs
       };
     }
     if (status === 401 || status === 403) {
-      return fail(`连接失败：服务拒绝了请求（HTTP ${status}），请检查 API Key 是否正确。`, status);
+      return fail(t("ai.transport.testAuthFailed", { status }), status);
     }
     return fail(
       status > 0
-        ? `连接失败：服务返回 HTTP ${status}，请检查 API 地址是否正确。`
-        : "连接失败：未收到有效的 HTTP 响应，请检查 API 地址。",
+        ? t("ai.transport.testHttpFailed", { status })
+        : t("ai.transport.testNoResponse"),
       status > 0 ? status : undefined
     );
   } catch (error) {
     if (error instanceof AiTimeoutError) {
-      return fail(`连接超时（${formatTimeoutLabel(timeoutMs)}），请检查 API 地址与网络是否可达。`);
+      return fail(t("ai.transport.testTimeout", { timeout: formatTimeoutLabel(timeoutMs) }));
     }
-    return fail("连接失败：无法连接到该地址，请检查网络或服务是否已启动。");
+    return fail(t("ai.transport.testNetworkFailed"));
   }
 }
 
@@ -393,7 +397,7 @@ export function parseJsonResponse<T>(text: string): T {
     if (start >= 0 && end > start) {
       return JSON.parse(raw.slice(start, end + 1)) as T;
     }
-    throw new Error("AI 返回内容不是有效 JSON。");
+    throw new Error(t("ai.transport.invalidJson"));
   }
 }
 

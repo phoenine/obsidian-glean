@@ -13,6 +13,7 @@ import { resolveMoodPaletteMap } from "./explore-logic";
 import { deriveMoodCardThemeTokens, type MoodCardThemeTokens } from "./mood-theme";
 import { normalizeHexColor, type MoodPalettePair } from "./mood-colors";
 import { normalizeTagLabel, normalizeTagLabels } from "./tags";
+import { t } from "../i18n";
 
 export const BOOK_EMBED_LANGUAGE = "zhaizhai-book";
 export const BOOK_EMBED_DEFAULT_LIMIT = 60;
@@ -40,22 +41,46 @@ export const DEFAULT_BOOK_EMBED_PARAMS: Readonly<BookEmbedParams> = Object.freez
   limit: BOOK_EMBED_DEFAULT_LIMIT
 });
 
+/**
+ * 卡片块界面文案（按当前 locale 惰性读取；保持既有属性访问方式兼容）。
+ * 块参数语法标识（book_key / sort / mood / tag / limit）与数据值不翻译。
+ */
 export const BOOK_EMBED_COPY = Object.freeze({
-  loading: "加载中…",
-  missingBookKey: "未读取到书籍标识（book_key），请在当前笔记属性中补充 book_key，或在代码块内指定 book_key。",
-  noMatch: "没有符合筛选条件的摘抄。",
-  newExcerptButton: "新建摘抄",
-  openBookButton: "在拾墨打开本书",
-  shuffleButton: "洗一洗",
-  openNoteButton: "打开原文笔记",
-  openWorkspaceButton: "在拾墨工作台查看",
-  expandPrefix: "展开全部剩余",
-  sortLabels: Object.freeze({
-    random: "随机",
-    newest: "最新",
-    oldest: "最早",
-    chapter: "按章节"
-  }) as Readonly<Record<BookEmbedSort, string>>
+  get loading(): string {
+    return t("embed.loading");
+  },
+  get missingBookKey(): string {
+    return t("embed.missingBookKey");
+  },
+  get noMatch(): string {
+    return t("embed.noMatch");
+  },
+  get newExcerptButton(): string {
+    return t("embed.newExcerptButton");
+  },
+  get openBookButton(): string {
+    return t("embed.openBookButton");
+  },
+  get shuffleButton(): string {
+    return t("embed.shuffleButton");
+  },
+  get openNoteButton(): string {
+    return t("embed.openNoteButton");
+  },
+  get openWorkspaceButton(): string {
+    return t("embed.openWorkspaceButton");
+  },
+  get expandPrefix(): string {
+    return t("embed.expandPrefix");
+  },
+  get sortLabels(): Readonly<Record<BookEmbedSort, string>> {
+    return Object.freeze({
+      random: t("embed.sort.random"),
+      newest: t("embed.sort.newest"),
+      oldest: t("embed.sort.oldest"),
+      chapter: t("embed.sort.chapter")
+    });
+  }
 });
 
 const MAX_PARAM_LENGTH = 200;
@@ -434,15 +459,15 @@ export function paginateEmbedExcerpts<T>(
 /* ============================ 展示派生 ============================ */
 
 export function formatEmbedCountLabel(total: number): string {
-  return `${total} 张`;
+  return t(total === 1 ? "embed.countOne" : "embed.countMany", { count: total });
 }
 
 export function formatEmbedFooterSummary(visibleCount: number, total: number): string {
-  return `已显示 ${visibleCount} / 共 ${total} 张`;
+  return t("embed.footerSummary", { visible: visibleCount, total });
 }
 
 export function formatEmbedExpandLabel(hiddenCount: number): string {
-  return `${BOOK_EMBED_COPY.expandPrefix} ${hiddenCount} 张`;
+  return t("embed.expandLabel", { count: hiddenCount });
 }
 
 export function formatEmbedExcerptDate(created: string | null | undefined): string {
@@ -483,20 +508,20 @@ export interface BookEmbedEmptyInput {
 /** 根据当前状态派生空态；有卡片可显示时返回 null。 */
 export function deriveBookEmbedEmptyState(input: BookEmbedEmptyInput): BookEmbedEmptyState | null {
   if (input.loading) {
-    return { kind: "loading", message: BOOK_EMBED_COPY.loading, showNewExcerptButton: false };
+    return { kind: "loading", message: t("embed.loading"), showNewExcerptButton: false };
   }
   if (!input.hasBook) {
-    return { kind: "missing-book-key", message: BOOK_EMBED_COPY.missingBookKey, showNewExcerptButton: false };
+    return { kind: "missing-book-key", message: t("embed.missingBookKey"), showNewExcerptButton: false };
   }
   if (input.bookExcerptCount === 0) {
     const name = (input.bookName ?? "").trim();
     const message = name
-      ? `《${name}》还没有摘抄卡片，可在拾墨工作台或命令面板「新建摘抄」开始记录。`
-      : "这本书还没有摘抄卡片，可在拾墨工作台或命令面板「新建摘抄」开始记录。";
+      ? t("embed.emptyNoExcerptsNamed", { name })
+      : t("embed.emptyNoExcerptsUnnamed");
     return { kind: "no-excerpts", message, showNewExcerptButton: true };
   }
   if (input.filteredCount === 0) {
-    return { kind: "no-match", message: BOOK_EMBED_COPY.noMatch, showNewExcerptButton: false };
+    return { kind: "no-match", message: t("embed.noMatch"), showNewExcerptButton: false };
   }
   return null;
 }
@@ -504,15 +529,15 @@ export function deriveBookEmbedEmptyState(input: BookEmbedEmptyInput): BookEmbed
 /** 卡片默认点击（打开原文笔记）的无障碍标签。 */
 export function buildEmbedOpenNoteLabel(path: string): string {
   const name = String(path ?? "").split("/").pop() || path;
-  return `${BOOK_EMBED_COPY.openNoteButton}：${name}`;
+  return t("embed.openNoteLabel", { name });
 }
 
 /** 卡片右上角「在拾墨工作台查看」按钮的无障碍标签。 */
 export function buildEmbedWorkspaceLabel(path: string): string {
   const name = String(path ?? "").split("/").pop() || String(path ?? "");
   return name
-    ? `${BOOK_EMBED_COPY.openWorkspaceButton}此摘抄：${name}`
-    : `${BOOK_EMBED_COPY.openWorkspaceButton}此摘抄`;
+    ? t("embed.workspaceLabel", { name })
+    : t("embed.workspaceLabelNoName");
 }
 
 export function buildEmbedCardAriaLabel(
@@ -523,7 +548,7 @@ export function buildEmbedCardAriaLabel(
   }
   const clean = String(excerpt.quote ?? "").replace(/\s+/g, " ").trim();
   const snippet = clean.length > 28 ? `${clean.slice(0, 28)}…` : clean;
-  return `${BOOK_EMBED_COPY.openNoteButton}：${snippet || "摘抄卡片"}`;
+  return t("embed.openNoteLabel", { name: snippet || t("embed.cardFallbackName") });
 }
 
 /* ============================ 卡片心情内联变量 ============================ */

@@ -1,9 +1,10 @@
 import { Modal, Notice, Setting } from "obsidian";
-import { BOOK_STATUS_OPTIONS } from "../constants";
 import type ZhaiZhaiPlugin from "../main";
 import type { Book, BookInput } from "../types";
 import { todaySlash } from "../utils/date";
 import { formPanel, inlineInput, inlineSelect, pairRow, splitList } from "../utils/form";
+import { t } from "../i18n";
+import { statusOptions } from "../i18n/labels";
 
 /** 新建 / 编辑书籍的表单。 */
 export class BookFormModal extends Modal {
@@ -24,7 +25,7 @@ export class BookFormModal extends Modal {
     private existing: Book | null = null
   ) {
     super(plugin.app);
-    this.titleEl.setText(existing ? "编辑书籍" : "新建书籍");
+    this.titleEl.setText(existing ? t("bookForm.title.edit") : t("bookForm.title.new"));
   }
 
   onOpen(): void {
@@ -36,49 +37,51 @@ export class BookFormModal extends Modal {
     const panel = formPanel(contentEl);
 
     new Setting(panel)
-      .setName("书名")
+      .setName(t("bookForm.name"))
       .addText((text) => {
         this.nameEl = text.inputEl;
-        text.setValue(existing?.name ?? "").setPlaceholder(existing ? "修改书名不会重命名笔记文件" : "如：认知觉醒");
+        text.setValue(existing?.name ?? "").setPlaceholder(
+          existing ? t("bookForm.name.placeholderEdit") : t("bookForm.name.placeholderNew")
+        );
       });
 
     new Setting(panel)
-      .setName("简介")
+      .setName(t("bookForm.desc"))
       .addTextArea((text) => {
         this.descEl = text.inputEl;
         text.setValue(existing?.description ?? "");
         text.inputEl.rows = 3;
         text.inputEl.addClass("zz-textarea-compact");
-        text.inputEl.placeholder = "一句话介绍这本书";
+        text.inputEl.placeholder = t("bookForm.desc.placeholder");
       });
 
     const authorRow = pairRow(panel);
-    this.authorEl = inlineInput(authorRow, "作者", "多位作者用逗号分隔");
+    this.authorEl = inlineInput(authorRow, t("bookForm.author"), t("bookForm.author.placeholder"));
     this.authorEl.value = existing?.author.join(",") ?? "";
-    this.categoryEl = inlineInput(authorRow, "分类", "如：自我管理");
+    this.categoryEl = inlineInput(authorRow, t("bookForm.category"), t("bookForm.category.placeholder"));
     this.categoryEl.value = existing?.category ?? "";
 
     const catalogRow = pairRow(panel);
-    this.scoreEl = inlineInput(catalogRow, "评分", "0–5");
+    this.scoreEl = inlineInput(catalogRow, t("bookForm.score"), t("bookForm.score.placeholder"));
     this.scoreEl.type = "number";
     this.scoreEl.min = "0";
     this.scoreEl.max = "5";
     this.scoreEl.step = "0.1";
     this.scoreEl.value = existing?.score !== undefined ? String(existing.score) : "";
-    this.statusEl = inlineSelect(catalogRow, "状态");
-    for (const option of BOOK_STATUS_OPTIONS) {
-      this.statusEl.createEl("option", { text: option, attr: { value: option } });
+    this.statusEl = inlineSelect(catalogRow, t("bookForm.status"));
+    for (const option of statusOptions()) {
+      this.statusEl.createEl("option", { text: option.label, attr: { value: option.value } });
     }
     this.statusEl.value = existing?.status ?? this.plugin.settings.defaultStatus;
 
     const readingRow = pairRow(panel);
-    this.sourceEl = inlineInput(readingRow, "来源", "如：Kindle");
+    this.sourceEl = inlineInput(readingRow, t("bookForm.source"), t("bookForm.source.placeholder"));
     this.sourceEl.value = existing?.source.join(",") ?? "";
-    this.startEl = inlineInput(readingRow, "开始", "YYYY/MM/DD");
+    this.startEl = inlineInput(readingRow, t("bookForm.start"), t("bookForm.start.placeholder"));
     this.startEl.value = existing?.start ?? todaySlash();
 
     new Setting(panel)
-      .setName("封面")
+      .setName(t("bookForm.cover"))
       .addText((text) => {
         this.coverEl = text.inputEl;
         text.setValue(existing?.cover ?? "").setPlaceholder("https://…");
@@ -89,19 +92,21 @@ export class BookFormModal extends Modal {
       const keySetting = new Setting(panel).setName("book_key");
       if (existingKey) {
         keySetting
-          .setDesc("书籍唯一标识（保留现有值，不暴露可编辑空 key）。")
+          .setDesc(t("bookForm.bookKey.descExisting"))
           .addText((text) => {
             text.setValue(existingKey).setDisabled(true);
           });
       } else {
-        keySetting.setDesc("旧书籍缺少 book_key：保存时会自动生成合法的 32 位十六进制标识并写回，不会丢失未知字段与正文。");
+        keySetting.setDesc(t("bookForm.bookKey.descMissing"));
       }
     }
 
     const actions = contentEl.createDiv({ cls: "zz-modal-actions" });
-    const cancel = actions.createEl("button", { text: "取消" });
+    const cancel = actions.createEl("button", { text: t("bookForm.cancel") });
     cancel.addEventListener("click", () => this.close());
-    const save = actions.createEl("button", { text: existing ? "保存修改" : "创建书籍" });
+    const save = actions.createEl("button", {
+      text: existing ? t("bookForm.saveEdit") : t("bookForm.create")
+    });
     this.saveButton = save;
     save.addEventListener("click", () => void this.save());
   }
@@ -121,7 +126,7 @@ export class BookFormModal extends Modal {
       bookKey: this.existing?.bookKey ?? ""
     };
     if (!input.name.trim()) {
-      new Notice("请输入书名");
+      new Notice(t("bookForm.notice.nameRequired"));
       return;
     }
 
@@ -137,20 +142,20 @@ export class BookFormModal extends Modal {
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      new Notice(`保存书籍失败：${message}。表单内容已保留，请检查后重试。`);
+      new Notice(t("bookForm.notice.saveFailed", { message }));
       return;
     } finally {
       this.saving = false;
       if (this.saveButton) this.saveButton.disabled = false;
     }
     if (updated) {
-      new Notice(updated.generated ? "书籍已更新，并已自动补齐 book_key" : "书籍已更新");
+      new Notice(updated.generated ? t("bookForm.notice.updatedWithKey") : t("bookForm.notice.updated"));
       this.close();
       await this.openBookAfterSave({ key: updated.bookKey, path: updated.file.path });
       return;
     }
     if (created) {
-      new Notice("书籍已创建");
+      new Notice(t("bookForm.notice.created"));
       this.close();
       await this.openBookAfterSave({ path: created.path });
     }
@@ -161,7 +166,7 @@ export class BookFormModal extends Modal {
       await this.plugin.showBookInWorkspace(target);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      new Notice(`书籍已保存，但打开书籍详情失败：${message}`);
+      new Notice(t("bookForm.notice.openFailed", { message }));
     }
   }
 

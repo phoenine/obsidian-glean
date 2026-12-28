@@ -16,6 +16,18 @@ export class Notice {
   }
 }
 
+let mockLanguage: string | null = "zh";
+
+/** Obsidian getLanguage() mock：默认返回 "zh"，测试可通过 setMockLanguage 切换。 */
+export function getLanguage(): string {
+  return mockLanguage ?? "";
+}
+
+/** 测试辅助：设置/清空 mock 语言（传 null / "" 模拟 getLanguage 不可用或空值）。 */
+export function setMockLanguage(language: string | null | undefined): void {
+  mockLanguage = language ?? "";
+}
+
 export function normalizePath(path: string): string {
   return path.replace(/\\/g, "/").replace(/\/{2,}/g, "/").replace(/^\/+|\/+$/g, "");
 }
@@ -445,8 +457,8 @@ class MockTextComponent {
   inputEl: MockElement;
   private changeCb: ((value: string) => unknown) | null = null;
 
-  constructor(containerEl: unknown) {
-    this.inputEl = asMockElement(containerEl).createEl("input", { type: "text" });
+  constructor(containerEl: unknown, tag: "input" | "textarea" = "input") {
+    this.inputEl = asMockElement(containerEl).createEl(tag, tag === "input" ? { type: "text" } : {});
     this.inputEl.addEventListener("input", () => {
       if (this.changeCb) void this.changeCb(this.inputEl.value);
     });
@@ -660,6 +672,12 @@ export class Setting {
     return this;
   }
 
+  addTextArea(cb: (component: MockTextComponent) => unknown): this {
+    const component = new MockTextComponent(this.controlEl, "textarea");
+    cb(component);
+    return this;
+  }
+
   addDropdown(cb: (component: MockDropdownComponent) => unknown): this {
     const component = new MockDropdownComponent(this.controlEl);
     cb(component);
@@ -735,7 +753,7 @@ export class Plugin extends Component {
   app: unknown;
   manifest: { id: string; dir?: string; [key: string]: unknown };
   commands: Array<{ id: string; name?: string; callback?: () => unknown; [key: string]: unknown }> = [];
-  ribbons: Array<{ icon: string; title: string; callback: () => unknown }> = [];
+  ribbons: Array<{ icon: string; title: string; callback: () => unknown; element?: MockElement }> = [];
   settingTabs: unknown[] = [];
   views: Array<{ type: string; factory: unknown }> = [];
   codeBlockProcessors: Array<{ language: string; handler: unknown; sortOrder?: number }> = [];
@@ -764,10 +782,19 @@ export class Plugin extends Component {
     return command;
   }
 
-  addRibbonIcon(icon: string, title: string, callback: () => unknown): { icon: string; title: string; callback: () => unknown } {
-    const entry = { icon, title, callback };
+  removeCommand(commandId: string): void {
+    this.commands = this.commands.filter((entry) => entry.id !== commandId);
+  }
+
+  addRibbonIcon(icon: string, title: string, callback: () => unknown): HTMLElement {
+    const doc = new MockDocument();
+    const element = doc.createElement("div");
+    element.addClass("side-dock-ribbon-action");
+    element.setAttribute("data-icon", icon);
+    element.setAttribute("aria-label", title);
+    const entry = { icon, title, callback, element };
     this.ribbons.push(entry);
-    return entry;
+    return element as unknown as HTMLElement;
   }
 
   addSettingTab(tab: unknown): void {

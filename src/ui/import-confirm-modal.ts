@@ -1,4 +1,5 @@
 import { App, Modal, setIcon } from "obsidian";
+import { t } from "../i18n";
 
 export interface ImportConfirmModalOptions {
   title: string;
@@ -40,7 +41,7 @@ export class ImportConfirmModal extends Modal {
     const foot = contentEl.createDiv({ cls: "zz-delete-modal-foot" });
     const cancel = foot.createEl("button", {
       cls: "zz-btn",
-      text: "取消",
+      text: t("importConfirm.cancel"),
       attr: { type: "button" }
     });
     const confirm = foot.createEl("button", {
@@ -49,7 +50,10 @@ export class ImportConfirmModal extends Modal {
     });
     const confirmIcon = confirm.createSpan({ cls: "zz-btn-icon" });
     setIcon(confirmIcon, "trash");
-    confirm.createSpan({ cls: "zz-btn-label", text: this.options.confirmLabel ?? "确认清除" });
+    confirm.createSpan({
+      cls: "zz-btn-label",
+      text: this.options.confirmLabel ?? t("importConfirm.confirm")
+    });
 
     cancel.addEventListener("click", () => {
       if (!this.busy) this.close();

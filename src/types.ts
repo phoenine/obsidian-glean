@@ -8,6 +8,9 @@ export type ZhaiZhaiViewMode = "books" | "book-detail" | "excerpts" | "explore" 
 /** 新建书籍正文写入的摘抄卡片墙三态。 */
 export type BookCardsMode = "embed" | "none" | "dataviewjs";
 
+/** 界面语言：auto=跟随 Obsidian 语言，zh=简体中文，en=English（仅影响界面显示，不改变存储数据）。 */
+export type AppLanguage = "auto" | "zh" | "en";
+
 /** 书籍笔记（Books/《书名》.md），字段与 KnowledgeOS 现有格式对齐。 */
 export interface Book {
   file: TFile;
@@ -95,6 +98,8 @@ export interface ExcerptEditSnapshot {
 }
 
 export interface ZhaiZhaiSettings {
+  /** 界面语言（默认 auto 跟随 Obsidian；仅本地化显示，不翻译存储值）。 */
+  language: AppLanguage;
   /** 书籍笔记所在目录（默认 Books）。 */
   booksFolder: string;
   /** 摘抄卡片所在目录（默认 Excerpts）。 */

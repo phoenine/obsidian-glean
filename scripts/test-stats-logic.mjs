@@ -6,6 +6,7 @@
 import { build } from "esbuild";
 import { execFileSync } from "node:child_process";
 import { rmSync } from "node:fs";
+import path from "node:path";
 
 const outfile = "scripts/.tmp-stats-logic.mjs";
 
@@ -16,7 +17,18 @@ await build({
   platform: "node",
   target: "node18",
   outfile,
-  logLevel: "warning"
+  external: ["yaml"],
+  logLevel: "warning",
+  plugins: [
+    {
+      name: "mock-obsidian",
+      setup(build) {
+        build.onResolve({ filter: /^obsidian$/ }, () => ({
+          path: path.resolve("scripts/mocks/obsidian-mock.ts")
+        }));
+      }
+    }
+  ]
 });
 
 try {
