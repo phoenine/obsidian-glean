@@ -39,6 +39,7 @@ import {
 } from "./tauriview-reader";
 import { ImportStateStore, type ImportStateStorageAdapter } from "./import-state-store";
 import { buildAppleErrorResult } from "../utils/apple-import";
+import { parseFrontmatterEntries } from "../utils/frontmatter";
 import {
   APPLE_TMP_COPY_DIR,
   classifyAppleAccessError,
@@ -74,6 +75,7 @@ import {
   type ReconcileResult
 } from "../utils/import-ledger";
 import {
+  cleanRawText,
   formatFilenameTimestampLocal,
   formatRunTimeLocal,
   normalizeAuthorList,
@@ -706,7 +708,17 @@ export class ImportService {
       const nowIso = now.toISOString();
       const { match } = this.listMatchBooks();
       const draft = cloneImportState(this.state);
-      const queue = failed.map((entry) => entry.item);
+      const failedMerges = failed.filter((entry) => entry.merge);
+      const failedCreates = failed.filter((entry) => !entry.merge);
+      const mergeEntries: ClassifiedImportItem[] = failedMerges.map((entry) => ({
+        item: entry.item,
+        group: entry.group,
+        bucket: "merge",
+        label: "重试合并",
+        overlap: entry.merge!.overlap,
+        mergeDecision: entry.merge!.decision
+      }));
+      const queue = failedCreates.map((entry) => entry.item);
       const groups = uniqueGroups(failed.map((entry) => entry.group));
       const perBook: ImportPerBookResult[] = params.result.perBook.map((row) => ({ ...row }));
       const emptySummary = {
@@ -739,7 +751,7 @@ export class ImportService {
         classified: [],
         summary: {
           newCount: queue.length,
-          mergeCount: 0,
+          mergeCount: mergeEntries.length,
           undecidedMergeCount: 0,
           conflictCount: 0,
           importedCount: params.result.skippedImported,
@@ -753,7 +765,7 @@ export class ImportService {
       const result = await this.runQueue({
         draft,
         preview: previewStub,
-        mergeEntries: [],
+        mergeEntries,
         queue,
         groups,
         perBook,
@@ -766,7 +778,8 @@ export class ImportService {
         shouldCancel: params.shouldCancel,
         baseResult: params.result,
         matchBooks: match,
-        originalFailedEntries: failed
+        // runQueue 先处理合并，再处理新建；取消时按这个实际顺序保留剩余项。
+        originalFailedEntries: [...failedMerges, ...failedCreates]
       });
       return result;
     });
@@ -895,6 +908,16 @@ export class ImportService {
           throw new Error(`目标摘抄卡片不存在：${overlap.cardPath}`);
         }
         const liveSnapshot = await this.excerpts.readExcerptEditSnapshot(cardFile);
+        // 重试可能发生在用户修改、删除或替换卡片之后；旧合并决定不再适用时，
+        // 保留失败项并要求重新预览，而不是覆盖新的卡片内容。
+        if (retryMode) {
+          const current = parseFrontmatterEntries(await this.app.vault.read(cardFile));
+          const liveBookKey = String(current.entries.find((field) => field.key === "book_key")?.value ?? "").trim();
+          if (!current.ok || cleanRawText(liveSnapshot.quote) !== overlap.existingQuote
+            || (overlap.bookKey && liveBookKey !== overlap.bookKey)) {
+            throw new Error("目标摘抄已经变更，请返回数据预览重新确认合并");
+          }
+        }
         const nextInsight = mergeInsightText(liveSnapshot.insight, item.insight, item.source, item.createdText);
         const nextQuote = mergeQuoteText(liveSnapshot.quote, item.quote, Boolean(entry.mergeDecision?.updateQuote));
         const updates: { quote?: string; insight?: string } = {};
@@ -903,7 +926,7 @@ export class ImportService {
         if (updatedInsight) updates.insight = nextInsight;
         if (updatedQuote) updates.quote = nextQuote;
         if (updatedInsight || updatedQuote) {
-          await this.excerpts.updateExcerptFields(cardFile, updates);
+          await this.excerpts.updateExcerptFields(cardFile, updates, { baseline: liveSnapshot });
         }
         const targetBookKey = overlap.bookKey || group?.targetBookKey || "";
         draft = recordActiveItem(draft, {
@@ -939,7 +962,16 @@ export class ImportService {
       } catch (error) {
         const message = errorMessage(error);
         if (group) {
-          failedItems.push({ item, group, fileHint: overlap.cardPath, error: message });
+          failedItems.push({
+            item,
+            group,
+            fileHint: overlap.cardPath,
+            error: message,
+            merge: {
+              overlap,
+              decision: { action: "merge", updateQuote: entry.mergeDecision?.updateQuote }
+            }
+          });
         }
         if (row) row.failed += 1;
         recentLogs.push({ ok: false, text: `合并失败《${bookName}》· ${message}` });
@@ -1058,8 +1090,8 @@ export class ImportService {
     }
 
     // 重试过程中取消：未处理的失败项原样保留在失败列表中，便于继续重试
-    if (wasCancelled && input.originalFailedEntries && queueIndex < input.queue.length) {
-      for (const entry of input.originalFailedEntries.slice(queueIndex)) {
+    if (wasCancelled && input.originalFailedEntries && cursor < total) {
+      for (const entry of input.originalFailedEntries.slice(cursor)) {
         failedItems.push({ ...entry });
       }
     }

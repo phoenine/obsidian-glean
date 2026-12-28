@@ -314,6 +314,8 @@ export interface ImportFailedItem {
   group: ImportBookGroup;
   fileHint: string;
   error: string;
+  /** 保留失败的合并目标与用户决定，重试时不得退化为新建。 */
+  merge?: { overlap: ImportOverlapCandidate; decision: ImportMergeDecision };
 }
 
 export interface ImportMergedItemResult {

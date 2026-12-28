@@ -3031,12 +3031,37 @@ console.log("TauriView 本地导入与跨源同书合并管线（探测 / 合并
   });
   check("确认合并决策后门禁放行（1 新增 + 2 合并）", gate2.allowed && gate2.newItemCount === 1 && gate2.mergeItemCount === 2);
 
-  const execRes = await env.service.executeImport({
+  // 模拟一次可恢复的合并写入错误，随后取消一次重试并再次重试。
+  const realProcess = env.app.vault.process.bind(env.app.vault);
+  let failMergeOnce = true;
+  env.app.vault.process = async (file, fn) => {
+    if (file.path === "读书卡片/apple-fuzzy.md" && failMergeOnce) {
+      failMergeOnce = false;
+      throw new Error("temporary write failure");
+    }
+    return realProcess(file, fn);
+  };
+  const firstExec = await env.service.executeImport({
     parseResult: tvParse,
     groups: preview2.groups,
     mergeDecisions
   });
-  eq("执行结果统计（1 新增 / 2 合并 / 1 跳过 / 0 失败）", [execRes.createdCount, execRes.mergedCount, execRes.skippedImported, execRes.failedItems.length], [1, 2, 1, 0]);
+  eq("合并写入临时失败，其他条目继续执行", [firstExec.createdCount, firstExec.mergedCount, firstExec.failedItems.length], [1, 1, 1]);
+  const cancelledRetry = await env.service.retryFailedImport({ result: firstExec, shouldCancel: () => true });
+  eq("取消重试保留未执行的合并失败项", cancelledRetry.failedItems.length, 1);
+  const fuzzyPath = "读书卡片/apple-fuzzy.md";
+  const original = env.app.vault.contents.get(fuzzyPath)!;
+  const replacement = excerptNote({ bookKey: "OTHER", quote: "这是一张替换后的独立卡片", book: "其他书" });
+  env.app.vault.addFile(fuzzyPath, replacement);
+  const staleRetry = await env.service.retryFailedImport({ result: cancelledRetry });
+  check("重试目标变更时不覆盖替换卡片且不额外建卡", staleRetry.failedItems.length === 1
+    && env.app.vault.contents.get(fuzzyPath) === replacement
+    && countFiles(env, "读书卡片/") === 4);
+  env.app.vault.addFile(fuzzyPath, original);
+  const execRes = await env.service.retryFailedImport({ result: staleRetry });
+  eq("重试应继续合并而不是额外建卡（1 新增 / 2 合并 / 1 跳过 / 0 失败）", [execRes.createdCount, execRes.mergedCount, execRes.skippedImported, execRes.failedItems.length], [1, 2, 1, 0]);
+  eq("合并重试不创建独立重复卡片", countFiles(env, "读书卡片/"), 4);
+  check("合并重试的来源仍绑定到原卡片", env.service.getLedgerState().items["tauriview:highlight:tv-b1:tv-h-fuzzy"]?.cardPath === "读书卡片/apple-fuzzy.md");
   check("书籍 source 已安全追加 TauriView 且保留 APPLE", (env.app.vault.contents.get("Books/《认知觉醒》.md") ?? "").includes("- APPLE\n  - TauriView"));
   const mergedNoteCard = env.app.vault.contents.get("读书卡片/apple-note.md") ?? "";
   check("合并填入批注到现有空批注卡且保留思考卡片正文", mergedNoteCard.includes("对抗避难趋易") && mergedNoteCard.includes("## 思考卡片"));
