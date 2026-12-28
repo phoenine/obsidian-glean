@@ -52,6 +52,38 @@ async function flushMicrotasks(): Promise<void> {
   for (let i = 0; i < 8; i += 1) await Promise.resolve();
 }
 
+function encodeWithLayers(value: string, layers: number): string {
+  let out = value;
+  for (let i = 0; i < layers; i += 1) out = encodeURIComponent(out);
+  return out;
+}
+
+function encodeMixedLayers(value: string): string {
+  let specialIndex = 0;
+  return Array.from(value)
+    .map((char) => {
+      if (/[A-Za-z0-9_-]/.test(char)) return char;
+      const depth = 1 + (specialIndex % 4);
+      specialIndex += 1;
+      return encodeWithLayers(char, depth);
+    })
+    .join("");
+}
+
+function decodeRepeatedly(value: string, times = 8): string {
+  let current = value;
+  for (let i = 0; i < times; i += 1) {
+    try {
+      const next = decodeURIComponent(current);
+      if (next === current) break;
+      current = next;
+    } catch {
+      break;
+    }
+  }
+  return current;
+}
+
 function settingsWithRuntime(runtime: AiRuntime): ZhaiZhaiSettings {
   return normalizeSettings({
     aiModel: {
@@ -512,9 +544,13 @@ console.log("testConnection 与 transport 防御校验");
   const encodedEveryChar = Array.from(specialKey)
     .map((char) => `%${char.codePointAt(0)!.toString(16).padStart(2, "0").toUpperCase()}`)
     .join("");
+  const encodedDoubleUpper = encodeWithLayers(specialKey, 2);
+  const encodedDoubleLower = encodedDoubleUpper.toLowerCase();
+  const encodedMixedLayers = encodeMixedLayers(specialKey);
+  const encodedFiveLayers = encodeWithLayers(specialKey, 5);
   setRequestUrlHandler(async () => ({
     status: 400,
-    text: `a=${encodedUpper} b=${encodedLower} c=${encodedMixed} d=${encodedEveryChar} raw=${specialKey}`
+    text: `a=${encodedUpper} b=${encodedLower} c=${encodedMixed} d=${encodedEveryChar} e=${encodedDoubleUpper} f=${encodedDoubleLower} g=${encodedMixedLayers} h=${encodedFiveLayers} raw=${specialKey}`
   }));
   let encodedKeyError = "";
   try {
@@ -525,15 +561,20 @@ console.log("testConnection 与 transport 防御校验");
   } catch (error) {
     encodedKeyError = error instanceof Error ? error.message : String(error);
   }
-  let decodedEncodedKeyError = encodedKeyError;
-  try {
-    decodedEncodedKeyError = decodeURIComponent(encodedKeyError);
-  } catch {
-    // 解码失败也说明不存在可还原的编码串
-  }
-  const forbiddenKeyForms = [specialKey, encodedUpper, encodedLower, encodedMixed, encodedEveryChar];
+  const decodedEncodedKeyError = decodeRepeatedly(encodedKeyError);
+  const forbiddenKeyForms = [
+    specialKey,
+    encodedUpper,
+    encodedLower,
+    encodedMixed,
+    encodedEveryChar,
+    encodedDoubleUpper,
+    encodedDoubleLower,
+    encodedMixedLayers,
+    encodedFiveLayers
+  ];
   check(
-    "Key 含 / + = ? 时响应体的大写/小写/混合大小写/逐字符百分号编码均脱敏且不可还原",
+    "Key 含 /+=? 时单层/大小写/逐字符/双重/混合层/五层百分号编码均脱敏且多次解码不可还原",
     encodedKeyError.includes("[REDACTED]")
       && forbiddenKeyForms.every((form) => !encodedKeyError.includes(form))
       && forbiddenKeyForms.every((form) => !decodedEncodedKeyError.includes(form))
@@ -559,6 +600,29 @@ console.log("testConnection 与 transport 防御校验");
     "requestJson 解析错误不泄露 API Key",
     chatJsonError.length > 0 && !chatJsonError.includes("sk-json-secret"),
     chatJsonError
+  );
+
+  setRequestUrlHandler(async () => ({
+    status: 400,
+    text: `json fail ${encodedDoubleUpper} ${encodedMixedLayers}`
+  }));
+  let jsonEncodedKeyError = "";
+  try {
+    await transport.requestJson(
+      makeAiConfig("openai-compatible", { apiKey: specialKey }),
+      [{ role: "user", content: "hello" }]
+    );
+  } catch (error) {
+    jsonEncodedKeyError = error instanceof Error ? error.message : String(error);
+  }
+  const decodedJsonEncodedKeyError = decodeRepeatedly(jsonEncodedKeyError);
+  check(
+    "requestJson 失败路径对双重/混合层编码 Key 同样脱敏且多次解码不可还原",
+    jsonEncodedKeyError.includes("[REDACTED]")
+      && [specialKey, encodedDoubleUpper, encodedMixedLayers].every(
+        (form) => !jsonEncodedKeyError.includes(form) && !decodedJsonEncodedKeyError.includes(form)
+      ),
+    jsonEncodedKeyError
   );
 
   // 对话超时/网络错误文案只展示脱敏后的安全地址，不含凭据/query/Key
@@ -961,11 +1025,13 @@ console.log("AI 关闭时摘抄详情与思考卡入口行为");
     setRequestUrlHandler(null);
   }
 
-  // P1 UI 回归：Key 含 / + = ? 且响应体为小写百分号编码时，点评错误占位不含可还原 Key
+  // P1 UI 回归：Key 含 /+=?，双重编码/混合层编码出现在点评与类比错误/占位时均脱敏且不可还原
   {
     const specialUiKey = "sk/ui+=?secret";
     const specialEncoded = encodeURIComponent(specialUiKey);
-    const specialEncodedLower = specialEncoded.replace(/%[0-9A-F]{2}/g, (match) => match.toLowerCase());
+    const specialEncodedLower = specialEncoded.toLowerCase();
+    const specialDouble = encodeWithLayers(specialUiKey, 2);
+    const specialMixed = encodeMixedLayers(specialUiKey);
     const uiSettings = normalizeSettings({
       aiModel: {
         runtime: "ollama",
@@ -982,25 +1048,20 @@ console.log("AI 关闭时摘抄详情与思考卡入口行为");
     };
     setRequestUrlHandler(async () => ({
       status: 400,
-      text: `invalid key ${specialEncodedLower} raw ${specialUiKey}`
+      text: `invalid key ${specialEncodedLower} ${specialDouble} ${specialMixed} raw ${specialUiKey}`
     }));
+    const forbidden = [specialUiKey, specialEncoded, specialEncodedLower, specialDouble, specialMixed];
+
     await harness.view.requestReview(excerpt, { ...EMPTY_THINKING_CARD, topic: "主题" });
     await flushMicrotasks();
     const reviewError = harness.view.reviewErrors.get(excerpt.path) ?? "";
     harness.container.empty();
     harness.view.renderCoachReviewCard(harness.container, excerpt);
     const cardText = harness.container.textContent;
-    let decodedError = reviewError;
-    let decodedCardText = cardText;
-    try {
-      decodedError = decodeURIComponent(reviewError);
-      decodedCardText = decodeURIComponent(cardText);
-    } catch {
-      // 无可还原编码时保持原文
-    }
-    const forbidden = [specialUiKey, specialEncoded, specialEncodedLower];
+    const decodedError = decodeRepeatedly(reviewError);
+    const decodedCardText = decodeRepeatedly(cardText);
     check(
-      "点评错误占位对含 / + = ? Key 的大小写百分号编码响应体脱敏且不可还原",
+      "点评错误缓存与详情占位对单层/双重/混合层编码 Key 脱敏且多次解码不可还原",
       reviewError.includes("[REDACTED]")
         && cardText.includes("[REDACTED]")
         && forbidden.every((form) => !reviewError.includes(form))
@@ -1008,6 +1069,33 @@ console.log("AI 关闭时摘抄详情与思考卡入口行为");
         && forbidden.every((form) => !decodedError.includes(form))
         && forbidden.every((form) => !decodedCardText.includes(form)),
       JSON.stringify({ reviewError, cardText: cardText.slice(0, 300) })
+    );
+
+    harness.view.ai.excerptPath = null;
+    harness.view.ai.analogyError = null;
+    harness.view.ai.analogies = null;
+    await harness.view.requestAnalogies(excerpt, { ...EMPTY_THINKING_CARD, analogy: "" });
+    await flushMicrotasks();
+    const analogyError = harness.view.ai.analogyError ?? "";
+    harness.container.empty();
+    harness.view.renderThinkingField(
+      harness.container,
+      excerpt,
+      { ...EMPTY_THINKING_CARD, analogy: "" },
+      "analogy"
+    );
+    const analogyUiText = harness.container.textContent;
+    const decodedAnalogyError = decodeRepeatedly(analogyError);
+    const decodedAnalogyUiText = decodeRepeatedly(analogyUiText);
+    check(
+      "类比错误状态与思考卡错误占位对单层/双重/混合层编码 Key 脱敏且多次解码不可还原",
+      analogyError.includes("[REDACTED]")
+        && analogyUiText.includes("[REDACTED]")
+        && forbidden.every((form) => !analogyError.includes(form))
+        && forbidden.every((form) => !analogyUiText.includes(form))
+        && forbidden.every((form) => !decodedAnalogyError.includes(form))
+        && forbidden.every((form) => !decodedAnalogyUiText.includes(form)),
+      JSON.stringify({ analogyError, analogyUiText: analogyUiText.slice(0, 300) })
     );
     setRequestUrlHandler(null);
   }

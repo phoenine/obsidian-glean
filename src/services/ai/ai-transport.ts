@@ -5,6 +5,8 @@ import { formatAiBaseUrlForDisplay, validateAiBaseUrl } from "../../utils/ai-con
 const REQUEST_TIMEOUT_MS = 120000;
 export const CONNECTION_TEST_TIMEOUT_MS = 10000;
 const REDACTED = "[REDACTED]";
+const MAX_ENCODING_DECODE_PASSES = 10;
+const MAX_ERROR_BODY_SCAN_CHARS = 16384;
 
 export interface ChatMessage {
   role: "system" | "user" | "assistant";
@@ -97,8 +99,10 @@ export class AiTransport {
     }
 
     if (response.status < 200 || response.status >= 300) {
-      // 先对完整响应体脱敏再截断，避免 Key 恰好跨越 220 字符截断边界时只泄露半截。
-      const redactedDetail = redactSensitiveText(response.text ?? "", config.apiKey);
+      // 先对足够长的响应体前缀脱敏再截断，避免 Key 跨越 220 字符截断边界时只泄露半截，
+      // 同时限制扫描长度，避免超大错误响应拖慢脱敏。
+      const rawDetail = (response.text ?? "").slice(0, MAX_ERROR_BODY_SCAN_CHARS);
+      const redactedDetail = redactSensitiveText(rawDetail, config.apiKey);
       const detail = redactedDetail.slice(0, 220).trim() || `HTTP ${response.status}`;
       throw new Error(`AI 请求失败：${detail}`);
     }
@@ -212,11 +216,14 @@ export function sanitizeAiError(error: unknown, config: Pick<AiModelConfig, "api
 }
 
 /**
- * 统一脱敏：替换配置的 API Key（含任意大小写百分号编码 / 逐字符编码变体）与任意
- * Authorization Bearer 值，并把文案中出现的 http(s) 地址清洗为仅协议+主机+端口的安全展示值。
+ * 统一脱敏：
+ * 1. 先把文案中的 http(s) 地址清洗为仅协议+主机+端口的安全展示值；
+ * 2. 替换配置的 API Key（含任意层数百分号编码、混合层数、大小写 hex 与逐字符编码）；
+ * 3. 替换任意 Authorization Bearer 值。
  */
 export function redactSensitiveText(message: string, apiKey?: string | null): string {
   let text = String(message ?? "");
+  text = text.replace(/https?:\/\/[^\s"'<>()[\]{}，。；]+/gi, (url) => formatAiBaseUrlForDisplay(url));
   const secrets = new Set<string>();
   if (typeof apiKey === "string") {
     if (apiKey.trim()) secrets.add(apiKey.trim());
@@ -224,15 +231,9 @@ export function redactSensitiveText(message: string, apiKey?: string | null): st
   }
   for (const secret of secrets) {
     if (!secret) continue;
-    const encodedPattern = buildEncodedSecretPattern(secret);
-    if (encodedPattern) {
-      text = text.replace(encodedPattern, REDACTED);
-    } else {
-      text = text.split(secret).join(REDACTED);
-    }
+    text = redactSecretOccurrences(text, secret);
   }
   text = text.replace(/Bearer\s+[^\s"'<>，。；]+/gi, `Bearer ${REDACTED}`);
-  text = text.replace(/https?:\/\/[^\s"'<>()[\]{}，。；]+/gi, (url) => formatAiBaseUrlForDisplay(url));
   return text;
 }
 
@@ -240,47 +241,139 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function hexCharClass(hexChar: string): string {
-  const lower = hexChar.toLowerCase();
-  if (/[0-9]/.test(lower)) return lower;
-  return `[${lower}${lower.toUpperCase()}]`;
-}
-
-function percentBytePattern(byteHex: string): string {
-  const normalized = byteHex.toLowerCase();
-  return `%${hexCharClass(normalized[0] ?? "0")}${hexCharClass(normalized[1] ?? "0")}`;
-}
-
 /**
- * 为每个字符同时匹配字面量与其 UTF-8 字节的百分号编码（hex 大小写不敏感），
- * 从而覆盖 raw Key、encodeURIComponent/encodeURI、任意大小写混合以及逐字符编码形式。
+ * 以“有限次逐层百分号解码 + 原始区间映射”的方式查找并替换任意层数/混合层数的编码 Key：
+ * - 每轮解码所有连续 %XX 片段并保留每个字符对应的原文区间；
+ * - 每轮在当前文本中按字面量（大小写不敏感）查找 Key，命中后映射回原文区间；
+ * - 最多解码 MAX_ENCODING_DECODE_PASSES 层（覆盖 1–10 层及逐字符混合层数）；
+ * - 全程线性扫描，避免复杂嵌套正则带来的回溯/ReDoS 风险；
+ * - 非法 UTF-8 百分号片段保持原样，不破坏正常文本。
  */
-function buildEncodedSecretPattern(secret: string): RegExp | null {
-  if (!secret) return null;
+function redactSecretOccurrences(text: string, secret: string): string {
+  if (!text || !secret) return text;
+  let searchRegex: RegExp;
   try {
-    let pattern = "";
-    for (const char of Array.from(secret)) {
-      const literal = escapeRegExp(char);
-      const codePoint = char.codePointAt(0) ?? 0;
-      let encoded: string;
-      if (codePoint < 128) {
-        encoded = percentBytePattern(codePoint.toString(16).padStart(2, "0"));
-      } else {
-        const percentEncoded = encodeURIComponent(char);
-        const bytes = percentEncoded.match(/%[0-9a-fA-F]{2}/g) ?? [];
-        if (bytes.length === 0) {
-          encoded = literal;
-        } else {
-          encoded = bytes.map((byte) => percentBytePattern(byte.slice(1))).join("");
-        }
-      }
-      pattern += `(?:${literal}|${encoded})`;
-    }
-    // 字面量分支也按大小写不敏感匹配，保守覆盖“把整个编码串大小写变换”的等价/近似泄露形式。
-    return new RegExp(pattern, "gi");
+    searchRegex = new RegExp(escapeRegExp(secret), "gi");
   } catch {
-    return null;
+    return text.split(secret).join(REDACTED);
   }
+
+  let chars = text.split("");
+  let starts = chars.map((_, index) => index);
+  let ends = chars.map((_, index) => index + 1);
+  const intervals: Array<[number, number]> = [];
+
+  for (let pass = 0; pass <= MAX_ENCODING_DECODE_PASSES; pass += 1) {
+    const current = chars.join("");
+    searchRegex.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = searchRegex.exec(current)) !== null) {
+      if (match[0].length === 0) {
+        searchRegex.lastIndex += 1;
+        continue;
+      }
+      const matchStart = match.index;
+      const matchEnd = matchStart + match[0].length;
+      let originalStart = starts[matchStart];
+      let originalEnd = ends[matchEnd - 1];
+      for (let i = matchStart + 1; i < matchEnd; i += 1) {
+        if (starts[i] < originalStart) originalStart = starts[i];
+        if (ends[i] > originalEnd) originalEnd = ends[i];
+      }
+      intervals.push([originalStart, originalEnd]);
+    }
+    if (pass === MAX_ENCODING_DECODE_PASSES) break;
+    const decoded = decodeOnePercentLayer(chars, starts, ends);
+    if (!decoded.changed) break;
+    chars = decoded.chars;
+    starts = decoded.starts;
+    ends = decoded.ends;
+  }
+
+  if (intervals.length === 0) return text;
+  intervals.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const merged: Array<[number, number]> = [];
+  for (const interval of intervals) {
+    const last = merged[merged.length - 1];
+    if (last && interval[0] <= last[1]) {
+      if (interval[1] > last[1]) last[1] = interval[1];
+    } else {
+      merged.push([interval[0], interval[1]]);
+    }
+  }
+  let result = "";
+  let cursor = 0;
+  for (const [start, end] of merged) {
+    const clampedStart = Math.max(cursor, Math.min(text.length, start));
+    const clampedEnd = Math.max(clampedStart, Math.min(text.length, end));
+    result += text.slice(cursor, clampedStart) + REDACTED;
+    cursor = clampedEnd;
+  }
+  result += text.slice(cursor);
+  return result;
+}
+
+interface DecodedPercentLayer {
+  chars: string[];
+  starts: number[];
+  ends: number[];
+  changed: boolean;
+}
+
+function decodeOnePercentLayer(chars: string[], starts: number[], ends: number[]): DecodedPercentLayer {
+  const nextChars: string[] = [];
+  const nextStarts: number[] = [];
+  const nextEnds: number[] = [];
+  let changed = false;
+  let index = 0;
+  while (index < chars.length) {
+    if (chars[index] === "%" && isHexPairAt(chars, index + 1)) {
+      let runEnd = index;
+      while (runEnd < chars.length && chars[runEnd] === "%" && isHexPairAt(chars, runEnd + 1)) {
+        runEnd += 3;
+      }
+      const runText = chars.slice(index, runEnd).join("");
+      let decoded: string | null = null;
+      try {
+        decoded = decodeURIComponent(runText);
+      } catch {
+        decoded = null;
+      }
+      if (decoded === null) {
+        for (let i = index; i < runEnd; i += 1) {
+          nextChars.push(chars[i]);
+          nextStarts.push(starts[i]);
+          nextEnds.push(ends[i]);
+        }
+        index = runEnd;
+        continue;
+      }
+      let originalStart = starts[index];
+      let originalEnd = ends[runEnd - 1];
+      for (let i = index + 1; i < runEnd; i += 1) {
+        if (starts[i] < originalStart) originalStart = starts[i];
+        if (ends[i] > originalEnd) originalEnd = ends[i];
+      }
+      changed = true;
+      for (const unit of decoded.split("")) {
+        nextChars.push(unit);
+        nextStarts.push(originalStart);
+        nextEnds.push(originalEnd);
+      }
+      index = runEnd;
+      continue;
+    }
+    nextChars.push(chars[index]);
+    nextStarts.push(starts[index]);
+    nextEnds.push(ends[index]);
+    index += 1;
+  }
+  return { chars: nextChars, starts: nextStarts, ends: nextEnds, changed };
+}
+
+function isHexPairAt(chars: string[], start: number): boolean {
+  if (start < 0 || start + 1 >= chars.length) return false;
+  return /^[0-9a-fA-F]$/.test(chars[start]) && /^[0-9a-fA-F]$/.test(chars[start + 1]);
 }
 
 function formatTimeoutLabel(timeoutMs: number): string {
