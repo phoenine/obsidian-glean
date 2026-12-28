@@ -96,8 +96,10 @@ export interface ZhaiZhaiSettings {
   booksFolder: string;
   /** 摘抄卡片所在目录（默认 读书卡片）。 */
   excerptsFolder: string;
-  /** 心情选项（逗号分隔存储，界面用数组）。 */
+  /** 心情选项名称（保持定稿顺序存储；设置页可增删改名）。 */
   moods: string[];
+  /** 心情名称 → 颜色（#rrggbb，保存在插件 data.json，不写入摘抄笔记 / frontmatter）。 */
+  moodColors: Record<string, string>;
   /** 新建书籍的默认状态。 */
   defaultStatus: string;
   /** 摘抄正文是否写入「思考卡片」callout 骨架。 */
@@ -106,7 +108,7 @@ export interface ZhaiZhaiSettings {
   includeDataviewSection: boolean;
   /** 书名是否自动包裹《》。 */
   wrapNameInBookBrackets: boolean;
-  /** 历史设置：拾墨主页文件路径（兼容保留，一期改为工作台内导航，不再跳转笔记）。 */
+  /** 历史设置：拾墨主页文件路径（兼容保留，设置页不再展示；仅供读取旧 data.json 归一化）。 */
   homeFile: string;
   /** AI 教练模型配置。 */
   aiModel: AiModelConfig;

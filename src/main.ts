@@ -8,7 +8,6 @@ import { ZHAIZHAI_VIEW_TYPE, type Book, type ZhaiZhaiSettings } from "./types";
 import { BookFormModal } from "./ui/book-form-modal";
 import { ExcerptFormModal } from "./ui/excerpt-form-modal";
 import { ZhaiZhaiView } from "./ui/center-view";
-import type { ImportWorkspaceTab } from "./ui/import-view";
 import { classifyZhaiZhaiLeaves, isMainAreaLeaf, type ExcerptReturnTo } from "./utils/view-logic";
 
 export default class ZhaiZhaiPlugin extends Plugin {
@@ -161,12 +160,6 @@ export default class ZhaiZhaiPlugin extends Plugin {
   ): Promise<void> {
     const view = await this.activateView();
     view?.openExcerpt(path, options);
-  }
-
-  /** 设置页 / 账本入口：在拾墨工作台内打开导入向导或账本管理视图。 */
-  async openImportView(view: ImportWorkspaceTab = "wizard"): Promise<void> {
-    const activeView = await this.activateView();
-    activeView?.openImport(view);
   }
 
   private notifyImportLedgerError(error: unknown): void {

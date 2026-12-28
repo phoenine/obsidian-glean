@@ -8,6 +8,11 @@
 import type { Book, Excerpt } from "../types";
 import { normalizeTagLabel, normalizeTagLabels } from "./tags";
 import { collectMoodOptions } from "./view-logic";
+import {
+  getMoodPalettePair,
+  resolveMoodColors,
+  type MoodPalettePair
+} from "./mood-colors";
 
 /** 未设心情的聚合键（与真实心情名区分）。 */
 export const MOOD_UNSET_KEY = "__unset__";
@@ -54,7 +59,12 @@ export interface MoodStatItem {
   /** 最新一条摘抄原文（无则为空串）。 */
   latestQuote: string;
   hint: string;
+  /** 兼容字段：默认 5 种返回心情名，其余返回 default；配色以 palette 为准。 */
   tone: string;
+  /** 解析后的心情主色（配置色 / 默认色 / 自动色，安全 hex）。 */
+  color: string;
+  /** 浅色 / 深色主题下完整可读配色（背景 / 边框 / 文字 / 色点）。 */
+  palette: MoodPalettePair;
 }
 
 export interface MoodAggregation {
@@ -83,9 +93,11 @@ function normalizeExcerptMood(excerpt: Pick<Excerpt, "mood">): string {
 /** 聚合统计：按设置项 + 数据中的自定义心情动态生成心情分布与未设心情入口。 */
 export function aggregateMoods(
   configuredMoods: readonly string[],
-  excerpts: readonly Excerpt[]
+  excerpts: readonly Excerpt[],
+  moodColors?: Readonly<Record<string, string>>
 ): MoodAggregation {
   const moods = collectMoodOptions(configuredMoods, excerpts);
+  const resolvedColors = resolveMoodColors(moods, moodColors);
   const byMood = new Map<string, Excerpt[]>(moods.map((mood) => [mood, []]));
   const unsetList: Excerpt[] = [];
   for (const excerpt of excerpts) {
@@ -100,6 +112,7 @@ export function aggregateMoods(
   const total = excerpts.length;
   const items = moods.map((mood) => {
     const list = byMood.get(mood) ?? [];
+    const color = resolvedColors[mood];
     const latest = [...list].sort((a, b) =>
       String(b.created ?? "").localeCompare(String(a.created ?? ""))
     )[0];
@@ -110,7 +123,9 @@ export function aggregateMoods(
       share: total > 0 ? Math.round((list.length / total) * 100) : 0,
       latestQuote: latest?.quote ?? "",
       hint: getMoodHint(mood),
-      tone: getMoodTone(mood)
+      tone: getMoodTone(mood),
+      color,
+      palette: getMoodPalettePair(mood, color)
     };
   });
   return {

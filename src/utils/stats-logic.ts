@@ -13,11 +13,15 @@ import type { CoachReview } from "./coach-review";
 import {
   aggregateMoods,
   aggregateTags,
-  MOOD_TONES,
   MOOD_UNSET_KEY,
   sortTagStats,
   type TagStatItem
 } from "./explore-logic";
+import {
+  DEFAULT_MOOD_NAMES,
+  UNSET_MOOD_DOT_DARK,
+  UNSET_MOOD_DOT_LIGHT
+} from "./mood-colors";
 import { THINKING_FIELDS, type ThinkingCard } from "./thinking-card";
 import { extractReadingYear } from "./view-logic";
 
@@ -714,17 +718,21 @@ export interface MoodDistributionRow {
   share: number;
   isCustom: boolean;
   isUnset: boolean;
-  colorVar: string;
+  /** 浅色主题色点 / 条形颜色（配置色 / 默认色 / 确定性自动色，安全 hex）。 */
+  dotColor: string;
+  /** 深色主题色点 / 条形颜色（安全 hex）。 */
+  darkDotColor: string;
 }
 
 export function buildMoodDistribution(
   configuredMoods: readonly string[],
-  excerpts: readonly Excerpt[]
+  excerpts: readonly Excerpt[],
+  moodColors?: Readonly<Record<string, string>>
 ): MoodDistributionRow[] {
-  const aggregation = aggregateMoods(configuredMoods, excerpts);
+  const aggregation = aggregateMoods(configuredMoods, excerpts, moodColors);
   const total = excerpts.length;
   const rows: MoodDistributionRow[] = aggregation.items.map((item) => {
-    const isCustom = !(MOOD_TONES as readonly string[]).includes(item.mood);
+    const isCustom = !(DEFAULT_MOOD_NAMES as readonly string[]).includes(item.mood);
     return {
       key: item.mood,
       label: item.mood,
@@ -733,7 +741,8 @@ export function buildMoodDistribution(
       share: item.share,
       isCustom,
       isUnset: false,
-      colorVar: isCustom ? "var(--mood-custom-dot)" : `var(--mood-${item.mood}-dot)`
+      dotColor: item.palette.light.dot,
+      darkDotColor: item.palette.dark.dot
     };
   });
   if (aggregation.unset.count > 0) {
@@ -745,7 +754,8 @@ export function buildMoodDistribution(
       share: total > 0 ? Math.round((aggregation.unset.count / total) * 100) : 0,
       isCustom: false,
       isUnset: true,
-      colorVar: "var(--mood-unset-dot)"
+      dotColor: UNSET_MOOD_DOT_LIGHT,
+      darkDotColor: UNSET_MOOD_DOT_DARK
     });
   }
   return rows;
@@ -884,6 +894,7 @@ export interface ReadingStatsInput {
   books: readonly Book[];
   excerpts: readonly Excerpt[];
   configuredMoods: readonly string[];
+  moodColors?: Readonly<Record<string, string>>;
   today?: Date | string | null;
   weeklyRange?: StatsWeeklyRange;
   heatmapRange?: StatsHeatmapRange;
@@ -972,7 +983,7 @@ export function computeReadingStats(input: ReadingStatsInput): ReadingStatsResul
     unsetStatusBooks: status.unsetCount,
     yearItems: buildYearDistribution(input.books),
     categoryItems: buildCategoryDistribution(input.books, input.excerpts),
-    moodRows: buildMoodDistribution(input.configuredMoods, input.excerpts),
+    moodRows: buildMoodDistribution(input.configuredMoods, input.excerpts, input.moodColors),
     thinkingAnyCount: thinking.thinkingAnyCount,
     thinkingFullCount: thinking.thinkingFullCount,
     thinkingPartialCount: thinking.thinkingPartialCount,

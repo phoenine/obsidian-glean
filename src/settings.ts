@@ -3,6 +3,23 @@ import type ZhaiZhaiPlugin from "./main";
 import { BOOK_STATUS_OPTIONS, DEFAULT_BOOKS_FOLDER, DEFAULT_EXCERPTS_FOLDER } from "./constants";
 import type { AiModelConfig, AiRuntime, ZhaiZhaiSettings } from "./types";
 import { normalizeFolderSetting, validateFolderPath } from "./utils/folder-path";
+import {
+  DEFAULT_MOOD_COLORS,
+  DEFAULT_MOOD_NAMES,
+  MOOD_COLOR_SWATCHES,
+  buildMoodColorsRecord,
+  defaultMoodOptions,
+  getMoodPalettePair,
+  getMoodPalettePairForColor,
+  moodOptionsFromSettings,
+  moodPaletteStyleVars,
+  normalizeHexColor,
+  resolveMoodColors,
+  suggestMoodColor,
+  suggestMoodName,
+  validateMoodRows,
+  type MoodPalettePair
+} from "./utils/mood-colors";
 
 const RUNTIME_DEFAULT_BASE_URL: Record<AiRuntime, string> = {
   "openai-compatible": "https://api.openai.com/v1",
@@ -21,28 +38,85 @@ const DEFAULT_AI_CONFIG: AiModelConfig = {
 export const DEFAULT_SETTINGS: ZhaiZhaiSettings = {
   booksFolder: DEFAULT_BOOKS_FOLDER,
   excerptsFolder: DEFAULT_EXCERPTS_FOLDER,
-  moods: ["冷静", "警醒", "成长", "认知", "治愈"],
+  moods: [...DEFAULT_MOOD_NAMES],
+  moodColors: { ...DEFAULT_MOOD_COLORS },
   defaultStatus: "在读",
   includeThinkingCallouts: true,
   includeDataviewSection: true,
   wrapNameInBookBrackets: true,
-  homeFile: "Database/藏书阁.base",
+  /** 历史兼容隐藏字段：设置页不再展示，仅保留旧 data.json 读取归一化。 */
+  homeFile: "",
   aiModel: { ...DEFAULT_AI_CONFIG }
 };
 
 /** 把未知的已保存设置归一化为完整设置对象。 */
 export function normalizeSettings(saved: unknown): ZhaiZhaiSettings {
   const raw = saved && typeof saved === "object" ? (saved as Record<string, unknown>) : {};
+  const moodConfig = normalizeMoodSettings(raw);
   return {
     booksFolder: normalizeFolder(raw.booksFolder, DEFAULT_SETTINGS.booksFolder),
     excerptsFolder: normalizeFolder(raw.excerptsFolder, DEFAULT_SETTINGS.excerptsFolder),
-    moods: normalizeStringList(raw.moods, DEFAULT_SETTINGS.moods),
+    moods: moodConfig.moods,
+    moodColors: moodConfig.moodColors,
     defaultStatus: normalizeStatus(raw.defaultStatus),
     includeThinkingCallouts: typeof raw.includeThinkingCallouts === "boolean" ? raw.includeThinkingCallouts : DEFAULT_SETTINGS.includeThinkingCallouts,
     includeDataviewSection: typeof raw.includeDataviewSection === "boolean" ? raw.includeDataviewSection : DEFAULT_SETTINGS.includeDataviewSection,
     wrapNameInBookBrackets: typeof raw.wrapNameInBookBrackets === "boolean" ? raw.wrapNameInBookBrackets : DEFAULT_SETTINGS.wrapNameInBookBrackets,
     homeFile: normalizePathValue(raw.homeFile, DEFAULT_SETTINGS.homeFile),
     aiModel: normalizeAiConfig(raw.aiModel)
+  };
+}
+
+/**
+ * 归一化心情配置：
+ * - 兼容旧 `moods: string[]`（或逗号字符串），按默认色表映射默认 5 色，未知名称给确定性自动色；
+ * - 兼容新 `moods: string[]` + `moodColors: Record<string, string>`（也容忍 `{ name, color }[]` 结构）；
+ * - 忽略非法颜色，停用/空列表回退默认 5 项；返回可读的 `moods` + `moodColors`。
+ */
+function normalizeMoodSettings(raw: Record<string, unknown>): { moods: string[]; moodColors: Record<string, string> } {
+  const rawColors: Record<string, unknown> = Object.create(null);
+  if (raw.moodColors && typeof raw.moodColors === "object" && !Array.isArray(raw.moodColors)) {
+    for (const [key, value] of Object.entries(raw.moodColors as Record<string, unknown>)) {
+      const name = key.trim();
+      if (name) rawColors[name] = value;
+    }
+  }
+  const names: string[] = [];
+  const seen = new Set<string>();
+  const addName = (value: unknown, inlineColor?: unknown): void => {
+    const name = typeof value === "string" ? value.trim() : "";
+    if (!name || seen.has(name)) return;
+    seen.add(name);
+    names.push(name);
+    if (inlineColor !== undefined && !Object.prototype.hasOwnProperty.call(rawColors, name)) {
+      rawColors[name] = inlineColor;
+    }
+  };
+  if (Array.isArray(raw.moods)) {
+    for (const item of raw.moods) {
+      if (typeof item === "string") {
+        addName(item);
+      } else if (item && typeof item === "object") {
+        const record = item as Record<string, unknown>;
+        addName(record.name ?? record.mood, record.color);
+      } else if (item !== null && item !== undefined) {
+        addName(String(item));
+      }
+    }
+  } else if (typeof raw.moods === "string") {
+    for (const item of raw.moods.split(/[,，]/)) addName(item);
+  }
+  const finalNames = names.length > 0 ? names : [...DEFAULT_MOOD_NAMES];
+  const explicitColors: Record<string, string> = {};
+  for (const name of finalNames) {
+    if (!Object.prototype.hasOwnProperty.call(rawColors, name)) continue;
+    const normalized = normalizeHexColor(rawColors[name]);
+    if (normalized) explicitColors[name] = normalized;
+  }
+  const resolved = resolveMoodColors(finalNames, explicitColors);
+  return {
+    moods: finalNames,
+    moodColors: Object.fromEntries(finalNames.map((name) => [name, resolved[name]]))
   };
 }
 
@@ -74,18 +148,6 @@ function normalizeFolder(value: unknown, fallback: string): string {
   return normalizePath(normalizeFolderSetting(value, fallback)).replace(/^\/+|\/+$/g, "");
 }
 
-function normalizeStringList(value: unknown, fallback: string[]): string[] {
-  if (Array.isArray(value)) {
-    const items = value.map((item) => String(item).trim()).filter(Boolean);
-    if (items.length > 0) return items;
-    return fallback;
-  }
-  if (typeof value === "string" && value.trim()) {
-    return value.split(/[,，]/).map((item) => item.trim()).filter(Boolean);
-  }
-  return fallback;
-}
-
 function normalizeStatus(value: unknown): string {
   if (typeof value === "string" && value.trim() && BOOK_STATUS_OPTIONS.includes(value.trim())) {
     return value.trim();
@@ -93,8 +155,34 @@ function normalizeStatus(value: unknown): string {
   return DEFAULT_SETTINGS.defaultStatus;
 }
 
+interface MoodEditorRow {
+  name: string;
+  color: string;
+}
+
+interface MoodEditorRowRefs {
+  inputEl: HTMLInputElement;
+  colorInputEl: HTMLInputElement;
+  hexEl: HTMLElement;
+  previewEl: HTMLElement;
+  previewNameEl: HTMLElement;
+  errorEl: HTMLElement;
+  swatchEls: HTMLElement[];
+}
+
+function applyMoodPaletteVars(element: HTMLElement, palette: MoodPalettePair): void {
+  const vars = moodPaletteStyleVars(palette);
+  for (const [key, value] of Object.entries(vars)) {
+    element.style.setProperty(key, value);
+  }
+}
+
 export class ZhaiZhaiSettingTab extends PluginSettingTab {
   plugin: ZhaiZhaiPlugin;
+  private moodRows: MoodEditorRow[] = [];
+  private moodViewRefs: MoodEditorRowRefs[] = [];
+  private moodEditorEl: HTMLElement | null = null;
+  private moodGeneralErrorEl: HTMLElement | null = null;
 
   constructor(app: App, plugin: ZhaiZhaiPlugin) {
     super(app, plugin);
@@ -160,19 +248,6 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
       });
 
     new Setting(storageSection)
-      .setName("拾墨主页文件（兼容保留）")
-      .setDesc("保留旧配置项以兼容既有设置；一期改为中间主工作区站内导航，返回书架不再跳转笔记。")
-      .addText((text) =>
-        text
-          .setPlaceholder("Database/藏书阁.base")
-          .setValue(this.plugin.settings.homeFile)
-          .onChange(async (value) => {
-            this.plugin.settings.homeFile = value.trim() || DEFAULT_SETTINGS.homeFile;
-            await this.plugin.saveSettings();
-          })
-      );
-
-    new Setting(storageSection)
       .setName("新书正文写入读书卡片渲染块")
       .setDesc("新书笔记正文自动写入 dataviewjs 渲染块（依赖 Dataview 插件），用于在书籍页展示该书摘抄卡片。")
       .addToggle((toggle) =>
@@ -210,19 +285,7 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
           })
       );
 
-    new Setting(excerptSection)
-      .setName("心情选项")
-      .setDesc("摘抄表单中「心情」下拉框的选项，用逗号分隔。")
-      .addText((text) =>
-        text
-          .setPlaceholder(DEFAULT_SETTINGS.moods.join(","))
-          .setValue(this.plugin.settings.moods.join(","))
-          .onChange(async (value) => {
-            const items = value.split(/[,，]/).map((item) => item.trim()).filter(Boolean);
-            this.plugin.settings.moods = items.length > 0 ? items : DEFAULT_SETTINGS.moods;
-            await this.plugin.saveSettings();
-          })
-      );
+    this.renderMoodSettings(excerptSection);
 
     new Setting(excerptSection)
       .setName("默认状态")
@@ -297,32 +360,230 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
             await this.plugin.saveSettings();
           })
       );
+  }
 
-    const importSection = settingsSection(
-      containerEl,
-      "高亮导入与账本",
-      "Kindle My Clippings.txt、Apple Books（macOS EPUB）与 TauriView 本地书库导入"
-    );
-    const importSummary = this.plugin.imports.summary();
-    const importDesc = importSummary.loadError
-      ? `导入账本不可用：${importSummary.loadError}`
-      : `支持 Kindle、Apple Books（EPUB）与 TauriView 本地书库导入，并支持跨源同书映射与批注合并确认；账本保存在插件目录 import-state.json（不写入 Vault 笔记、不塞入 data.json）。当前：已导入 ${importSummary.totalActive} 条 · 已关联 ${importSummary.mappingCount} 本 · 已忽略 ${importSummary.ignoredCount} 条。`;
-    new Setting(importSection)
-      .setName("导入向导与账本")
-      .setDesc(importDesc)
-      .addButton((button) =>
-        button.setButtonText("管理忽略记录").onClick(() => {
-          void this.plugin.openImportView("ledger");
-        })
-      )
-      .addButton((button) =>
-        button
-          .setButtonText("打开导入向导")
-          .setCta()
-          .onClick(() => {
-            void this.plugin.openImportView("wizard");
-          })
-      );
+  private renderMoodSettings(parent: HTMLElement): void {
+    const setting = new Setting(parent)
+      .setName("心情选项")
+      .setDesc("管理摘抄表单「心情」下拉选项及配色。修改即时保存到插件设置（data.json），不会写入摘抄笔记或改动 KnowledgeOS schema。");
+    setting.settingEl.addClass("zz-mood-settings-item");
+    this.moodRows = moodOptionsFromSettings(this.plugin.settings.moods, this.plugin.settings.moodColors)
+      .map((option) => ({ name: option.name, color: option.color }));
+    this.moodEditorEl = parent.createDiv({ cls: "zz-mood-settings" });
+    this.renderMoodEditor();
+  }
+
+  private renderMoodEditor(focusIndex?: number): void {
+    const container = this.moodEditorEl;
+    if (!container) return;
+    container.empty();
+    this.moodViewRefs = [];
+    const list = container.createDiv({ cls: "zz-mood-settings-list" });
+    this.moodRows.forEach((row, index) => this.renderMoodRow(list, row, index));
+    const generalError = container.createDiv({ cls: "zz-mood-settings-general-error", attr: { role: "alert" } });
+    this.moodGeneralErrorEl = generalError;
+    const actions = container.createDiv({ cls: "zz-mood-settings-actions" });
+    const addBtn = actions.createEl("button", {
+      cls: "zz-mood-settings-btn",
+      text: "添加心情",
+      attr: { type: "button" }
+    });
+    addBtn.addEventListener("click", () => {
+      void this.addMoodRow();
+    });
+    const resetBtn = actions.createEl("button", {
+      cls: "zz-mood-settings-btn is-secondary",
+      text: "重置默认",
+      attr: { type: "button" }
+    });
+    resetBtn.addEventListener("click", () => {
+      void this.resetMoodRows();
+    });
+    actions.createSpan({
+      cls: "zz-mood-settings-tip",
+      text: "颜色仅保存在插件 data.json；浅色 / 深色主题自动适配。"
+    });
+    this.applyMoodValidation(validateMoodRows(this.moodRows));
+    if (focusIndex !== undefined) {
+      const ref = this.moodViewRefs[focusIndex];
+      if (ref) {
+        ref.inputEl.focus();
+        ref.inputEl.select();
+      }
+    }
+  }
+
+  private renderMoodRow(list: HTMLElement, row: MoodEditorRow, index: number): void {
+    const root = list.createDiv({ cls: "zz-mood-settings-row" });
+    const main = root.createDiv({ cls: "zz-mood-settings-main" });
+
+    const preview = main.createSpan({ cls: "zz-mood-settings-preview zz-mood-themed" });
+    preview.createSpan({ cls: "zz-mood-dot", attr: { "aria-hidden": "true" } });
+    const previewName = preview.createSpan({ cls: "zz-mood-settings-preview-name" });
+
+    const nameInput = main.createEl("input", {
+      cls: "zz-mood-settings-name",
+      attr: { type: "text", placeholder: "心情名称", "aria-label": `心情名称 ${index + 1}` }
+    });
+    nameInput.value = row.name;
+
+    const colorWrap = main.createDiv({ cls: "zz-mood-settings-color" });
+    const colorInput = colorWrap.createEl("input", {
+      cls: "zz-mood-settings-color-input",
+      attr: { type: "color", "aria-label": `心情颜色 ${index + 1}`, title: "选择颜色" }
+    });
+    const initialColor = normalizeHexColor(row.color) ?? "#3e84e6";
+    colorInput.value = initialColor;
+    const hexEl = colorWrap.createSpan({ cls: "zz-mood-settings-hex" });
+
+    const deleteBtn = main.createEl("button", {
+      cls: "zz-mood-settings-delete",
+      text: "删除",
+      attr: { type: "button" }
+    });
+    const deleteLabel = `删除心情「${row.name.trim() || "未命名"}」`;
+    deleteBtn.disabled = this.moodRows.length <= 1;
+    deleteBtn.title = deleteBtn.disabled ? "至少保留一个心情" : deleteLabel;
+    deleteBtn.setAttribute("aria-label", deleteBtn.title);
+
+    const swatchesWrap = root.createDiv({
+      cls: "zz-mood-settings-swatches",
+      attr: { role: "group", "aria-label": `预设颜色 ${index + 1}` }
+    });
+    const swatchEls: HTMLElement[] = [];
+    for (const swatchColor of MOOD_COLOR_SWATCHES) {
+      const swatch = swatchesWrap.createEl("button", {
+        cls: "zz-mood-swatch",
+        attr: {
+          type: "button",
+          title: `使用颜色 ${swatchColor}`,
+          "aria-label": `使用颜色 ${swatchColor}`,
+          "data-color": swatchColor
+        }
+      });
+      swatch.style.setProperty("--zz-swatch-color", swatchColor);
+      swatchEls.push(swatch);
+    }
+    const errorEl = root.createDiv({ cls: "zz-mood-settings-error", attr: { role: "alert" } });
+
+    const refs: MoodEditorRowRefs = {
+      inputEl: nameInput,
+      colorInputEl: colorInput,
+      hexEl,
+      previewEl: preview,
+      previewNameEl: previewName,
+      errorEl,
+      swatchEls
+    };
+    this.moodViewRefs[index] = refs;
+
+    this.updateMoodRowVisual(refs, row);
+
+    nameInput.addEventListener("input", () => {
+      row.name = nameInput.value;
+      this.updateMoodRowVisual(refs, row);
+      this.applyMoodValidation(validateMoodRows(this.moodRows));
+      void this.commitMoodEditor();
+    });
+    colorInput.addEventListener("input", () => {
+      const normalized = normalizeHexColor(colorInput.value);
+      if (!normalized) return;
+      row.color = normalized;
+      this.updateMoodRowVisual(refs, row);
+      this.applyMoodValidation(validateMoodRows(this.moodRows));
+    });
+    colorInput.addEventListener("change", () => {
+      const normalized = normalizeHexColor(colorInput.value);
+      if (!normalized) return;
+      row.color = normalized;
+      colorInput.value = normalized;
+      this.updateMoodRowVisual(refs, row);
+      void this.commitMoodEditor();
+    });
+    for (const swatch of swatchEls) {
+      swatch.addEventListener("click", () => {
+        const swatchColor = normalizeHexColor(swatch.getAttribute("data-color"));
+        if (!swatchColor) return;
+        row.color = swatchColor;
+        refs.colorInputEl.value = swatchColor;
+        this.updateMoodRowVisual(refs, row);
+        void this.commitMoodEditor();
+      });
+    }
+    deleteBtn.addEventListener("click", () => {
+      if (this.moodRows.length <= 1) return;
+      this.moodRows.splice(index, 1);
+      this.renderMoodEditor();
+      void this.commitMoodEditor();
+    });
+  }
+
+  private updateMoodRowVisual(refs: MoodEditorRowRefs, row: MoodEditorRow): void {
+    const normalized = normalizeHexColor(row.color);
+    const displayColor = normalized ?? "#3e84e6";
+    const palette = normalized
+      ? getMoodPalettePair(row.name, normalized)
+      : getMoodPalettePairForColor(displayColor);
+    applyMoodPaletteVars(refs.previewEl, palette);
+    refs.previewNameEl.textContent = row.name.trim() || "未命名心情";
+    refs.hexEl.textContent = displayColor;
+    refs.colorInputEl.value = displayColor;
+    for (const swatch of refs.swatchEls) {
+      swatch.classList.toggle("is-active", swatch.getAttribute("data-color") === displayColor);
+    }
+  }
+
+  private applyMoodValidation(validation: ReturnType<typeof validateMoodRows>): void {
+    for (let index = 0; index < this.moodViewRefs.length; index += 1) {
+      const ref = this.moodViewRefs[index];
+      const error = validation.rowErrors[index] ?? "";
+      ref.errorEl.textContent = error;
+      ref.errorEl.classList.toggle("is-visible", Boolean(error));
+      const nameInvalid = Boolean(error) && error.includes("名称");
+      const colorInvalid = Boolean(error) && error.includes("颜色");
+      ref.inputEl.classList.toggle("is-invalid", nameInvalid);
+      ref.colorInputEl.classList.toggle("is-invalid", colorInvalid);
+      ref.inputEl.setAttribute("aria-invalid", nameInvalid ? "true" : "false");
+      ref.colorInputEl.setAttribute("aria-invalid", colorInvalid ? "true" : "false");
+    }
+    if (this.moodGeneralErrorEl) {
+      this.moodGeneralErrorEl.textContent = validation.generalError ?? "";
+      this.moodGeneralErrorEl.classList.toggle("is-visible", Boolean(validation.generalError));
+    }
+  }
+
+  private async commitMoodEditor(): Promise<void> {
+    const validation = validateMoodRows(this.moodRows);
+    this.applyMoodValidation(validation);
+    if (!validation.ok) return;
+    this.plugin.settings.moods = validation.options.map((option) => option.name);
+    this.plugin.settings.moodColors = buildMoodColorsRecord(validation.options);
+    await this.plugin.saveSettings();
+  }
+
+  private async addMoodRow(): Promise<void> {
+    const validation = validateMoodRows(this.moodRows);
+    if (!validation.ok) {
+      this.applyMoodValidation(validation);
+      const firstErrorIndex = validation.rowErrors.findIndex(Boolean);
+      if (firstErrorIndex >= 0) this.moodViewRefs[firstErrorIndex]?.inputEl.focus();
+      return;
+    }
+    const name = suggestMoodName(this.moodRows.map((row) => row.name));
+    const usedColors = [
+      ...Object.values(DEFAULT_MOOD_COLORS),
+      ...this.moodRows.map((row) => row.color)
+    ];
+    const color = suggestMoodColor(name, usedColors);
+    this.moodRows.push({ name, color });
+    this.renderMoodEditor(this.moodRows.length - 1);
+    await this.commitMoodEditor();
+  }
+
+  private async resetMoodRows(): Promise<void> {
+    this.moodRows = defaultMoodOptions().map((option) => ({ name: option.name, color: option.color }));
+    this.renderMoodEditor();
+    await this.commitMoodEditor();
   }
 }
 

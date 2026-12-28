@@ -68,11 +68,18 @@ function makeSettings(overrides: Partial<ZhaiZhaiSettings> = {}): ZhaiZhaiSettin
     booksFolder: "Books",
     excerptsFolder: "读书卡片",
     moods: ["冷静", "警醒", "成长", "认知", "治愈"],
+    moodColors: {
+      "冷静": "#3e84e6",
+      "警醒": "#e35c5c",
+      "成长": "#d9941e",
+      "认知": "#9b62cc",
+      "治愈": "#269ea1"
+    },
     defaultStatus: "在读",
     includeThinkingCallouts: true,
     includeDataviewSection: true,
     wrapNameInBookBrackets: true,
-    homeFile: "Database/藏书阁.base",
+    homeFile: "",
     aiModel: { runtime: "disabled", apiBaseUrl: "", apiKey: "", model: "" },
     ...overrides
   };

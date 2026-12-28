@@ -50,6 +50,11 @@ import {
 } from "../utils/view-logic";
 import { normalizeTagLabels } from "../utils/tags";
 import {
+  getMoodPalettePairForMood,
+  moodPaletteStyleVars,
+  type MoodPalettePair
+} from "../utils/mood-colors";
+import {
   addIntersectTag,
   aggregateMoods,
   aggregateTags,
@@ -70,7 +75,6 @@ import {
   exploreSelectionForUntagged,
   exploreSiblingExcerpts,
   filterExploreExcerpts,
-  getMoodTone,
   hasExploreSubFilters,
   moodBarPercent,
   removeIntersectTag,
@@ -105,6 +109,23 @@ import { BookFormModal } from "./book-form-modal";
 import { DeleteExcerptModal } from "./delete-excerpt-modal";
 import { ExcerptFormModal } from "./excerpt-form-modal";
 import { ImportWorkspace, type ImportReturnMode, type ImportWorkspaceTab } from "./import-view";
+
+/** 把心情浅/深色配色写入 CSS 自定义属性（值均为已校验 hex，不含任意用户输入拼接）。 */
+function applyMoodPalettePair(element: HTMLElement, palette: MoodPalettePair): void {
+  const vars = moodPaletteStyleVars(palette);
+  for (const [key, value] of Object.entries(vars)) {
+    element.style.setProperty(key, value);
+  }
+}
+
+function applyMoodPaletteFor(element: HTMLElement, mood: string | null | undefined, moodColors?: Readonly<Record<string, string>>): void {
+  applyMoodPalettePair(element, getMoodPalettePairForMood(mood, moodColors));
+}
+
+function applyMoodDotColors(element: HTMLElement, lightDot: string, darkDot: string): void {
+  element.style.setProperty("--zz-mood-light-dot", lightDot);
+  element.style.setProperty("--zz-mood-dark-dot", darkDot);
+}
 
 /** 无封面 URL 时的书封渐变（绿系为主，与原型一致）。 */
 const COVER_PALETTES = [
@@ -1150,7 +1171,7 @@ export class ZhaiZhaiView extends ItemView {
 
   private renderExploreOverview(stage: HTMLElement): void {
     const excerpts = this.plugin.excerpts.listExcerpts();
-    const moodAgg = aggregateMoods(this.plugin.settings.moods, excerpts);
+    const moodAgg = aggregateMoods(this.plugin.settings.moods, excerpts, this.plugin.settings.moodColors);
     const tagAgg = aggregateTags(excerpts);
     const coveredBooks = new Set(
       excerpts.map((excerpt) => (excerpt.bookKey ?? "").trim()).filter(Boolean)
@@ -1341,9 +1362,10 @@ export class ZhaiZhaiView extends ItemView {
 
   private renderExploreMoodCard(parent: HTMLElement, item: MoodStatItem): void {
     const card = parent.createEl("button", {
-      cls: `zz-mood-card${item.count === 0 ? " is-empty" : ""}`,
-      attr: { type: "button", "data-mood-tone": item.tone }
+      cls: `zz-mood-card zz-mood-themed${item.count === 0 ? " is-empty" : ""}`,
+      attr: { type: "button" }
     });
+    applyMoodPalettePair(card, item.palette);
     card.addEventListener("click", () => this.openExploreMood(item.mood));
 
     const top = card.createDiv({ cls: "zz-mood-card-top" });
@@ -1441,11 +1463,10 @@ export class ZhaiZhaiView extends ItemView {
       if (selection.mood === MOOD_UNSET_KEY) {
         contextLeft.createSpan({ cls: "zz-explore-active-title", text: "未设心情" });
       } else {
-        const tone = getMoodTone(selection.mood);
-        const title = contextLeft.createSpan({ cls: "zz-explore-active-title" });
-        title.style.color = `var(--mood-${tone}-text, var(--zz-accent))`;
+        const title = contextLeft.createSpan({ cls: "zz-explore-active-title zz-mood-themed zz-mood-title" });
+        applyMoodPaletteFor(title, selection.mood, this.plugin.settings.moodColors);
         const dot = title.createSpan({ cls: "zz-mood-dot" });
-        dot.style.background = `var(--mood-${tone}-dot, var(--zz-accent))`;
+        dot.setAttribute("aria-hidden", "true");
         title.createSpan({ text: selection.mood ?? "" });
       }
     } else if (selection.untagged) {
@@ -1485,7 +1506,7 @@ export class ZhaiZhaiView extends ItemView {
 
     const railWrap = contextBar.createDiv({ cls: "zz-explore-rail-wrap" });
     if (isMoodMode) {
-      const moodAgg = aggregateMoods(this.plugin.settings.moods, excerpts);
+      const moodAgg = aggregateMoods(this.plugin.settings.moods, excerpts, this.plugin.settings.moodColors);
       const rail = railWrap.createDiv({
         cls: "zz-explore-rail",
         attr: { role: "tablist", "aria-label": "快速切换心情" }
@@ -1493,18 +1514,17 @@ export class ZhaiZhaiView extends ItemView {
       for (const item of moodAgg.items) {
         const active = selection.mood === item.mood;
         const chip = rail.createEl("button", {
-          cls: `zz-rail-chip${active ? " is-active" : ""}`,
+          cls: `zz-rail-chip zz-mood-themed${active ? " is-active" : ""}`,
           attr: {
             type: "button",
             role: "tab",
-            "aria-selected": active ? "true" : "false",
-            "data-mood-tone": item.tone
+            "aria-selected": active ? "true" : "false"
           }
         });
+        applyMoodPalettePair(chip, item.palette);
         const dot = chip.createSpan({ cls: "zz-mood-dot" });
         dot.style.width = "7px";
         dot.style.height = "7px";
-        dot.style.background = `var(--mood-${item.tone}-dot, var(--zz-accent))`;
         chip.createSpan({ text: item.mood });
         chip.createSpan({ cls: "zz-rail-chip-count", text: String(item.count) });
         chip.addEventListener("click", () => {
@@ -2132,9 +2152,11 @@ export class ZhaiZhaiView extends ItemView {
       ? this.excerptEditSessions.get(excerpt.path) ?? null
       : null;
     const editing = editingSession !== null;
+    const excerptMood = String(excerpt.mood ?? "").trim();
     const card = parent.createEl("article", {
-      cls: `zz-excerpt-card${excerpt.mood ? ` zz-mood-${excerpt.mood}` : ""}${options.selected ? " is-selected" : ""}${editing ? " is-editing" : ""}`
+      cls: `zz-excerpt-card${excerptMood ? " zz-mood-themed" : ""}${options.selected ? " is-selected" : ""}${editing ? " is-editing" : ""}`
     });
+    if (excerptMood) applyMoodPaletteFor(card, excerptMood, this.plugin.settings.moodColors);
     card.addEventListener("click", () => {
       if (this.inlineEditExcerptPath === excerpt.path) return;
       if (this.inlineEditExcerptPath) {
@@ -2601,7 +2623,9 @@ export class ZhaiZhaiView extends ItemView {
 
   private renderExcerptInfoCard(parent: HTMLElement, excerpt: Excerpt): void {
     const sourceBook = excerpt.bookKey ? this.plugin.books.getBookByKey(excerpt.bookKey) : null;
-    const card = section(parent, `zz-excerpt-hero-card${excerpt.mood ? ` zz-mood-${excerpt.mood}` : ""}`);
+    const excerptMood = String(excerpt.mood ?? "").trim();
+    const card = section(parent, `zz-excerpt-hero-card${excerptMood ? " zz-mood-themed" : ""}`);
+    if (excerptMood) applyMoodPaletteFor(card, excerptMood, this.plugin.settings.moodColors);
     const head = card.createDiv({ cls: "zz-card-head zz-excerpt-info-head" });
 
     if (sourceBook) {
@@ -3412,6 +3436,7 @@ export class ZhaiZhaiView extends ItemView {
       books,
       excerpts,
       configuredMoods: this.plugin.settings.moods,
+      moodColors: this.plugin.settings.moodColors,
       today,
       weeklyRange: this.statsWeeklyRange,
       heatmapRange: this.statsHeatmapRange,
@@ -4203,7 +4228,7 @@ export class ZhaiZhaiView extends ItemView {
       moodPanel,
       "heart-pulse",
       "心情分布",
-      "5 种默认心情 + 自定义心情 + 未设心情 · 点击可直达跨书聚合"
+      "按设置的心情配色展示 · 含数据中的自定义心情与未设心情 · 点击可直达跨书聚合"
     );
     const exploreBtn = moodHead.createEl("button", {
       cls: "zz-subtle-link-btn",
@@ -4219,9 +4244,9 @@ export class ZhaiZhaiView extends ItemView {
         attr: { role: "img", "aria-label": "心情占比分布条" }
       });
       for (const row of stats.moodRows.filter((item) => item.count > 0)) {
-        const seg = stack.createSpan({ cls: "zz-mood-stack-seg" });
+        const seg = stack.createSpan({ cls: "zz-mood-stack-seg zz-mood-color-fill" });
+        applyMoodDotColors(seg, row.dotColor, row.darkDotColor);
         seg.style.width = `${((row.count / stats.totalEx) * 100).toFixed(2)}%`;
-        seg.style.background = row.colorVar;
         this.applyTooltip(seg, `${row.label}：${row.count} 条（${row.share}%）`, "always");
       }
       const list = moodPanel.createDiv({ cls: "zz-hbar-list" });
@@ -4235,14 +4260,14 @@ export class ZhaiZhaiView extends ItemView {
         });
         this.applyTooltip(btn, tip, "always");
         const label = btn.createSpan({ cls: `zz-hbar-label${row.isUnset ? " is-muted" : ""}` });
-        const dot = label.createSpan({ cls: "zz-legend-dot" });
-        dot.style.background = row.colorVar;
+        const dot = label.createSpan({ cls: "zz-legend-dot zz-mood-color-fill" });
+        applyMoodDotColors(dot, row.dotColor, row.darkDotColor);
         label.createSpan({ cls: "zz-hbar-label-text", text: row.label });
         if (row.isCustom) label.createSpan({ cls: "zz-custom-tag-mini", text: "自定义" });
         const track = btn.createSpan({ cls: "zz-hbar-track" });
-        const fill = track.createSpan({ cls: "zz-hbar-fill" });
+        const fill = track.createSpan({ cls: "zz-hbar-fill zz-mood-color-fill" });
+        applyMoodDotColors(fill, row.dotColor, row.darkDotColor);
         fill.style.width = `${pct}%`;
-        fill.style.background = row.colorVar;
         const val = btn.createSpan({ cls: "zz-hbar-val" });
         val.createEl("strong", { text: String(row.count) });
         val.createSpan({ text: ` 条 (${row.share}%)` });

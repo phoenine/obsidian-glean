@@ -328,10 +328,33 @@ const moodExcerpts: Excerpt[] = [
 ];
 const moodRows = buildMoodDistribution(configuredMoods, moodExcerpts);
 check("默认 5 种心情始终展示", moodRows.slice(0, 5).map((row) => row.label).join(",") === "冷静,警醒,成长,认知,治愈");
-check("自定义心情追加并带 custom token", moodRows[5].label === "顿悟" && moodRows[5].isCustom === true && moodRows[5].colorVar === "var(--mood-custom-dot)" && moodRows[5].count === 1);
-check("默认心情使用既有 mood token", moodRows[0].colorVar === "var(--mood-冷静-dot)" && moodRows[0].count === 2 && moodRows[0].share === 33 && moodRows[0].bookCount === 2);
+check(
+  "自定义心情追加并使用确定性自动色点（非统一紫色 custom-dot）",
+  moodRows[5].label === "顿悟"
+    && moodRows[5].isCustom === true
+    && /^#[0-9a-f]{6}$/.test(moodRows[5].dotColor)
+    && moodRows[5].dotColor !== "#9b62cc"
+    && /^#[0-9a-f]{6}$/.test(moodRows[5].darkDotColor)
+    && moodRows[5].count === 1
+);
+check(
+  "默认心情使用定稿方案 A 色点（浅色 #3e84e6 / 深色 #74b0fc）",
+  moodRows[0].dotColor === "#3e84e6"
+    && moodRows[0].darkDotColor === "#74b0fc"
+    && moodRows[0].count === 2
+    && moodRows[0].share === 33
+    && moodRows[0].bookCount === 2
+);
 check("零计数默认心情保留", moodRows[1].count === 0 && moodRows[1].share === 0);
-check("未设心情置底并带 unset token", moodRows[6].key === "__unset__" && moodRows[6].isUnset === true && moodRows[6].count === 2 && moodRows[6].share === 33 && moodRows[6].colorVar === "var(--mood-unset-dot)");
+check(
+  "未设心情置底并沿用 unset 色点（浅色 #aab6ac / 深色 #657467）",
+  moodRows[6].key === "__unset__"
+    && moodRows[6].isUnset === true
+    && moodRows[6].count === 2
+    && moodRows[6].share === 33
+    && moodRows[6].dotColor === "#aab6ac"
+    && moodRows[6].darkDotColor === "#657467"
+);
 check("空数据心情 5 行零占比且无未设行", (() => {
   const rows = buildMoodDistribution(configuredMoods, []);
   return rows.length === 5 && rows.every((row) => row.count === 0 && row.share === 0);

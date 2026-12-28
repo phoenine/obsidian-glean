@@ -68,27 +68,7 @@
   --zz-info-bg: rgba(75, 132, 196, 0.11);
   --zz-info-border: rgba(75, 132, 196, 0.28);
 
-  /* 五种心情底色（定稿方案 A：冷静蓝 / 警醒红 / 成长琥珀 / 认知紫 / 治愈青） */
-  --mood-冷静-dot: #3e84e6;
-  --mood-冷静-bg: color-mix(in srgb, #4e94f2 11%, #ffffff);
-  --mood-冷静-border: color-mix(in srgb, #4e94f2 30%, #f4f6f4);
-  --mood-冷静-text: #245ca8;
-  --mood-警醒-dot: #e35c5c;
-  --mood-警醒-bg: color-mix(in srgb, #f26c6c 11%, #ffffff);
-  --mood-警醒-border: color-mix(in srgb, #f26c6c 30%, #f4f6f4);
-  --mood-警醒-text: #b83333;
-  --mood-成长-dot: #d9941e;
-  --mood-成长-bg: color-mix(in srgb, #f2ae35 14%, #ffffff);
-  --mood-成长-border: color-mix(in srgb, #e39c22 34%, #f4f6f4);
-  --mood-成长-text: #8f5407;
-  --mood-认知-dot: #9b62cc;
-  --mood-认知-bg: color-mix(in srgb, #ae73e0 12%, #ffffff);
-  --mood-认知-border: color-mix(in srgb, #a56ad6 32%, #f4f6f4);
-  --mood-认知-text: #6e389c;
-  --mood-治愈-dot: #269ea1;
-  --mood-治愈-bg: color-mix(in srgb, #36b5b8 12%, #ffffff);
-  --mood-治愈-border: color-mix(in srgb, #36b5b8 32%, #f4f6f4);
-  --mood-治愈-text: #166c6f;
+  /* 心情配色由 src/utils/mood-colors.ts 按设置生成，经内联 --zz-mood-* 变量 + .zz-mood-themed 适配深浅主题 */
 
   /* 阅读状态徽标 */
   --st-在读-bg: rgba(62, 127, 52, 0.13);
@@ -178,27 +158,7 @@
   --zz-info-bg: rgba(122, 178, 240, 0.14);
   --zz-info-border: rgba(122, 178, 240, 0.32);
 
-  /* 五种心情底色（定稿方案 A 深色） */
-  --mood-冷静-dot: #74b0fc;
-  --mood-冷静-bg: color-mix(in srgb, #5c9ef5 14%, #222923);
-  --mood-冷静-border: color-mix(in srgb, #5c9ef5 34%, #2b332d);
-  --mood-冷静-text: #96c5ff;
-  --mood-警醒-dot: #f78585;
-  --mood-警醒-bg: color-mix(in srgb, #f26b6b 15%, #222923);
-  --mood-警醒-border: color-mix(in srgb, #f26b6b 36%, #2b332d);
-  --mood-警醒-text: #ffa3a3;
-  --mood-成长-dot: #f0b751;
-  --mood-成长-bg: color-mix(in srgb, #f29e30 15%, #222923);
-  --mood-成长-border: color-mix(in srgb, #f29e30 36%, #2b332d);
-  --mood-成长-text: #f7ca74;
-  --mood-认知-dot: #c694ed;
-  --mood-认知-bg: color-mix(in srgb, #bb7ce8 16%, #222923);
-  --mood-认知-border: color-mix(in srgb, #bb7ce8 38%, #2b332d);
-  --mood-认知-text: #dab2f7;
-  --mood-治愈-dot: #5cccd0;
-  --mood-治愈-bg: color-mix(in srgb, #3bb5ba 14%, #222923);
-  --mood-治愈-border: color-mix(in srgb, #3bb5ba 34%, #2b332d);
-  --mood-治愈-text: #8ce2e6;
+  /* 深色心情配色同样由内联 --zz-mood-dark-* 变量经 .zz-mood-themed 注入 */
 
   --st-在读-bg: rgba(139, 198, 129, 0.16);
   --st-在读-text: #8bc681;
@@ -214,6 +174,22 @@
   height: 100%;
   overflow: hidden;
   padding: 0 !important;
+}
+
+/* 心情配色主题映射：元素内联 --zz-mood-light-* / --zz-mood-dark-*（均为校验过的 hex），
+   由 .zz-mood-themed 在浅色 / 深色主题（Obsidian .theme-dark）下选择对应变量。 */
+.zz-mood-themed {
+  --mc-dot: var(--zz-mood-light-dot, var(--zz-accent, currentColor));
+  --mc-bg: var(--zz-mood-light-bg, var(--zz-surface, var(--zz-form-surface, transparent)));
+  --mc-border: var(--zz-mood-light-border, var(--zz-border-soft, transparent));
+  --mc-text: var(--zz-mood-light-text, var(--zz-text, var(--zz-form-text, inherit)));
+}
+
+.theme-dark .zz-mood-themed {
+  --mc-dot: var(--zz-mood-dark-dot, var(--zz-accent, currentColor));
+  --mc-bg: var(--zz-mood-dark-bg, var(--zz-surface, var(--zz-form-surface, transparent)));
+  --mc-border: var(--zz-mood-dark-border, var(--zz-border-soft, transparent));
+  --mc-text: var(--zz-mood-dark-text, var(--zz-text, var(--zz-form-text, inherit)));
 }
 
 .zhaizhai-view *,
@@ -1364,6 +1340,11 @@
   transition: border-color 130ms ease, background 130ms ease;
 }
 
+.zz-excerpt-card.zz-mood-themed {
+  background: var(--mc-bg);
+  border-color: var(--mc-border);
+}
+
 .zz-excerpt-card:hover {
   border-color: var(--zz-border);
 }
@@ -1377,31 +1358,6 @@
   border-color: var(--zz-accent);
   box-shadow: 0 0 0 2px var(--zz-accent-soft);
   cursor: default;
-}
-
-.zz-mood-冷静 {
-  background: var(--mood-冷静-bg);
-  border-color: var(--mood-冷静-border);
-}
-
-.zz-mood-警醒 {
-  background: var(--mood-警醒-bg);
-  border-color: var(--mood-警醒-border);
-}
-
-.zz-mood-成长 {
-  background: var(--mood-成长-bg);
-  border-color: var(--mood-成长-border);
-}
-
-.zz-mood-认知 {
-  background: var(--mood-认知-bg);
-  border-color: var(--mood-认知-border);
-}
-
-.zz-mood-治愈 {
-  background: var(--mood-治愈-bg);
-  border-color: var(--mood-治愈-border);
 }
 
 .zz-excerpt-top {
@@ -1786,29 +1742,9 @@
   padding: 16px 18px;
 }
 
-.zz-excerpt-hero-card.zz-mood-冷静 {
-  background: var(--mood-冷静-bg);
-  border-color: var(--mood-冷静-border);
-}
-
-.zz-excerpt-hero-card.zz-mood-警醒 {
-  background: var(--mood-警醒-bg);
-  border-color: var(--mood-警醒-border);
-}
-
-.zz-excerpt-hero-card.zz-mood-成长 {
-  background: var(--mood-成长-bg);
-  border-color: var(--mood-成长-border);
-}
-
-.zz-excerpt-hero-card.zz-mood-认知 {
-  background: var(--mood-认知-bg);
-  border-color: var(--mood-认知-border);
-}
-
-.zz-excerpt-hero-card.zz-mood-治愈 {
-  background: var(--mood-治愈-bg);
-  border-color: var(--mood-治愈-border);
+.zz-excerpt-hero-card.zz-mood-themed {
+  background: var(--mc-bg);
+  border-color: var(--mc-border);
 }
 
 .zz-hero-quote {
@@ -3196,6 +3132,207 @@
   outline: none;
 }
 
+/* 设置页：心情与配色管理 */
+.zhaizhai-settings .setting-item.zz-mood-settings-item {
+  border-bottom: 0;
+  padding-bottom: 8px;
+}
+
+.zz-mood-settings {
+  border-bottom: 1px solid var(--zz-border-soft);
+  padding: 0 0 14px;
+}
+
+.zz-mood-settings-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.zz-mood-settings-row {
+  background: var(--background-primary);
+  border: 1px solid var(--zz-border-soft);
+  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+}
+
+.zz-mood-settings-main {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.zz-mood-settings-preview {
+  align-items: center;
+  background: var(--mc-bg, var(--zz-form-surface));
+  border: 1px solid var(--mc-border, var(--zz-border-soft));
+  border-radius: 999px;
+  color: var(--mc-text, var(--zz-form-text));
+  display: inline-flex;
+  flex: 0 0 auto;
+  font-size: 12.5px;
+  font-weight: 650;
+  gap: 6px;
+  min-width: 72px;
+  padding: 5px 11px;
+}
+
+.zhaizhai-settings .zz-mood-settings-name {
+  flex: 1 1 140px;
+  max-width: 240px;
+  min-width: 120px;
+}
+
+.zhaizhai-settings .zz-mood-settings-name.is-invalid {
+  border-color: var(--zz-danger);
+  box-shadow: 0 0 0 2px var(--zz-danger-soft);
+}
+
+.zz-mood-settings-color {
+  align-items: center;
+  background: var(--background-secondary);
+  border: 1px solid var(--zz-border-soft);
+  border-radius: 8px;
+  display: inline-flex;
+  gap: 7px;
+  padding: 3px 8px 3px 4px;
+}
+
+.zhaizhai-settings .zz-mood-settings-color-input {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  box-shadow: none;
+  cursor: pointer;
+  height: 26px;
+  min-height: 0;
+  padding: 0;
+  width: 34px;
+}
+
+.zz-mood-settings-color-input::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+
+.zz-mood-settings-color-input::-webkit-color-swatch {
+  border: 0;
+  border-radius: 5px;
+}
+
+.zz-mood-settings-color-input.is-invalid {
+  box-shadow: 0 0 0 2px var(--zz-danger);
+}
+
+.zz-mood-settings-hex {
+  color: var(--zz-form-muted);
+  font-family: var(--font-monospace, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  font-size: 11.5px;
+  letter-spacing: 0.01em;
+}
+
+.zz-mood-settings-btn,
+.zz-mood-settings-delete {
+  appearance: none;
+  background: var(--background-secondary);
+  border: 1px solid var(--zz-border-soft);
+  border-radius: 7px;
+  box-shadow: none;
+  color: var(--zz-form-text);
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  min-height: 30px;
+  padding: 4px 10px;
+}
+
+.zz-mood-settings-delete {
+  color: var(--zz-danger);
+  margin-left: auto;
+}
+
+.zz-mood-settings-delete:hover:not(:disabled) {
+  background: var(--zz-danger-soft);
+  border-color: var(--zz-danger-border);
+}
+
+.zz-mood-settings-delete:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.zz-mood-settings-btn:hover {
+  border-color: var(--zz-accent);
+  color: var(--zz-accent);
+}
+
+.zz-mood-settings-swatches {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.zz-mood-swatch {
+  appearance: none;
+  background: var(--zz-swatch-color, #c8dcc4);
+  border: 2px solid transparent;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--zz-form-text) 14%, transparent);
+  cursor: pointer;
+  height: 18px;
+  min-height: 0;
+  padding: 0;
+  transition: transform 100ms ease, border-color 100ms ease;
+  width: 18px;
+}
+
+.zz-mood-swatch:hover {
+  transform: scale(1.12);
+}
+
+.zz-mood-swatch.is-active {
+  border-color: var(--zz-form-text);
+  box-shadow: 0 0 0 2px var(--background-primary);
+}
+
+.zz-mood-settings-error,
+.zz-mood-settings-general-error {
+  color: var(--zz-danger);
+  display: none;
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.zz-mood-settings-error.is-visible,
+.zz-mood-settings-general-error.is-visible {
+  display: block;
+}
+
+.zz-mood-settings-general-error {
+  margin-top: 8px;
+}
+
+.zz-mood-settings-actions {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.zz-mood-settings-tip {
+  color: var(--zz-form-muted);
+  font-size: 11.5px;
+  line-height: 16px;
+  margin-left: auto;
+}
+
 @media (max-width: 520px) {
   .zhaizhai-modal {
     width: calc(100vw - 20px);
@@ -3211,6 +3348,16 @@
   .zhaizhai-settings :is(input[type="text"], input[type="password"], select) {
     max-width: none;
     width: 100%;
+  }
+
+  .zhaizhai-settings .zz-mood-settings-name {
+    flex-basis: 100%;
+    max-width: none;
+  }
+
+  .zz-mood-settings-tip {
+    flex-basis: 100%;
+    margin-left: 0;
   }
 }
 
@@ -3378,46 +3525,9 @@
   opacity: 0.62;
 }
 
-.zz-workspace .zz-mood-card[data-mood-tone="冷静"] {
-  --mc-dot: var(--mood-冷静-dot);
-  --mc-text: var(--mood-冷静-text);
-  background: var(--mood-冷静-bg);
-  border-color: var(--mood-冷静-border);
-}
-
-.zz-workspace .zz-mood-card[data-mood-tone="警醒"] {
-  --mc-dot: var(--mood-警醒-dot);
-  --mc-text: var(--mood-警醒-text);
-  background: var(--mood-警醒-bg);
-  border-color: var(--mood-警醒-border);
-}
-
-.zz-workspace .zz-mood-card[data-mood-tone="成长"] {
-  --mc-dot: var(--mood-成长-dot);
-  --mc-text: var(--mood-成长-text);
-  background: var(--mood-成长-bg);
-  border-color: var(--mood-成长-border);
-}
-
-.zz-workspace .zz-mood-card[data-mood-tone="认知"] {
-  --mc-dot: var(--mood-认知-dot);
-  --mc-text: var(--mood-认知-text);
-  background: var(--mood-认知-bg);
-  border-color: var(--mood-认知-border);
-}
-
-.zz-workspace .zz-mood-card[data-mood-tone="治愈"] {
-  --mc-dot: var(--mood-治愈-dot);
-  --mc-text: var(--mood-治愈-text);
-  background: var(--mood-治愈-bg);
-  border-color: var(--mood-治愈-border);
-}
-
-.zz-workspace .zz-mood-card[data-mood-tone="default"] {
-  --mc-dot: var(--zz-accent);
-  --mc-text: var(--zz-accent);
-  background: var(--zz-surface);
-  border-color: var(--zz-border-soft);
+.zz-workspace .zz-mood-card.zz-mood-themed {
+  background: var(--mc-bg);
+  border-color: var(--mc-border);
 }
 
 .zz-workspace .zz-mood-card:hover {
@@ -3734,6 +3844,10 @@
   gap: 7px;
 }
 
+.zz-explore-active-title.zz-mood-title {
+  color: var(--mc-text, var(--zz-accent));
+}
+
 .zz-explore-active-title svg {
   height: 14px;
   width: 14px;
@@ -3852,34 +3966,10 @@
   font-weight: 680;
 }
 
-.zz-workspace .zz-rail-chip[data-mood-tone="冷静"].is-active {
-  background: var(--mood-冷静-bg);
-  border-color: var(--mood-冷静-dot);
-  color: var(--mood-冷静-text);
-}
-
-.zz-workspace .zz-rail-chip[data-mood-tone="警醒"].is-active {
-  background: var(--mood-警醒-bg);
-  border-color: var(--mood-警醒-dot);
-  color: var(--mood-警醒-text);
-}
-
-.zz-workspace .zz-rail-chip[data-mood-tone="成长"].is-active {
-  background: var(--mood-成长-bg);
-  border-color: var(--mood-成长-dot);
-  color: var(--mood-成长-text);
-}
-
-.zz-workspace .zz-rail-chip[data-mood-tone="认知"].is-active {
-  background: var(--mood-认知-bg);
-  border-color: var(--mood-认知-dot);
-  color: var(--mood-认知-text);
-}
-
-.zz-workspace .zz-rail-chip[data-mood-tone="治愈"].is-active {
-  background: var(--mood-治愈-bg);
-  border-color: var(--mood-治愈-dot);
-  color: var(--mood-治愈-text);
+.zz-workspace .zz-rail-chip.zz-mood-themed.is-active {
+  background: var(--mc-bg);
+  border-color: var(--mc-dot);
+  color: var(--mc-text);
 }
 
 .zz-rail-chip-count {
@@ -4757,6 +4847,15 @@
   flex-shrink: 0;
   height: 8px;
   width: 8px;
+}
+
+/* 心情配置色点 / 堆叠条 / 横向条（内联 --zz-mood-light-dot / --zz-mood-dark-dot） */
+.zz-workspace .zz-mood-color-fill {
+  background: var(--zz-mood-light-dot, var(--mood-custom-dot));
+}
+
+.theme-dark .zz-workspace .zz-mood-color-fill {
+  background: var(--zz-mood-dark-dot, var(--mood-custom-dot));
 }
 
 .zz-legend-nums {
