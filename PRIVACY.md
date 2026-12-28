@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-28
 
-ZhaiZhai Glean ("the plugin") is a local-first Obsidian plugin. It does not operate a server, create accounts, or collect telemetry, analytics, or usage data. This policy explains what the plugin stores, when it accesses local files or the network, and what control you have.
+ZhaiZhai Glean ("the plugin") is a local-first Obsidian plugin. It does not operate a server, create accounts, or collect telemetry, analytics, or usage data. This policy explains what the plugin stores, when it accesses local files or the network, and what control you have. The plugin is desktop-only (macOS, Windows, and Linux) and is not available on mobile (iOS and Android); Apple Books import remains macOS desktop only.
 
 ## Data storage
 
@@ -47,6 +47,7 @@ ZhaiZhai Glean ("the plugin") is a local-first Obsidian plugin. It does not oper
 ## 中文要点
 
 - 默认纯本地：数据保存在 Vault 的 Markdown 笔记与插件目录（`data.json`、`import-state.json`），不收集遥测、统计或账户信息。
+- 本插件为桌面端插件（macOS / Windows / Linux），不支持移动端（iOS / Android）；Apple Books 仍为 macOS 桌面专属。
 - AI 教练默认关闭；启用并确认后，AI 点评 / 推荐类比会把摘抄原文、思考卡内容与书名发送到用户配置的 API 地址；API 地址、API Key 与模型明文保存在本地 `data.json`，未加密；测试连接不发送摘抄内容。
 - 本地导入只读：Kindle 读取用户选择的 `My Clippings.txt`；Apple Books 仅 macOS 桌面端，只读本地数据库且仅导入 EPUB 划线/笔记（跳过 PDF 高亮、书签、阅读位置、已删除标注）；自动读取的临时副本会删除，`/tmp/zhaizhai-apple-books` 手动副本由用户自行清理；TauriView 只读本地书库 JSON，书签不导入。
 - 书籍 frontmatter 的 `cover` URL 会由 Obsidian 加载远程图片。

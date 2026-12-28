@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-拾墨（ZhaiZhai Glean）是一个本地优先的 Obsidian 读书插件：把书与摘抄保存为 Markdown，用费曼式思考卡整理想法，并统计阅读与思考进展。AI 教练为可选项，默认关闭。
+拾墨（ZhaiZhai Glean）是一个本地优先的 Obsidian 读书插件：把书与摘抄保存为 Markdown，用费曼式思考卡整理想法，并统计阅读与思考进展。AI 教练为可选项，默认关闭。本插件为桌面端插件（macOS / Windows / Linux），不支持移动端（iOS / Android）。
 
 ## 界面截图
 

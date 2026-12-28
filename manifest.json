@@ -6,5 +6,5 @@
   "description": "Capture books and excerpts as local Markdown, build Feynman thinking cards, and review reading stats with optional AI coaching.",
   "author": "phoenine",
   "authorUrl": "https://github.com/phoenine",
-  "isDesktopOnly": false
+  "isDesktopOnly": true
 }

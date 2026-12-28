@@ -2,7 +2,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-ZhaiZhai Glean is a local-first Obsidian plugin for capturing books and highlights as Markdown, turning highlights into Feynman-style thinking cards, and reviewing reading stats. The AI coach is optional and off by default.
+ZhaiZhai Glean is a local-first Obsidian plugin for capturing books and highlights as Markdown, turning highlights into Feynman-style thinking cards, and reviewing reading stats. The AI coach is optional and off by default. This is a desktop-only plugin (macOS, Windows, and Linux); mobile (iOS and Android) is not supported.
 
 ## Screenshots
 
