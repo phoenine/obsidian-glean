@@ -1,8 +1,8 @@
 {
   "name": "zhaizhai",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "type": "module",
-  "description": "拾墨 Glean — Obsidian 读书摘抄插件：录入最近阅读的书籍与摘抄卡片，保存到 KnowledgeOS 格式的 Books/ 与 Excerpts/。",
+  "description": "ZhaiZhai Glean is a local-first Obsidian plugin for books and excerpts, Feynman thinking cards, reading stats, and optional AI coaching.",
   "main": "main.js",
   "scripts": {
     "build": "tsc -noEmit -skipLibCheck && node esbuild.config.mjs production",
@@ -16,11 +16,22 @@
     "obsidian",
     "plugin",
     "books",
+    "excerpts",
     "reading",
-    "notes"
+    "notes",
+    "feynman",
+    "ai"
   ],
   "author": "phoenine",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/phoenine/obsidian-glean.git"
+  },
+  "homepage": "https://github.com/phoenine/obsidian-glean#readme",
+  "bugs": {
+    "url": "https://github.com/phoenine/obsidian-glean/issues"
+  },
   "devDependencies": {
     "@types/node": "^22.10.2",
     "builtin-modules": "^3.3.0",

@@ -1,86 +1,65 @@
-# 拾墨 Glean
+# ZhaiZhai Glean
 
-> Obsidian 读书摘抄插件：在中间主工作区完成最近阅读书籍与摘抄卡片的录入、整理、统计与本地高亮导入，保存为 KnowledgeOS 兼容格式。
->
-> 技术插件 ID 沿用 `zhaizhai`，保障既有 KnowledgeOS 安装与数据零迁移兼容。
+English | [简体中文](README.zh-CN.md)
 
-拾墨把「最近在读的书」和「书中摘抄」落成与 KnowledgeOS Vault 兼容的笔记：
+ZhaiZhai Glean is a local-first Obsidian plugin for capturing books and highlights as Markdown, turning highlights into Feynman-style thinking cards, and reviewing reading stats. The AI coach is optional and off by default.
 
-```text
-Books/书名.md                  ← 书籍笔记（frontmatter + 内置 zhaizhai-book 卡片墙，可选旧版 Dataview 兼容块）
-Excerpts/摘抄_时间戳.md         ← 摘抄卡片（frontmatter；思考卡片填写并保存后按需写入）
-```
-
-界面为绿系平整卡片，支持 Obsidian 浅色/深色主题与宽屏 / 分屏 / 窄屏响应式，不依赖第三方 UI 库。
-
-## 界面截图
+## Screenshots
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/images/01-书架页.png" alt="书架页"><br><sub>书架 · 宽屏三列卡片</sub></td>
-    <td width="50%"><img src="docs/images/02-书籍详情.png" alt="书籍详情"><br><sub>书籍详情 · 属性与摘抄列表</sub></td>
+    <td width="50%"><img src="docs/images/01-书架页.png" alt="Bookshelf"><br><sub>Bookshelf: three-column book cards</sub></td>
+    <td width="50%"><img src="docs/images/02-书籍详情.png" alt="Book details"><br><sub>Book details: metadata and excerpt list</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/images/03-全部摘抄双栏.png" alt="全部摘抄"><br><sub>全部摘抄 · Master-Detail 双栏精读</sub></td>
-    <td><img src="docs/images/04-摘抄详情.png" alt="摘抄详情"><br><sub>摘抄详情 · 费曼思考卡片与 AI 教练</sub></td>
+    <td><img src="docs/images/03-全部摘抄双栏.png" alt="All excerpts"><br><sub>All excerpts: master-detail reading view</sub></td>
+    <td><img src="docs/images/04-摘抄详情.png" alt="Excerpt details"><br><sub>Excerpt details: Feynman thinking card and AI coach</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/images/05-统计页.png" alt="读书统计"><br><sub>读书统计 · 每周趋势 / 热力图 / 分布</sub></td>
-    <td><img src="docs/images/06-高亮导入.png" alt="高亮导入"><br><sub>高亮导入 · Kindle / Apple Books 本地文件</sub></td>
+    <td><img src="docs/images/05-统计页.png" alt="Reading stats"><br><sub>Reading stats: weekly trend, heatmap, and distributions</sub></td>
+    <td><img src="docs/images/06-高亮导入.png" alt="Highlight import"><br><sub>Highlight import: local file sources</sub></td>
   </tr>
 </table>
 
-## 功能概览
+## Features
 
-- **站内工作台**：中间主工作区单标签页，顶部导航 `书架` / `全部摘抄` / `心情与标签` / `统计` + `导入`、`新建书籍`、`新建摘抄` 与设置图标；空库首屏显示欢迎起步卡（存储位置、导入高亮、新建第一本书），已有书籍或摘抄时自动切回正常书架；所有浏览、编辑都在工作台内完成，不跳转原笔记。
-- **书架与书籍详情**：阅读统计、搜索筛选；宽屏三列书籍卡片（作者、分类、年份、0.5 步进星级、摘抄数）；书籍详情展示完整属性与书内摘抄（支持搜索与就地编辑）。
-- **摘抄与详情**：列表卡支持就地编辑与删除；详情页展示摘抄信息卡与费曼式六步思考卡片（主题、初理解、讲给孩子、知识缺口、类比、最终解释）+ AI 教练点评（亮点 / 可再深挖 / 可以想想 / 星级）。编辑摘抄时可修改原文、感悟、章节、页码、心情、标签。
-- **心情与标签**：按既有 `mood` / `tags` / `book_key` 跨书聚合浏览，支持心情分布、标签搜索排序、标签交集筛选与就地编辑/删除；五种默认心情采用静蓝 / 珊瑚红 / 暖琥珀 / 鸢尾紫 / 湖水青（浅色与深色主题均达 WCAG AA），设置页可增删改心情名称与配色（保存在插件 `data.json`，不写入摘抄笔记），自定义心情与旧数据遗留心情同样自动适配浅色 / 深色主题。书籍笔记内嵌的 `zhaizhai-book` 卡片墙直接复用同一套配色，无需 Dataview 或外部 CSS 片段即可按当前面板宽度自适应 4/3/2/1 列瀑布流；原文保持主墨色，感悟/批注以同色系批注块区分；点击卡片（或键盘 `Enter` / `Space`）在 Obsidian 打开该摘抄对应的原文笔记，悬停右上角图标「在拾墨工作台查看」进入工作台摘抄详情，工具栏「在拾墨打开本书」进入工作台本书页；旧 `dataviewjs` 卡片墙继续由运行时注入样式动态跟随浅 / 深色心情配色，旧笔记无需改写模板。
-- **读书统计**：零额外录入，纯前端派生；包含总摘抄数、藏书状态、活跃天数、思考卡完成率、每周摘抄趋势、活跃热力图、书目状态/年份/分类分布、心情分布、教练点评与高频标签摘要。
-- **本地高亮导入**：支持 **Kindle `My Clippings.txt`**、**Apple Books（仅 EPUB）** 与 **TauriView 本机 JSON 书库**；站内 5 步向导（选择来源 → 读取与校验 → 书目匹配 → 数据预览 → 导入结果）。Apple Books 仅只读复制/解析本地数据库，不写原库。导入遵循零 Schema、默认只增不改、不覆盖本地编辑、已删除不复活（`import-state.json` 账本保存在插件目录）；跨源同书合并需在预览中逐条确认，默认保留现有原文并只追加批注，扩展/替换原文必须显式确认；可选用来源标记安全追加到既有书籍 `source` 列表（不覆盖旧来源，可在书目匹配取消）；WeRead / Readwise / Apple PDF 等暂缓支持。
-- **设置页**：目录（界面语言：跟随 Obsidian / 简体中文 / English，切换后立即生效且不改动已保存内容；书籍目录 / 摘抄目录）、摘抄与书籍（默认状态 / 心情选项）、AI 教练（AI 服务商 / API 地址 / API Key / 模型）、高级与兼容（新建书籍附带摘抄卡片墙 / 书名自动加书名号《》，默认折叠）。
-- **其他**：新建/编辑书籍、AI 教练（OpenAI 兼容 / Ollama / LM Studio）。
+- **Workspace**: one tab in the main Obsidian area with `Bookshelf`, `All excerpts`, `Moods & tags`, and `Stats`, plus `Import`, `New book`, `New excerpt`, and settings. An empty vault shows a welcome start card (storage folders, import highlights, add your first book) and switches to the normal bookshelf once books or excerpts exist.
+- **Bookshelf and book details**: reading stats, search and filters, book cards with author, category, year, 0.5-step rating, and excerpt count; detail view with full metadata and per-book excerpts.
+- **Excerpts and Feynman thinking cards**: inline edit and delete from excerpt lists; the detail view holds the excerpt metadata, the six-step thinking card (topic, initial understanding, explain to a kid, knowledge gap, analogy, final explanation), and the optional AI coach review (highlights, things to dig into, questions to ponder, and a star rating).
+- **Moods and tags**: aggregate across books by `mood`, `tags`, and `book_key`, with mood distribution, tag search/sort, tag intersection filters, and inline edit/delete. Mood names and colors are configurable in settings; the built-in card wall reuses the same palettes in light and dark themes.
+- **Reading stats**: derived from existing notes without extra entry, including totals, book status, active days, thinking-card completion, weekly trend, activity heatmap, book status/year/category distributions, mood distribution, coach reviews, and top tags.
+- **Highlight import**: a five-step wizard for Kindle `My Clippings.txt`, Apple Books (EPUB only, desktop macOS), and a local TauriView JSON library. Import is append-only by default, never overwrites local edits, and keeps a local `import-state.json` ledger so deleted excerpts do not come back. Cross-source duplicate books require per-item confirmation during preview.
+- **Built-in card wall**: book notes embed a `zhaizhai-book` block that renders a responsive excerpt wall without Dataview or CSS snippets. Legacy `dataviewjs` card walls remain supported; run `Glean: convert legacy card walls` from the command palette to preview and convert them to `zhaizhai-book` (nothing is written before you confirm).
+- **Bilingual interface**: switch between Follow Obsidian, 简体中文, and English in settings; changes apply immediately and never modify saved books or excerpts.
 
-## 安装（开发安装）
+## Installation
 
-已发布版本可从 [Releases](https://github.com/phoenine/obsidian-glean/releases) 获取。本地开发安装：
+### Obsidian community plugins (after release)
+
+Open Obsidian Settings → Community plugins → Browse, search for **ZhaiZhai Glean**, then Install and Enable.
+
+### Manual installation (Release files)
+
+Download `main.js`, `manifest.json`, and `styles.css` from [Releases](https://github.com/phoenine/obsidian-glean/releases), place them in `<vault>/.obsidian/plugins/zhaizhai/`, restart or reload Obsidian, and enable the plugin under Community plugins.
+
+### Development installation
 
 ```bash
 npm install
 npm run build
-npm run install:dev            # 复制到 KnowledgeOS/.obsidian/plugins/zhaizhai
-npm run install:dev -- --dry-run   # 先预览目标路径
+ZHAIZHAI_VAULT=/path/to/your/vault npm run install:dev
 ```
 
-`install:dev` 会复制 `main.js`、`manifest.json`、`styles.css` 到
-`$ZHAIZHAI_VAULT/.obsidian/plugins/zhaizhai`（默认 `/Users/phoenine/Documents/KnowledgeOS`，可用环境变量覆盖）。插件需在 Obsidian「第三方插件」中开启；若已启用，需先关闭，或设置 `ZHAIZHAI_ALLOW_ENABLED_INSTALL=1` 强制覆盖。
+`install:dev` builds and copies `main.js`, `manifest.json`, and `styles.css` to `$ZHAIZHAI_VAULT/.obsidian/plugins/zhaizhai/`. Preview the target with `npm run install:dev -- --dry-run`. If the plugin is already enabled in `community-plugins.json`, disable it in Obsidian first or set `ZHAIZHAI_ALLOW_ENABLED_INSTALL=1` to overwrite it.
 
-## 数据格式（与 KnowledgeOS 兼容）
+## Data format
 
-书籍笔记 `Books/书名.md`（默认文件名不带书名号，可在设置「高级与兼容」开启《》包裹；已有 `《书名》.md` 继续兼容读取）：
+All content is plain Markdown with YAML frontmatter inside your vault; the vault is the source of truth and no cloud service is required.
 
-```yaml
----
-start: 2026/05/22
-book_key: 4335E925D48105661359D154929DF80F
-cover:
-name: 认知觉醒
-author:
-  - 周岭
-description:
-score: 4.8
-category:
-source:
-  - Kindle
-status: 在读
----
-```
+- `Books/<title>.md` — default book folder (new book filenames can optionally be wrapped in `《》`). New book notes include a `## 读书卡片` section with the built-in `zhaizhai-book` card wall by default.
+- `Excerpts/摘抄_YYYY-MM-DD-HH-mm-ss.md` — default excerpt folder and filename prefix (`摘抄_`). Same-second files get a `-1` suffix.
 
-新建书籍正文默认写入 `## 读书卡片` + 极简 `zhaizhai-book` 卡片块（仅 3 行，由拾墨自身渲染，不依赖 Dataview）；在「高级与兼容 → 新建书籍附带摘抄卡片墙」可切换为不写入或旧版 Dataview 兼容块。该设置仅影响新建书籍，已有笔记（含旧 `dataviewjs` 卡片墙）不会被自动改写。
-
-旧书笔记如仍使用 `dataviewjs` 摘抄卡片墙，可在命令面板执行「拾墨：转换旧版卡片墙」：先预览将转换的书籍列表并确认，再把旧卡片墙代码块替换为 `zhaizhai-book` 块，frontmatter、标题与其他正文保持不变（未确认前不写入任何文件）。
-
-摘抄卡片 `Excerpts/摘抄_YYYY-MM-DD-HH-mm-ss.md`（同秒自动追加 `-1` 后缀；旧 `读书卡片/文章摘要_*.md` 仍可正常读取，已有笔记不会改名或改写）：
+Minimal excerpt frontmatter (stored values such as status and default moods stay in Chinese for compatibility regardless of interface language):
 
 ```yaml
 ---
@@ -97,43 +76,53 @@ mood: 成长
 ---
 ```
 
-正文在填写思考卡片并保存后写入 `## 思考卡片` + 六个 callout（新建摘抄默认不预写空骨架），教练点评写在文末 `> [!quote] 教练点评`。旧数据中 `status: true/false` 布尔值会归一化为「读完 / 在读」。
+Thinking cards are written to `## 思考卡片` as six callouts after you fill and save them; coach reviews are appended as a `> [!quote] 教练点评` callout. Existing notes are never renamed or rewritten automatically. Legacy notes under `读书卡片/` with `文章摘要_*.md` filenames remain readable (point the excerpts folder setting to that folder if you still use it), and legacy boolean `status` values are normalized to `读完` / `在读` for display.
 
-## 开发
+## Settings overview
+
+- **General**: interface language, books folder, excerpts folder.
+- **Excerpts & Books**: default reading status (`在读` / `读完` / `想读` / `搁置`); mood options with editable names and colors (stored in plugin `data.json`, not in notes).
+- **AI Coach**: off by default; choose OpenAI-compatible, Ollama (local), or LM Studio (local), then set API URL, API Key, and model; includes a connection test. Fields are disabled while AI is off, and enabling a provider requires confirming a privacy notice.
+- **Advanced & Compatibility**: card wall mode for new books (built-in `zhaizhai-book`, no card wall, or legacy Dataview-compatible block); wrap new book filenames in `《》`.
+
+## Privacy and external access
+
+See [PRIVACY.md](PRIVACY.md) for the full policy.
+
+- **Local by default**: no telemetry, analytics, accounts, or bundled cloud service. Notes live in your vault; plugin settings and the import ledger live in `<vault>/.obsidian/plugins/zhaizhai/` (`data.json`, `import-state.json`).
+- **AI coach (optional, off by default)**: after you enable a provider and confirm the notice, actions such as AI Review and Suggest analogies send the excerpt text, thinking card content, and book title to the API URL you configured. The API URL, API Key, and model are stored in plain text in the local plugin `data.json` and are not encrypted; do not keep sensitive keys on shared devices. Nothing is sent while AI is off. Test connection only calls `GET /models` and sends no excerpt content.
+- **Local file access**:
+  - Kindle: reads the `My Clippings.txt` file you select.
+  - Apple Books (desktop macOS only): reads local SQLite databases read-only. Only EPUB highlights and notes are imported; PDF highlights, bookmarks, reading positions, deleted annotations, and non-EPUB items are skipped. Auto read copies to a temporary directory, reads, and deletes the copy; the optional manual copy in `/tmp/zhaizhai-apple-books` is created and cleaned up by you.
+  - TauriView: reads `library.json` and `*.annotations.json` from a local books folder read-only; bookmarks are not imported, PDF books without annotations are ignored, and annotations present in `*.annotations.json` are imported as stored (TauriView import does not filter by book format).
+- **Remote images**: a book frontmatter `cover` URL is loaded by Obsidian as a remote image when the book is displayed.
+- **Your control**: turn AI off at any time and delete any note or plugin data file whenever you want.
+
+## Limitations
+
+- Apple Books import: PDF highlights, bookmarks, reading positions, deleted annotations, non-EPUB formats, DRM-protected content, and books not downloaded from iCloud are not imported; macOS desktop only.
+- TauriView bookmarks are not imported.
+- Readwise and WeRead imports are not supported yet.
+- The bundled screenshots show the earlier interface; refreshed English and Chinese screenshots are planned.
+
+## Development and testing
+
+Requires Node.js 22+ and npm.
 
 ```bash
-npm run typecheck   # tsc 类型检查
-npm run test        # 视图 / 聚合 / 统计 / 摘抄编辑 / 思考卡 / 教练点评 / 设置页 / frontmatter / 导入等逻辑与管线测试
-npm run build       # 生产构建（tsc + esbuild → main.js）
-npm run dev         # esbuild watch 模式
+npm install
+npm run typecheck && npm test && npm run build && npm run release:check
 ```
 
-测试使用 mock Obsidian API（`scripts/mocks/obsidian-mock.ts`），无需启动 Obsidian 即可运行。
+- `npm test` runs the Node-based test suite against an Obsidian API mock and needs no Obsidian instance; the `test` script chains the view, explore, stats, mood colors, settings, welcome, AI privacy, frontmatter, excerpt edit, thinking card, coach review, import, card wall, migration, and i18n suites.
+- `npm run dev` runs esbuild in watch mode.
+- `npm run build` runs typechecking and builds `main.js`.
+- `npm run release:check` validates manifest/package metadata, version consistency across `manifest.json`, `package.json`, `package-lock.json`, and `versions.json`, and the bundled `yaml` license in `main.js`. After building, `npm run release:check -- --zip <file.zip>` also checks the ZIP's `main.js`.
 
-## 发布
+## Contributing, security, and license
 
-GitHub Actions 包含：
-
-- `CI`：在 main 与 PR 上执行版本校验、测试、构建并上传产物 ZIP。
-- `Release`：推送版本 tag 后构建并创建 GitHub Release（附 `main.js`、`manifest.json`、`styles.css` 与安装 ZIP）。
-
-`package.json`、`package-lock.json`、`manifest.json`、`versions.json` 版本需保持一致。本地检查：
-
-```bash
-npm run build
-npm run release:check
-npm test
-```
-
-`release:check` 会校验版本元数据与 `main.js` 中的 yaml 许可声明；打包 ZIP 后可用 `npm run release:check -- --zip zhaizhai-1.0.0.zip` 同时校验 ZIP 内文件。
-
-## 路线图
-
-- [x] 摘抄卡片删除与就地编辑（原文、感悟、章节、页码、心情、标签；思考卡片在详情编辑）
-- [x] 按心情 / 标签聚合浏览
-- [x] 读书统计（零录入自动统计，不记录手工阅读时长）
-- [x] Kindle / Apple Books 本地高亮导入（WeRead 暂缓）
-
-## License
-
-MIT
+- [Contributing](CONTRIBUTING.md)
+- [Security policy](SECURITY.md)
+- [Privacy policy](PRIVACY.md)
+- [Changelog](CHANGELOG.md)
+- License: [MIT](LICENSE)

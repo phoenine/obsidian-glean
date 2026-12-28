@@ -1,10 +1,10 @@
 {
   "id": "zhaizhai",
-  "name": "拾墨 Glean",
-  "version": "1.1.0",
+  "name": "ZhaiZhai Glean",
+  "version": "1.2.0",
   "minAppVersion": "1.7.0",
-  "description": "读书摘抄插件：录入最近阅读的书籍与摘抄卡片，以 KnowledgeOS 格式保存到 Books/ 与 读书卡片/。",
+  "description": "Capture books and excerpts as local Markdown, build Feynman thinking cards, and review reading stats with optional AI coaching.",
   "author": "phoenine",
-  "authorUrl": "",
+  "authorUrl": "https://github.com/phoenine",
   "isDesktopOnly": false
 }

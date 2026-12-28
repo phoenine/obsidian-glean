@@ -70,5 +70,5 @@ jobs:
               manifest.json \
               styles.css \
               --generate-notes \
-              --title "拾墨 Glean ${RELEASE_TAG}"
+              --title "ZhaiZhai Glean ${RELEASE_TAG}"
           fi
