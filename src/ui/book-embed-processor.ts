@@ -515,7 +515,11 @@ export class BookEmbedRenderChild extends MarkdownRenderChild {
     if (insightText) {
       const insightWrap = inner.createDiv({ cls: "zz-be-insight" });
       const insightBody = insightWrap.createDiv({ cls: "zz-be-insight-body" });
-      renderInsightCompact(insightBody, insightText, { cls: "zz-be-insight-line" });
+      renderInsightCompact(insightBody, insightText, {
+        cls: "zz-be-insight-line",
+        prefix: "✦",
+        prefixClass: "zz-be-insight-mark"
+      });
     }
 
     const footer = inner.createDiv({ cls: "zz-be-card-footer" });

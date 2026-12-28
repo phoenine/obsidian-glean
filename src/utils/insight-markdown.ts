@@ -69,7 +69,7 @@ function appendInline(parent: HTMLElement, text: string): void {
 export function renderInsightCompact(
   parent: HTMLElement,
   source: string,
-  options: { prefix?: string; cls?: string } = {}
+  options: { prefix?: string; prefixClass?: string; cls?: string } = {}
 ): HTMLElement {
   const wrapper = parent.createDiv({ cls: options.cls ?? "zz-insight-line zz-insight-clamp" });
   const lines = source
@@ -80,7 +80,7 @@ export function renderInsightCompact(
   if (lines.length === 0) return wrapper;
 
   if (options.prefix) {
-    wrapper.createSpan({ text: options.prefix, cls: "zz-insight-prefix" });
+    wrapper.createSpan({ text: options.prefix, cls: options.prefixClass ?? "zz-insight-prefix" });
   }
   lines.forEach((rawLine, index) => {
     if (index > 0) wrapper.createEl("br");

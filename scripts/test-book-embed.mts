@@ -892,13 +892,13 @@ console.log("样式作用域与源码静态检查");
       && !embedCss.includes("!important")
   );
   check(
-    "新增 CSS 外层去框化与浅/深色暖纸色卡片 token",
+    "v6 CSS 外层去框化与浅/深色暖纸色卡片 token（圆角 18px、舒展内边距）",
     embedCss.includes("--zz-be-card-bg: #fffdf9;")
       && embedCss.includes("--zz-be-card-bg-end: #fcf6ea;")
       && embedCss.includes("--zz-be-card-bg: #282622;")
       && embedCss.includes("--zz-be-card-bg-end: #211f1b;")
-      && embedCss.includes("border-radius: 16px;")
-      && !embedCss.includes("border-radius: 18px;")
+      && embedCss.includes("border-radius: 18px;")
+      && !embedCss.includes("border-radius: 16px;")
       && embedCss.includes("linear-gradient(155deg, var(--zz-be-c-bg) 0%, var(--zz-be-c-bg-end) 100%)")
       && embedCss.includes("background: transparent;")
       && embedCss.includes("border: 0;")
@@ -911,42 +911,68 @@ console.log("样式作用域与源码静态检查");
       && embedCss.includes("top: 13px;")
       && embedCss.includes(".zz-be-card-top:has(.zz-be-tags:empty)")
       && embedCss.includes(".zz-be-card-inner > .zz-be-excerpt:first-child")
-      && /\.zz-book-embed \.zz-be-card-inner\s*\{[^}]*gap:\s*9px;[^}]*padding:\s*13px 14px 12px;/s.test(embedCss)
-      && /\.zz-book-embed \.zz-be-card:not\(\.zz-mood-themed\) \.zz-be-card-inner\s*\{[^}]*padding-top:\s*15px;/s.test(embedCss)
+      && /\.zz-book-embed \.zz-be-card-inner\s*\{[^}]*gap:\s*10px;[^}]*padding:\s*14px 15px 13px;/s.test(embedCss)
+      && /\.zz-book-embed \.zz-be-card:not\(\.zz-mood-themed\) \.zz-be-card-inner\s*\{[^}]*padding-top:\s*16px;/s.test(embedCss)
   );
   check(
-    "新增 CSS 定义 v4 批注色 token（浅/深色）并与心情卡同色系派生",
+    "v6 CSS 定义固定中性墨黑原文与珊瑚/陶土批注 token（浅/深色精确值）",
     [
-      "--zz-be-insight-bg: rgba(62, 127, 52, 0.072);",
-      "--zz-be-insight-bar: rgba(62, 127, 52, 0.54);",
-      "--zz-be-insight-text: #2c5727;",
-      "--zz-be-insight-strong: #1e401a;",
-      "--zz-be-insight-mark: #3e7f34;",
-      "--zz-be-insight-code-bg: rgba(62, 127, 52, 0.11);",
-      "--zz-be-insight-code-text: #224b1d;",
-      "--zz-be-insight-bg: rgba(139, 198, 129, 0.095);",
-      "--zz-be-insight-bar: rgba(139, 198, 129, 0.55);",
-      "--zz-be-insight-text: #badcb3;",
-      "--zz-be-insight-strong: #d8f2d2;",
-      "--zz-be-insight-mark: #8bc681;",
-      "--zz-be-insight-code-bg: rgba(139, 198, 129, 0.15);",
-      "--zz-be-insight-code-text: #cde8c7;",
-      "--zz-be-insight-bg: color-mix(in srgb, var(--zz-be-c-accent) 8.5%, transparent);",
-      "--zz-be-insight-bar: color-mix(in srgb, var(--zz-be-c-accent) 56%, transparent);",
-      "--zz-be-insight-code-bg: color-mix(in srgb, var(--zz-be-c-accent) 13%, transparent);",
-      "--zz-be-insight-bg: color-mix(in srgb, var(--zz-be-c-accent) 12%, transparent);",
-      "--zz-be-insight-bar: color-mix(in srgb, var(--zz-be-c-accent) 60%, transparent);",
-      "--zz-be-insight-code-bg: color-mix(in srgb, var(--zz-be-c-accent) 18%, transparent);"
+      "--zz-be-quote-text: #2f2925;",
+      "--zz-be-insight-text: #cc4f40;",
+      "--zz-be-insight-strong: #a9372a;",
+      "--zz-be-insight-divider: rgba(214, 90, 74, 0.58);",
+      "--zz-be-insight-mark: #cc4f40;",
+      "--zz-be-insight-code-bg: rgba(214, 90, 74, 0.11);",
+      "--zz-be-insight-code-text: #ad392b;",
+      "--zz-be-quote-text: #f4eee8;",
+      "--zz-be-insight-text: #ff9b92;",
+      "--zz-be-insight-strong: #ffbdb6;",
+      "--zz-be-insight-divider: rgba(255, 155, 146, 0.45);",
+      "--zz-be-insight-mark: #ff9b92;",
+      "--zz-be-insight-code-bg: rgba(255, 155, 146, 0.14);",
+      "--zz-be-insight-code-text: #ffc4bd;"
     ].every((token) => embedCss.includes(token))
-      && embedCss.includes("background: var(--zz-be-insight-bg);")
-      && embedCss.includes("border-left: 2.5px solid var(--zz-be-insight-bar);")
-      && embedCss.includes("border-radius: 4px 8px 8px 4px;")
+      && embedCss.includes('data-mood="警醒"')
+      && embedCss.includes('data-mood="认知"')
+      && embedCss.includes('data-mood="alert"')
+      && embedCss.includes('data-mood="cognition"')
+      && embedCss.includes("--zz-be-insight-text: #bd4032;")
+      && embedCss.includes("--zz-be-insight-divider: rgba(189, 64, 50, 0.52);")
+      && embedCss.includes("--zz-be-insight-text: #ffa49b;")
+      && embedCss.includes("--zz-be-insight-divider: rgba(255, 164, 155, 0.48);")
+      && !embedCss.includes("--zz-be-insight-bg")
+      && !embedCss.includes("--zz-be-insight-bar")
+      && !/--zz-be-insight-[\w-]+\s*:\s*color-mix/.test(embedCss)
+      && !embedCss.includes("border-left")
+      && !embedCss.includes("background: var(--zz-be-insight-bg);")
+      && !embedCss.includes("border-radius: 4px 8px 8px 4px;")
       && !embedCss.includes("border-radius: 4px 10px 10px 4px;")
       && embedCss.includes("color: var(--zz-be-insight-text);")
       && embedCss.includes("color: var(--zz-be-insight-strong);")
       && embedCss.includes("color: var(--zz-be-insight-code-text);")
-      && /\.zz-book-embed \.zz-be-insight-mark\s*\{[^}]*display:\s*none;/s.test(embedCss)
-      && /\.zz-book-embed \.zz-be-excerpt\s*\{[^}]*color: var\(--zz-be-c-text\);/s.test(embedCss)
+      && /\.zz-book-embed \.zz-be-insight-body strong\s*\{[^}]*font-weight:\s*700;/s.test(embedCss)
+      && /\.zz-book-embed \.zz-be-insight-body code\s*\{[^}]*background:\s*var\(--zz-be-insight-code-bg\);[^}]*color:\s*var\(--zz-be-insight-code-text\);/s.test(embedCss)
+  );
+  check(
+    "v6 原文固定中性墨黑 --zz-be-quote-text 不继承心情色，15px/600/1.7/0.01em",
+    /\.zz-book-embed \.zz-be-excerpt\s*\{[^}]*color:\s*var\(--zz-be-quote-text\);/s.test(embedCss)
+      && /\.zz-book-embed \.zz-be-excerpt\s*\{[^}]*font-size:\s*15px;/s.test(embedCss)
+      && /\.zz-book-embed \.zz-be-excerpt\s*\{[^}]*font-weight:\s*600;/s.test(embedCss)
+      && /\.zz-book-embed \.zz-be-excerpt\s*\{[^}]*line-height:\s*1\.7;/s.test(embedCss)
+      && /\.zz-book-embed \.zz-be-excerpt\s*\{[^}]*letter-spacing:\s*0\.01em;/s.test(embedCss)
+      && /\.zz-book-embed \.zz-be-excerpt\s*\{[^}]*overflow-wrap:\s*anywhere;/s.test(embedCss)
+      && /\.zz-book-embed \.zz-be-excerpt\s*\{[^}]*word-break:\s*break-word;/s.test(embedCss)
+      && !/\.zz-book-embed \.zz-be-excerpt\s*\{[^}]*var\(--zz-be-c-text\)/s.test(embedCss)
+      && !/zz-mood-themed[^{]*\{[^}]*--zz-be-quote-text/s.test(embedCss)
+  );
+  check(
+    "v6 心情卡保留渐变底/色条/tag token，且不覆盖固定原文墨黑与珊瑚批注 token",
+    embedCss.includes("--zz-be-c-tag-bg: var(--zz-be-light-tag-bg);")
+      && embedCss.includes("--zz-be-c-tag-text: var(--zz-be-light-tag-text);")
+      && embedCss.includes("--zz-be-c-tag-bg: var(--zz-be-dark-tag-bg);")
+      && embedCss.includes("--zz-be-c-tag-text: var(--zz-be-dark-tag-text);")
+      && !/\.zz-book-embed \.zz-be-card\.zz-mood-themed\s*\{[^}]*--zz-be-insight/s.test(embedCss)
+      && !/\.theme-dark \.zz-book-embed \.zz-be-card\.zz-mood-themed\s*\{[^}]*--zz-be-insight/s.test(embedCss)
   );
   check(
     "新增 CSS 覆盖 3px 情绪色条、标签胶囊、感悟安全样式与隐藏按钮",
@@ -960,26 +986,39 @@ console.log("样式作用域与源码静态检查");
       && embedCss.includes("overflow-wrap: anywhere")
   );
   check(
-    "新增 CSS 在批注块上方恢复虚线分割线（.zz-book-embed 作用域、心情卡跟随卡片边框色）",
-    /\.zz-book-embed \.zz-be-insight\s*\{[^}]*position:\s*relative;/s.test(embedCss)
-      && /\.zz-book-embed \.zz-be-insight::before\s*\{[^}]*border-top:\s*1px dashed var\(--zz-be-divider\);/s.test(embedCss)
-      && /\.zz-book-embed \.zz-be-insight::before\s*\{[^}]*left:\s*-2\.5px;/s.test(embedCss)
-      && /\.zz-book-embed \.zz-be-insight::before\s*\{[^}]*position:\s*absolute;/s.test(embedCss)
-      && /\.zz-book-embed \.zz-be-insight::before\s*\{[^}]*right:\s*0;/s.test(embedCss)
-      && /\.zz-book-embed \.zz-be-insight::before\s*\{[^}]*top:\s*-6px;/s.test(embedCss)
-      && /\.zz-book-embed \.zz-be-insight::before\s*\{[^}]*pointer-events:\s*none;/s.test(embedCss)
-      && /\.zz-book-embed \.zz-be-card\.zz-mood-themed \.zz-be-insight::before\s*\{[^}]*border-top-color:\s*var\(--zz-be-c-border\);/s.test(embedCss)
-      && /\.zz-book-embed \.zz-be-insight\s*\{[^}]*margin-top:\s*10px;/s.test(embedCss)
-      && !/\.zz-be-insight::before[^}]*!important/s.test(embedCss)
+    "v6 批注回归珊瑚直排：2px dashed 珊瑚虚线、透明无内框无左色条、移除旧 ::before 伪元素",
+    /\.zz-book-embed \.zz-be-insight\s*\{[^}]*border-top:\s*2px dashed var\(--zz-be-insight-divider\);/s.test(embedCss)
+      && /\.zz-book-embed \.zz-be-insight\s*\{[^}]*background:\s*transparent;/s.test(embedCss)
+      && /\.zz-book-embed \.zz-be-insight\s*\{[^}]*border:\s*0;/s.test(embedCss)
+      && /\.zz-book-embed \.zz-be-insight\s*\{[^}]*border-radius:\s*0;/s.test(embedCss)
+      && /\.zz-book-embed \.zz-be-insight\s*\{[^}]*color:\s*var\(--zz-be-insight-text\);/s.test(embedCss)
+      && /\.zz-book-embed \.zz-be-insight\s*\{[^}]*display:\s*block;/s.test(embedCss)
+      && /\.zz-book-embed \.zz-be-insight\s*\{[^}]*font-size:\s*13px;/s.test(embedCss)
+      && /\.zz-book-embed \.zz-be-insight\s*\{[^}]*font-weight:\s*600;/s.test(embedCss)
+      && /\.zz-book-embed \.zz-be-insight\s*\{[^}]*line-height:\s*1\.62;/s.test(embedCss)
+      && /\.zz-book-embed \.zz-be-insight\s*\{[^}]*margin-top:\s*2px;/s.test(embedCss)
+      && /\.zz-book-embed \.zz-be-insight\s*\{[^}]*padding:\s*9px 0 0;/s.test(embedCss)
+      && /\.zz-book-embed \.zz-be-insight\s*\{[^}]*word-break:\s*break-word;/s.test(embedCss)
+      && !embedCss.includes(".zz-be-insight::before")
+      && !embedCss.includes("border-left")
+      && !embedCss.includes("--zz-be-insight-bg")
+      && !embedCss.includes("--zz-be-insight-bar")
+      && !/\.zz-be-insight[^}]*!important/s.test(embedCss)
   );
   check(
-    "v5 批注块满宽排布（去星标缩进）且遗留星标节点安全兜底隐藏",
+    "v6 批注与原文同宽齐边，珊瑚 ✦ 星标首行内联（非 flex 悬挂缩进、续行左齐）",
     /\.zz-book-embed \.zz-be-insight\s*\{[^}]*display:\s*block;/s.test(embedCss)
       && !/\.zz-book-embed \.zz-be-insight\s*\{[^}]*display:\s*flex;/s.test(embedCss)
+      && !/\.zz-book-embed \.zz-be-insight\s*\{[^}]*display:\s*grid;/s.test(embedCss)
       && !/\.zz-book-embed \.zz-be-insight\s*\{[^}]*gap:\s*6px;/s.test(embedCss)
-      && /\.zz-book-embed \.zz-be-insight\s*\{[^}]*padding:\s*7px 10px 7px 9px;/s.test(embedCss)
-      && /\.zz-book-embed \.zz-be-insight-mark\s*\{[^}]*display:\s*none;/s.test(embedCss)
-      && !/\.zz-book-embed \.zz-be-insight-mark\s*\{[^}]*color:/s.test(embedCss)
+      && !/\.zz-book-embed \.zz-be-insight\s*\{[^}]*padding:\s*7px 10px 7px 9px;/s.test(embedCss)
+      && /\.zz-book-embed \.zz-be-insight-mark\s*\{[^}]*color:\s*var\(--zz-be-insight-mark\);/s.test(embedCss)
+      && /\.zz-book-embed \.zz-be-insight-mark\s*\{[^}]*margin-right:\s*5px;/s.test(embedCss)
+      && !/\.zz-book-embed \.zz-be-insight-mark\s*\{[^}]*display:\s*none;/s.test(embedCss)
+      && !/\.zz-book-embed \.zz-be-insight-mark\s*\{[^}]*display:\s*(block|flex|grid);/s.test(embedCss)
+      && !/\.zz-book-embed \.zz-be-insight-mark\s*\{[^}]*position:\s*absolute;/s.test(embedCss)
+      && !/\.zz-book-embed \.zz-be-insight-line\s*\{[^}]*text-indent:/s.test(embedCss)
+      && /\.zz-book-embed \.zz-be-insight-line\s*\{[^}]*overflow-wrap:\s*anywhere;/s.test(embedCss)
   );
   check(
     "新增 CSS 覆盖打印与减弱动效",
@@ -1343,15 +1382,20 @@ console.log("基础渲染 / 标签与感悟安全 / 点击分流");
       && tags.every((tag) => !tag.textContent.startsWith("#"))
   );
   check(
-    "v5 感悟区不再渲染 ✦ 星标，批注正文仍安全渲染加粗/行内代码且脚本仅作纯文本",
+    "v6 感悟区在批注首行内联渲染珊瑚 ✦ 星标，批注正文仍安全渲染加粗/行内代码且脚本仅作纯文本",
     e1Card?.querySelector(".zz-be-insight") !== null
-      && e1Card?.querySelector(".zz-be-insight-mark") === null
       && e1Card?.querySelector(".zz-be-insight")?.children.length === 1
       && e1Card?.querySelector(".zz-be-insight")?.children[0]?.classList.contains("zz-be-insight-body") === true
+      && e1Card?.querySelector(".zz-be-insight-body .zz-be-insight-line .zz-be-insight-mark") !== null
+      && e1Card?.querySelector(".zz-be-insight-mark")?.textContent === "✦"
+      && e1Card?.querySelector(".zz-be-insight-mark")?.parentElement?.classList.contains("zz-be-insight-line") === true
+      && e1Card?.querySelector(".zz-be-insight-line")?.children[0]?.classList.contains("zz-be-insight-mark") === true
       && (e1Card?.querySelector(".zz-be-insight")?.textContent ?? "").includes("这是 重点 与 代码")
-      && !(e1Card?.querySelector(".zz-be-insight")?.textContent ?? "").includes("✦")
+      && (e1Card?.querySelector(".zz-be-insight")?.textContent ?? "").includes("✦")
       && e1Card?.querySelector(".zz-be-insight-body strong")?.textContent === "重点"
       && e1Card?.querySelector(".zz-be-insight-body code")?.textContent === "代码"
+      && e2Card?.querySelector(".zz-be-insight") === null
+      && e2Card?.querySelector(".zz-be-insight-mark") === null
       && container.querySelector("script") === null
       && (e1Card?.querySelector(".zz-be-excerpt")?.textContent ?? "").includes("<script>alert(1)</script>")
   );
