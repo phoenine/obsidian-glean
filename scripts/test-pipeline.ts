@@ -49,6 +49,7 @@ const settings: ZhaiZhaiSettings = {
     "治愈": "#269ea1"
   },
   defaultStatus: "在读",
+  bookCardsMode: "embed",
   includeDataviewSection: true,
   wrapNameInBookBrackets: true,
   homeFile: "",
@@ -146,9 +147,9 @@ includes(bookContent, "name: 认知觉醒", "书籍 frontmatter");
 includes(bookContent, "score: 4.8", "书籍 frontmatter");
 includes(bookContent, "  - 周岭", "作者列表");
 includes(bookContent, "## 读书卡片", "读书卡片标题");
-includes(bookContent, "```dataviewjs", "dataview 围栏");
-includes(bookContent, 'dv.pages(\'"读书卡片"\')', "dataview 指向摘抄目录");
-check("dataview 模板无残留占位符", !bookContent.includes("{{EXCERPTS_FOLDER}}"));
+includes(bookContent, "```zhaizhai-book", "内置卡片块围栏");
+includes(bookContent, "sort: random", "内置卡片块默认随机排序");
+check("默认新书不写入 dataviewjs 模板", !bookContent.includes("dataviewjs") && !bookContent.includes("{{EXCERPTS_FOLDER}}"));
 check("封面 URL 保留", bookContent.includes("cover: https://example.com/cover.jpg"));
 
 const generatedKey = /book_key: ([A-F0-9]{32})/.exec(bookContent);

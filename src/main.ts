@@ -6,6 +6,7 @@ import { ThinkingAi } from "./services/ai/thinking-ai";
 import { ZhaiZhaiSettingTab, normalizeSettings } from "./settings";
 import { ZHAIZHAI_VIEW_TYPE, type Book, type ZhaiZhaiSettings } from "./types";
 import { BookFormModal } from "./ui/book-form-modal";
+import { registerBookEmbedProcessor } from "./ui/book-embed-processor";
 import { ExcerptFormModal } from "./ui/excerpt-form-modal";
 import { ZhaiZhaiView } from "./ui/center-view";
 import { classifyZhaiZhaiLeaves, isMainAreaLeaf, type ExcerptReturnTo } from "./utils/view-logic";
@@ -19,6 +20,7 @@ export default class ZhaiZhaiPlugin extends Plugin {
   imports: ImportService;
   private unloaded = false;
   private moodThemeStyle: MoodThemeStyleController | null = null;
+  private bookEmbedRefreshListeners = new Set<() => void>();
 
   async onload(): Promise<void> {
     this.unloaded = false;
@@ -41,6 +43,7 @@ export default class ZhaiZhaiPlugin extends Plugin {
     this.refreshMoodTheme();
 
     this.registerView(ZHAIZHAI_VIEW_TYPE, (leaf) => new ZhaiZhaiView(leaf, this));
+    registerBookEmbedProcessor(this);
 
     this.addRibbonIcon("book-open", "打开拾墨", () => void this.activateView());
 
@@ -96,6 +99,7 @@ export default class ZhaiZhaiPlugin extends Plugin {
 
   onunload(): void {
     this.unloaded = true;
+    this.bookEmbedRefreshListeners.clear();
     this.moodThemeStyle?.remove();
     this.moodThemeStyle = null;
     this.app.workspace.detachLeavesOfType(ZHAIZHAI_VIEW_TYPE);
@@ -173,6 +177,31 @@ export default class ZhaiZhaiPlugin extends Plugin {
     view?.openExcerpt(path, options);
   }
 
+  /** 在给定书籍下打开「新建摘抄」表单（卡片块空态入口复用）。 */
+  openNewExcerptForBook(book: Book): void {
+    if (!book) return;
+    new ExcerptFormModal(this, book).open();
+  }
+
+  /** 已挂载的卡片块订阅设置保存刷新；返回取消订阅函数。 */
+  registerBookEmbedRefresh(listener: () => void): () => void {
+    this.bookEmbedRefreshListeners.add(listener);
+    return () => {
+      this.bookEmbedRefreshListeners.delete(listener);
+    };
+  }
+
+  /** 设置保存后通知所有已挂载的卡片块即时重绘。 */
+  notifyBookEmbeds(): void {
+    for (const listener of [...this.bookEmbedRefreshListeners]) {
+      try {
+        listener();
+      } catch (error) {
+        console.error("拾墨卡片块刷新失败", error);
+      }
+    }
+  }
+
   private notifyImportLedgerError(error: unknown): void {
     new Notice(`拾墨导入账本更新失败：${error instanceof Error ? error.message : String(error)}`);
   }
@@ -243,5 +272,6 @@ export default class ZhaiZhaiPlugin extends Plugin {
   async saveSettings(): Promise<void> {
     await this.saveData(this.settings);
     this.refreshViews();
+    this.notifyBookEmbeds();
   }
 }

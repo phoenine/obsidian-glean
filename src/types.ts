@@ -5,6 +5,9 @@ export const ZHAIZHAI_VIEW_TYPE = "zhaizhai-sidebar";
 
 export type ZhaiZhaiViewMode = "books" | "book-detail" | "excerpts" | "explore" | "stats" | "import" | "excerpt-detail";
 
+/** 新建书籍正文写入的摘抄卡片墙三态。 */
+export type BookCardsMode = "embed" | "none" | "dataviewjs";
+
 /** 书籍笔记（Books/《书名》.md），字段与 KnowledgeOS 现有格式对齐。 */
 export interface Book {
   file: TFile;
@@ -102,7 +105,9 @@ export interface ZhaiZhaiSettings {
   moodColors: Record<string, string>;
   /** 新建书籍的默认状态。 */
   defaultStatus: string;
-  /** 新书正文是否写入 dataviewjs 读书卡片渲染块。 */
+  /** 新建书籍正文写入哪种摘抄卡片墙（embed 内置块 / none 不写入 / dataviewjs 旧版兼容）。 */
+  bookCardsMode: BookCardsMode;
+  /** 历史布尔设置：兼容旧 data.json 与旧调用方；归一化时由 bookCardsMode 派生（true 表示非 none）。 */
   includeDataviewSection: boolean;
   /** 书名是否自动包裹《》。 */
   wrapNameInBookBrackets: boolean;

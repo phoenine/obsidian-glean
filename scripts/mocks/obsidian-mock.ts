@@ -57,12 +57,110 @@ export class TFolder {
   }
 }
 
+/** 轻量事件源：返回带 off() 的 EventRef 形态，供 Component.registerEvent 清理校验。 */
+class MockEvents {
+  private handlers = new Map<string, Set<(...args: unknown[]) => void>>();
+
+  on(name: string, callback: (...args: unknown[]) => void): { off(): void } {
+    let set = this.handlers.get(name);
+    if (!set) {
+      set = new Set();
+      this.handlers.set(name, set);
+    }
+    set.add(callback);
+    let active = true;
+    return {
+      off: () => {
+        if (!active) return;
+        active = false;
+        const target = this.handlers.get(name);
+        target?.delete(callback);
+        if (target && target.size === 0) this.handlers.delete(name);
+      }
+    };
+  }
+
+  trigger(name: string, ...args: unknown[]): void {
+    const set = this.handlers.get(name);
+    if (!set) return;
+    for (const callback of [...set]) callback(...args);
+  }
+
+  listenerCount(name?: string): number {
+    if (name !== undefined) return this.handlers.get(name)?.size ?? 0;
+    let total = 0;
+    for (const set of this.handlers.values()) total += set.size;
+    return total;
+  }
+}
+
+export class Component {
+  private _loaded = false;
+  private _children: Component[] = [];
+  private _events: Array<{ off(): void }> = [];
+
+  load(): void {
+    if (this._loaded) return;
+    this._loaded = true;
+    this.onload();
+  }
+
+  onload(): void {}
+
+  unload(): void {
+    if (!this._loaded) return;
+    this._loaded = false;
+    this.onunload();
+    for (const child of this._children.splice(0)) child.unload();
+    for (const ref of this._events.splice(0)) {
+      try {
+        ref.off();
+      } catch {
+        // 忽略清理异常
+      }
+    }
+  }
+
+  onunload(): void {}
+
+  addChild<T extends Component>(child: T): T {
+    this._children.push(child);
+    if (this._loaded) child.load();
+    return child;
+  }
+
+  removeChild<T extends Component>(child: T): T {
+    const index = this._children.indexOf(child);
+    if (index >= 0) this._children.splice(index, 1);
+    child.unload();
+    return child;
+  }
+
+  registerEvent(eventRef: { off(): void }): void {
+    this._events.push(eventRef);
+  }
+
+  isLoaded(): boolean {
+    return this._loaded;
+  }
+}
+
+export class MarkdownRenderChild extends Component {
+  containerEl: HTMLElement;
+
+  constructor(containerEl: HTMLElement) {
+    super();
+    this.containerEl = containerEl;
+  }
+}
+
 class MemoryVault {
   files = new Map<string, TFile>();
   contents = new Map<string, string>();
   folders = new Set<string>();
   adapter: MemoryAdapter;
   configDir = ".obsidian";
+  private events = new MockEvents();
 
   constructor(initial: Record<string, string>) {
     this.adapter = new MemoryAdapter();
@@ -85,6 +183,18 @@ class MemoryVault {
 
   getFiles(): TFile[] {
     return [...this.files.values()];
+  }
+
+  on(name: string, callback: (...args: unknown[]) => void): { off(): void } {
+    return this.events.on(name, callback);
+  }
+
+  triggerEvent(name: string, ...args: unknown[]): void {
+    this.events.trigger(name, ...args);
+  }
+
+  listenerCount(name?: string): number {
+    return this.events.listenerCount(name);
   }
 
   getAbstractFileByPath(path: string): TFile | TFolder | null {
@@ -187,6 +297,7 @@ export class MemoryAdapter {
 
 class MetadataCache {
   private vault: MemoryVault;
+  private events = new MockEvents();
 
   constructor(vault: MemoryVault) {
     this.vault = vault;
@@ -196,6 +307,18 @@ class MetadataCache {
     const content = this.vault.contents.get(file.path);
     if (!content) return null;
     return { frontmatter: parseFrontmatter(content) };
+  }
+
+  on(name: string, callback: (...args: unknown[]) => void): { off(): void } {
+    return this.events.on(name, callback);
+  }
+
+  triggerEvent(name: string, ...args: unknown[]): void {
+    this.events.trigger(name, ...args);
+  }
+
+  listenerCount(name?: string): number {
+    return this.events.listenerCount(name);
   }
 }
 
@@ -211,15 +334,27 @@ export class FileManager {
   }
 }
 
+class MockWorkspace {
+  layoutReady = true;
+  openedLinks: Array<{ linktext: string; sourcePath: string; newLeaf: boolean }> = [];
+
+  openLinkText(linktext: string, sourcePath: string, newLeaf = false): Promise<void> {
+    this.openedLinks.push({ linktext, sourcePath, newLeaf });
+    return Promise.resolve();
+  }
+}
+
 export class App {
   vault: MemoryVault;
   metadataCache: MetadataCache;
   fileManager: FileManager;
+  workspace: MockWorkspace;
 
   constructor(files: Record<string, string>) {
     this.vault = new MemoryVault(files);
     this.metadataCache = new MetadataCache(this.vault);
     this.fileManager = new FileManager(this.vault);
+    this.workspace = new MockWorkspace();
   }
 }
 

@@ -502,6 +502,12 @@ export class MockDocument extends MockEventTarget {
     return new MockElement(tag, this);
   }
 
+  createTextNode(text: string): MockElement {
+    const node = new MockElement("#text", this);
+    node.textContent = text;
+    return node;
+  }
+
   querySelectorAll(selector: string): MockElement[] {
     return this.documentElement.querySelectorAll(selector);
   }

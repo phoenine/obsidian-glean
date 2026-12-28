@@ -1,7 +1,8 @@
 import { App, Notice, PluginSettingTab, Setting, normalizePath, setIcon } from "obsidian";
 import type ZhaiZhaiPlugin from "./main";
 import { BOOK_STATUS_OPTIONS, DEFAULT_BOOKS_FOLDER, DEFAULT_EXCERPTS_FOLDER } from "./constants";
-import type { AiModelConfig, AiRuntime, ZhaiZhaiSettings } from "./types";
+import type { AiModelConfig, AiRuntime, BookCardsMode, ZhaiZhaiSettings } from "./types";
+import { normalizeBookCardsMode } from "./utils/book-embed-logic";
 import { normalizeFolderSetting, validateFolderPath } from "./utils/folder-path";
 import {
   DEFAULT_MOOD_COLORS,
@@ -42,6 +43,7 @@ export const DEFAULT_SETTINGS: ZhaiZhaiSettings = {
   moods: [...DEFAULT_MOOD_NAMES],
   moodColors: { ...DEFAULT_MOOD_COLORS },
   defaultStatus: "在读",
+  bookCardsMode: "embed",
   includeDataviewSection: true,
   wrapNameInBookBrackets: true,
   /** 历史兼容隐藏字段：设置页不再展示；缺键/空值仍回退基线默认值以兼容旧 data.json。 */
@@ -53,13 +55,15 @@ export const DEFAULT_SETTINGS: ZhaiZhaiSettings = {
 export function normalizeSettings(saved: unknown): ZhaiZhaiSettings {
   const raw = saved && typeof saved === "object" ? (saved as Record<string, unknown>) : {};
   const moodConfig = normalizeMoodSettings(raw);
+  const bookCardsMode = normalizeBookCardsMode(raw);
   return {
     booksFolder: normalizeFolder(raw.booksFolder, DEFAULT_SETTINGS.booksFolder),
     excerptsFolder: normalizeFolder(raw.excerptsFolder, DEFAULT_SETTINGS.excerptsFolder),
     moods: moodConfig.moods,
     moodColors: moodConfig.moodColors,
     defaultStatus: normalizeStatus(raw.defaultStatus),
-    includeDataviewSection: typeof raw.includeDataviewSection === "boolean" ? raw.includeDataviewSection : DEFAULT_SETTINGS.includeDataviewSection,
+    bookCardsMode,
+    includeDataviewSection: bookCardsMode !== "none",
     wrapNameInBookBrackets: typeof raw.wrapNameInBookBrackets === "boolean" ? raw.wrapNameInBookBrackets : DEFAULT_SETTINGS.wrapNameInBookBrackets,
     homeFile: normalizePathValue(raw.homeFile, DEFAULT_SETTINGS.homeFile),
     aiModel: normalizeAiConfig(raw.aiModel)
@@ -533,18 +537,37 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
     const bodyEl = detailsEl.createDiv({ cls: "zz-collapsible-body" });
 
     const dataviewSetting = new Setting(bodyEl)
-      .setName("书籍笔记里显示摘抄卡片墙")
-      .setDesc("需要安装 Dataview 插件；开启后新建书籍笔记会附带卡片墙，关闭后新书笔记保持简洁，已有笔记不受影响")
-      .addToggle((toggle) => {
-        toggle.toggleEl.addClass("zz-toggle");
-        toggle
-          .setValue(this.plugin.settings.includeDataviewSection)
-          .onChange(async (value) => {
-            this.plugin.settings.includeDataviewSection = value;
-            await this.plugin.saveSettings();
-          });
+      .setName("新建书籍附带摘抄卡片墙")
+      .setDesc("控制在书籍笔记正文里写入哪种摘抄卡片墙；仅影响新建书籍，已有笔记不受影响");
+    dataviewSetting.settingEl.addClass("zz-setting-book-wall");
+    const dataviewHintEl = dataviewSetting.infoEl.createDiv({
+      cls: "setting-item-description zz-book-cards-hint",
+      text: "需安装 Dataview 插件"
+    });
+    const syncBookCardsHint = (mode: BookCardsMode): void => {
+      if (mode === "dataviewjs") {
+        dataviewHintEl.removeAttribute("hidden");
+        dataviewHintEl.style.removeProperty("display");
+      } else {
+        dataviewHintEl.setAttribute("hidden", "");
+        dataviewHintEl.style.setProperty("display", "none");
+      }
+    };
+    syncBookCardsHint(this.plugin.settings.bookCardsMode);
+    dataviewSetting.addDropdown((dropdown) => {
+      dropdown.selectEl.addClass("zz-book-cards-select");
+      dropdown.addOption("embed", "拾墨内置卡片墙（推荐）");
+      dropdown.addOption("none", "不写入（保持笔记简洁）");
+      dropdown.addOption("dataviewjs", "Dataview 兼容块（旧版）");
+      dropdown.setValue(this.plugin.settings.bookCardsMode);
+      dropdown.onChange(async (value) => {
+        const mode: BookCardsMode = value === "none" || value === "dataviewjs" ? value : "embed";
+        this.plugin.settings.bookCardsMode = mode;
+        this.plugin.settings.includeDataviewSection = mode !== "none";
+        syncBookCardsHint(mode);
+        await this.plugin.saveSettings();
       });
-    dataviewSetting.settingEl.addClass("zz-toggle-setting", "zz-setting-book-wall");
+    });
 
     const bracketsSetting = new Setting(bodyEl)
       .setName("书名自动加书名号《》")

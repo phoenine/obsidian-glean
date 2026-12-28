@@ -76,6 +76,7 @@ function makeSettings(overrides: Partial<ZhaiZhaiSettings> = {}): ZhaiZhaiSettin
       "治愈": "#269ea1"
     },
     defaultStatus: "在读",
+    bookCardsMode: "embed",
     includeDataviewSection: true,
     wrapNameInBookBrackets: true,
     homeFile: "",
@@ -270,7 +271,12 @@ console.log("Kindle 端到端：导入 / 重试 / 本地编辑 / 删除不复活
   check("新书 book_key 为 32 位十六进制且不采用 asset_id", /^[A-F0-9]{32}$/.test(newBook.bookKey));
   const bookContent = env.app.vault.contents.get(newBook.path) ?? "";
   check("新书 source 沿用 Kindle、status 沿用默认设置", bookContent.includes("  - Kindle") && bookContent.includes("status: 在读"));
-  check("新书正文写入 dataviewjs（复用 BookService）", bookContent.includes("## 读书卡片") && bookContent.includes("```dataviewjs"));
+  check(
+    "新书正文写入内置卡片块（复用 BookService）",
+    bookContent.includes("## 读书卡片")
+      && bookContent.includes("```zhaizhai-book\nsort: random\n```")
+      && !bookContent.includes("dataviewjs")
+  );
 
   const importedCard = excerptList(env).find((excerpt) => excerpt.quote === "纳瓦尔摘抄正文")!;
   const cardContent = env.app.vault.contents.get(importedCard.path) ?? "";

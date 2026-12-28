@@ -3,6 +3,7 @@ import dataviewTemplate from "../assets/book-cards.dataview.txt";
 import { BOOK_CARDS_HEADING, DEFAULT_BOOKS_FOLDER, DEFAULT_EXCERPTS_FOLDER } from "../constants";
 import type { Book, BookInput, ZhaiZhaiSettings } from "../types";
 import { todaySlash } from "../utils/date";
+import { buildBookEmbedCodeBlock, resolveBookCardsMode } from "../utils/book-embed-logic";
 import { appendFrontmatterSource, serializeFrontmatter, toStringList, updateFrontmatterFields } from "../utils/frontmatter";
 import { normalizeFolderSetting } from "../utils/folder-path";
 import { ensureVaultFolder } from "../utils/vault-folders";
@@ -114,9 +115,12 @@ export class BookService {
       status: input.status.trim() || settings.defaultStatus
     };
     const frontmatter = serializeFrontmatter(orderedFields(fields));
-    const body = settings.includeDataviewSection
-      ? `\n\n${BOOK_CARDS_HEADING}\n\n\`\`\`dataviewjs\n${this.dataviewBlock()}\n\`\`\`\n`
-      : "\n";
+    const bookCardsMode = resolveBookCardsMode(settings);
+    const body = bookCardsMode === "embed"
+      ? `\n\n${BOOK_CARDS_HEADING}\n\n${buildBookEmbedCodeBlock()}`
+      : bookCardsMode === "dataviewjs"
+        ? `\n\n${BOOK_CARDS_HEADING}\n\n\`\`\`dataviewjs\n${this.dataviewBlock()}\n\`\`\`\n`
+        : "\n";
     await ensureVaultFolder(this.app, folderPath);
     return this.app.vault.create(targetPath, `${frontmatter}${body}`);
   }

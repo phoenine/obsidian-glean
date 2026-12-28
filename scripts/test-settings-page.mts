@@ -107,7 +107,8 @@ function moodRow(container: ReturnType<typeof getMockElement>, index: number) {
   return row;
 }
 
-const forbiddenTerms = ["渲染块", "callout", "骨架", "glean-book", "dataviewjs", "信息卡片块"];
+const uiForbiddenTerms = ["渲染块", "callout", "骨架", "glean-book", "dataviewjs", "信息卡片块"];
+const sourceForbiddenTerms = ["渲染块", "callout", "骨架", "glean-book", "信息卡片块"];
 
 console.log("旧 data.json 兼容：includeThinkingCallouts 静默忽略");
 {
@@ -200,8 +201,8 @@ console.log("四分区白话重构与静态结构");
     ["API Key", "云端服务需要填写，仅保存在本地；本地模型可留空"],
     ["模型", "填写要使用的模型名称，如 gpt-4o-mini、deepseek-chat 等"],
     [
-      "书籍笔记里显示摘抄卡片墙",
-      "需要安装 Dataview 插件；开启后新建书籍笔记会附带卡片墙，关闭后新书笔记保持简洁，已有笔记不受影响"
+      "新建书籍附带摘抄卡片墙",
+      "控制在书籍笔记正文里写入哪种摘抄卡片墙；仅影响新建书籍，已有笔记不受影响"
     ],
     ["书名自动加书名号《》", "新建书籍文件命名为《书名》.md，已有文件不受影响"]
   ];
@@ -225,13 +226,13 @@ console.log("四分区白话重构与静态结构");
       && names.indexOf("书籍目录") < names.indexOf("摘抄目录")
       && names.indexOf("摘抄目录") < names.indexOf("默认状态")
       && names.indexOf("心情选项") < names.indexOf("AI 服务商")
-      && names.indexOf("模型") < names.indexOf("书籍笔记里显示摘抄卡片墙")
+      && names.indexOf("模型") < names.indexOf("新建书籍附带摘抄卡片墙")
   );
 
   const renderedText = doc.body.textContent;
   check(
     "界面文案（含弹层）不含内部术语与旧设置项标题",
-    forbiddenTerms.every((term) => !renderedText.includes(term))
+    uiForbiddenTerms.every((term) => !renderedText.includes(term))
       && !renderedText.includes("摘抄正文写入思考卡片")
       && !renderedText.includes("新书正文写入读书卡片渲染块")
       && !renderedText.includes("运行环境")
@@ -247,7 +248,7 @@ console.log("四分区白话重构与静态结构");
     "settings.ts 中不再出现思考卡开关字段与内部术语",
     !settingsSource.includes("includeThinkingCallouts")
       && !settingsSource.includes("摘抄正文写入思考卡片")
-      && forbiddenTerms.every((term) => !settingsSource.includes(term))
+      && sourceForbiddenTerms.every((term) => !settingsSource.includes(term))
   );
 
   const details = container.querySelector("details.zz-settings-collapsible");
@@ -265,35 +266,76 @@ console.log("四分区白话重构与静态结构");
       && Boolean(summary?.querySelector(".zz-collapsible-chevron")),
     doc.body.textContent.slice(0, 300)
   );
-  const detailsToggles = details.querySelectorAll(".zz-toggle-setting");
+  const advancedItems = details.querySelectorAll(".zz-setting-book-wall, .zz-setting-book-brackets");
+  const bookCardsSetting = details.querySelector(".zz-setting-book-wall");
+  const bracketsSetting = details.querySelector(".zz-setting-book-brackets");
+  const bookCardsSelect = details.querySelector(".zz-book-cards-select");
+  const dataviewHint = details.querySelector(".zz-book-cards-hint");
   check(
-    "折叠区内含两项兼容开关（默认均开启）",
-    detailsToggles.length === 2
-      && detailsToggles[0].querySelector(".setting-item-name")?.textContent === "书籍笔记里显示摘抄卡片墙"
-      && detailsToggles[1].querySelector(".setting-item-name")?.textContent === "书名自动加书名号《》"
-      && detailsToggles.every((row) => row.querySelector(".checkbox-container")?.classList.contains("is-enabled")),
-    detailsToggles.map((row) => row.textContent).join(" | ")
+    "折叠区内仍为两项兼容设置（卡片墙三态下拉 + 书名号开关默认开启）",
+    advancedItems.length === 2
+      && bookCardsSetting?.querySelector(".setting-item-name")?.textContent === "新建书籍附带摘抄卡片墙"
+      && bracketsSetting?.querySelector(".setting-item-name")?.textContent === "书名自动加书名号《》"
+      && Boolean(bookCardsSelect)
+      && bracketsSetting?.querySelector(".checkbox-container")?.classList.contains("is-enabled") === true
+      && details.querySelectorAll(".zz-toggle-setting").length === 1,
+    advancedItems.map((row) => row.textContent).join(" | ")
   );
   details.setAttribute("open", "");
   fire(details, "toggle", { bubbles: false });
   check("折叠区展开时 aria-expanded 同步为 true", summary?.getAttribute("aria-expanded") === "true");
 
-  const firstToggle = detailsToggles[0].querySelector(".checkbox-container");
-  const secondToggle = detailsToggles[1].querySelector(".checkbox-container");
-  const savesBeforeToggles = saves();
-  firstToggle?.click();
+  const cardOptions = bookCardsSelect?.querySelectorAll("option") ?? [];
   check(
-    "切换「书籍笔记里显示摘抄卡片墙」立即更新设置并持久化",
-    plugin.settings.includeDataviewSection === false
-      && !firstToggle?.classList.contains("is-enabled")
+    "卡片墙下拉提供三种白话选项且默认选中内置卡片墙",
+    cardOptions.length === 3
+      && cardOptions[0].value === "embed"
+      && cardOptions[0].textContent === "拾墨内置卡片墙（推荐）"
+      && cardOptions[1].value === "none"
+      && cardOptions[1].textContent === "不写入（保持笔记简洁）"
+      && cardOptions[2].value === "dataviewjs"
+      && cardOptions[2].textContent === "Dataview 兼容块（旧版）"
+      && bookCardsSelect?.value === "embed"
+      && dataviewHint?.textContent === "需安装 Dataview 插件"
+      && dataviewHint?.hasAttribute("hidden") === true,
+    cardOptions.map((option) => `${option.value}=${option.textContent}`).join(" | ")
+  );
+
+  const secondToggle = bracketsSetting?.querySelector(".checkbox-container");
+  const savesBeforeToggles = saves();
+  if (bookCardsSelect) {
+    bookCardsSelect.value = "dataviewjs";
+    fire(bookCardsSelect, "change");
+  }
+  check(
+    "选择 Dataview 兼容块立即持久化并显示需安装 Dataview 提示",
+    plugin.settings.bookCardsMode === "dataviewjs"
+      && plugin.settings.includeDataviewSection === true
+      && dataviewHint?.hasAttribute("hidden") === false
       && saves() === savesBeforeToggles + 1
   );
+  if (bookCardsSelect) {
+    bookCardsSelect.value = "none";
+    fire(bookCardsSelect, "change");
+  }
+  check(
+    "选择不写入立即持久化、隐藏 Dataview 提示并同步兼容布尔值",
+    plugin.settings.bookCardsMode === "none"
+      && plugin.settings.includeDataviewSection === false
+      && dataviewHint?.hasAttribute("hidden") === true
+      && saves() === savesBeforeToggles + 2
+  );
+  if (bookCardsSelect) {
+    bookCardsSelect.value = "embed";
+    fire(bookCardsSelect, "change");
+  }
+  check("切回拾墨内置卡片墙恢复默认并隐藏提示", plugin.settings.bookCardsMode === "embed" && saves() === savesBeforeToggles + 3);
   secondToggle?.click();
   check(
     "切换「书名自动加书名号《》」立即更新设置并持久化",
     plugin.settings.wrapNameInBookBrackets === false
       && !secondToggle?.classList.contains("is-enabled")
-      && saves() === savesBeforeToggles + 2
+      && saves() === savesBeforeToggles + 4
   );
 
   tab.hide();
