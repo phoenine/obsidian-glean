@@ -9791,7 +9791,7 @@
 /* 瀑布流：CSS Multi-Column + 收窄容器查询断点（4 / 3 / 2 / 1 列） */
 .zz-book-embed .zz-be-grid {
   column-count: 1;
-  column-gap: 14px;
+  column-gap: 12px;
   display: block;
   margin: -4px -6px -2px;
   padding: 4px 6px 2px;
@@ -9809,7 +9809,7 @@
   }
 }
 
-@container zz-book-embed (min-width: 1160px) {
+@container zz-book-embed (min-width: 1360px) {
   .zz-book-embed .zz-be-grid {
     column-count: 4;
   }
@@ -9828,13 +9828,13 @@
 
   background: linear-gradient(155deg, var(--zz-be-c-bg) 0%, var(--zz-be-c-bg-end) 100%);
   border: 1px solid var(--zz-be-c-border);
-  border-radius: 18px;
+  border-radius: 16px;
   box-shadow: var(--zz-be-card-shadow);
   break-inside: avoid;
   color: var(--zz-be-c-text);
   cursor: pointer;
   display: inline-block;
-  margin: 0 0 14px;
+  margin: 0 0 12px;
   min-width: 0;
   overflow: hidden;
   page-break-inside: avoid;
@@ -9909,13 +9909,13 @@
 .zz-book-embed .zz-be-card-inner {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 9px;
   min-width: 0;
-  padding: 15px 18px 14px;
+  padding: 13px 14px 12px;
 }
 
 .zz-book-embed .zz-be-card:not(.zz-mood-themed) .zz-be-card-inner {
-  padding-top: 17px;
+  padding-top: 15px;
 }
 
 .zz-book-embed .zz-be-card-top {
@@ -10017,18 +10017,16 @@
 }
 
 .zz-book-embed .zz-be-insight {
-  align-items: baseline;
   background: var(--zz-be-insight-bg);
   border-left: 2.5px solid var(--zz-be-insight-bar);
-  border-radius: 4px 10px 10px 4px;
+  border-radius: 4px 8px 8px 4px;
   color: var(--zz-be-insight-text);
-  display: flex;
+  display: block;
   font-size: 13px;
-  gap: 6px;
   line-height: 1.62;
-  margin-top: 8px;
+  margin-top: 10px;
   min-width: 0;
-  padding: 8px 10px 8px 9px;
+  padding: 7px 10px 7px 9px;
   position: relative;
   word-break: break-word;
 }
@@ -10040,7 +10038,7 @@
   pointer-events: none;
   position: absolute;
   right: 0;
-  top: -9px;
+  top: -6px;
 }
 
 .zz-book-embed .zz-be-card.zz-mood-themed .zz-be-insight::before {
@@ -10048,11 +10046,7 @@
 }
 
 .zz-book-embed .zz-be-insight-mark {
-  color: var(--zz-be-insight-mark);
-  flex-shrink: 0;
-  font-size: 12px;
-  line-height: 1;
-  transform: translateY(-0.5px);
+  display: none;
 }
 
 .zz-book-embed .zz-be-insight-body {

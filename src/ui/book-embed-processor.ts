@@ -514,7 +514,6 @@ export class BookEmbedRenderChild extends MarkdownRenderChild {
     const insightText = String(excerpt.insight ?? "").trim();
     if (insightText) {
       const insightWrap = inner.createDiv({ cls: "zz-be-insight" });
-      insightWrap.createSpan({ cls: "zz-be-insight-mark", text: "✦", attr: { "aria-hidden": "true" } });
       const insightBody = insightWrap.createDiv({ cls: "zz-be-insight-body" });
       renderInsightCompact(insightBody, insightText, { cls: "zz-be-insight-line" });
     }
