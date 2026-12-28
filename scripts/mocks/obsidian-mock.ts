@@ -3,6 +3,7 @@
  * 供 node 集成测试使用。通过 esbuild alias 把 "obsidian" 指到这里。
  */
 import { isMap, isScalar, parseDocument } from "yaml";
+import { MockDocument, MockElement } from "./dom-mock.ts";
 
 export class Notice {
   message: string;
@@ -222,14 +223,282 @@ export class App {
   }
 }
 
-/** 设置页类型的最小占位（测试只覆盖纯逻辑 / 服务层，不渲染设置页）。 */
+function asMockElement(element: unknown): MockElement {
+  return element as MockElement;
+}
+
+/** 设置页 Tab 最小 mock：为每个 Tab 提供独立的 mock document / containerEl。 */
 export class PluginSettingTab {
-  containerEl = { empty: () => undefined } as unknown as HTMLElement;
-  constructor(..._args: unknown[]) {}
+  app: unknown;
+  plugin: unknown;
+  containerEl: HTMLElement;
+  private mockDocument: MockDocument;
+
+  constructor(app?: unknown, plugin?: unknown) {
+    this.app = app;
+    this.plugin = plugin;
+    this.mockDocument = new MockDocument();
+    const container = this.mockDocument.createElement("div");
+    this.mockDocument.body.appendChild(container);
+    this.containerEl = container as unknown as HTMLElement;
+  }
+
+  display(): void {}
+  hide(): void {}
+}
+
+/** 设置页 mock 文档（测试读取 popover / 监听器 / 焦点用）。 */
+export function getSettingTabDocument(containerEl: unknown): MockDocument {
+  return asMockElement(containerEl).ownerDocument;
+}
+
+export function getMockElement(element: unknown): MockElement {
+  return asMockElement(element);
+}
+
+class MockTextComponent {
+  inputEl: MockElement;
+  private changeCb: ((value: string) => unknown) | null = null;
+
+  constructor(containerEl: unknown) {
+    this.inputEl = asMockElement(containerEl).createEl("input", { type: "text" });
+    this.inputEl.addEventListener("input", () => {
+      if (this.changeCb) void this.changeCb(this.inputEl.value);
+    });
+  }
+
+  setPlaceholder(placeholder: string): this {
+    this.inputEl.placeholder = placeholder;
+    return this;
+  }
+
+  setValue(value: string): this {
+    this.inputEl.value = value;
+    return this;
+  }
+
+  getValue(): string {
+    return this.inputEl.value;
+  }
+
+  onChange(cb: (value: string) => unknown): this {
+    this.changeCb = cb;
+    return this;
+  }
+
+  setDisabled(disabled: boolean): this {
+    this.inputEl.disabled = disabled;
+    return this;
+  }
+}
+
+class MockDropdownComponent {
+  selectEl: MockElement;
+  private changeCb: ((value: string) => unknown) | null = null;
+
+  constructor(containerEl: unknown) {
+    this.selectEl = asMockElement(containerEl).createEl("select");
+    this.selectEl.addEventListener("change", () => {
+      if (this.changeCb) void this.changeCb(this.selectEl.value);
+    });
+  }
+
+  addOption(value: string, display: string): this {
+    const option = this.selectEl.createEl("option", { text: display });
+    option.value = value;
+    return this;
+  }
+
+  setValue(value: string): this {
+    this.selectEl.value = value;
+    return this;
+  }
+
+  getValue(): string {
+    return this.selectEl.value;
+  }
+
+  onChange(cb: (value: string) => unknown): this {
+    this.changeCb = cb;
+    return this;
+  }
+
+  setDisabled(disabled: boolean): this {
+    this.selectEl.disabled = disabled;
+    return this;
+  }
+}
+
+class MockToggleComponent {
+  toggleEl: MockElement;
+  private value = false;
+  private disabled = false;
+  private changeCb: ((value: boolean) => unknown) | null = null;
+
+  constructor(containerEl: unknown) {
+    this.toggleEl = asMockElement(containerEl).createDiv({ cls: "checkbox-container" });
+    this.toggleEl.addEventListener("click", () => {
+      if (this.disabled) return;
+      this.setValue(!this.value);
+      if (this.changeCb) void this.changeCb(this.value);
+    });
+  }
+
+  setValue(on: boolean): this {
+    this.value = Boolean(on);
+    this.toggleEl.classList.toggle("is-enabled", this.value);
+    return this;
+  }
+
+  getValue(): boolean {
+    return this.value;
+  }
+
+  onChange(cb: (value: boolean) => unknown): this {
+    this.changeCb = cb;
+    return this;
+  }
+
+  setDisabled(disabled: boolean): this {
+    this.disabled = Boolean(disabled);
+    this.toggleEl.classList.toggle("is-disabled", this.disabled);
+    return this;
+  }
+
+  setTooltip(tooltip: string): this {
+    this.toggleEl.title = tooltip;
+    return this;
+  }
+
+  onClick(): void {
+    this.toggleEl.click();
+  }
+}
+
+class MockButtonComponent {
+  buttonEl: MockElement;
+  private clickCb: (() => unknown) | null = null;
+
+  constructor(containerEl: unknown) {
+    this.buttonEl = asMockElement(containerEl).createEl("button", { type: "button" });
+    this.buttonEl.addEventListener("click", () => {
+      if (this.clickCb && !this.buttonEl.disabled) void this.clickCb();
+    });
+  }
+
+  setButtonText(text: string): this {
+    this.buttonEl.textContent = text;
+    return this;
+  }
+
+  setIcon(icon: string): this {
+    setIcon(this.buttonEl as unknown as HTMLElement, icon);
+    return this;
+  }
+
+  setCta(): this {
+    this.buttonEl.addClass("mod-cta");
+    return this;
+  }
+
+  setWarning(): this {
+    this.buttonEl.addClass("mod-warning");
+    return this;
+  }
+
+  setTooltip(tooltip: string): this {
+    this.buttonEl.title = tooltip;
+    return this;
+  }
+
+  setDisabled(disabled: boolean): this {
+    this.buttonEl.disabled = Boolean(disabled);
+    return this;
+  }
+
+  onClick(cb: () => unknown): this {
+    this.clickCb = cb;
+    return this;
+  }
 }
 
 export class Setting {
-  constructor(..._args: unknown[]) {}
+  settingEl: MockElement;
+  infoEl: MockElement;
+  nameEl: MockElement;
+  descEl: MockElement;
+  controlEl: MockElement;
+
+  constructor(containerEl: unknown) {
+    const container = asMockElement(containerEl);
+    this.settingEl = container.createDiv({ cls: "setting-item" });
+    this.infoEl = this.settingEl.createDiv({ cls: "setting-item-info" });
+    this.nameEl = this.infoEl.createDiv({ cls: "setting-item-name" });
+    this.descEl = this.infoEl.createDiv({ cls: "setting-item-description" });
+    this.controlEl = this.settingEl.createDiv({ cls: "setting-item-control" });
+  }
+
+  setName(name: string): this {
+    this.nameEl.textContent = name;
+    return this;
+  }
+
+  setDesc(desc: string): this {
+    this.descEl.textContent = desc;
+    return this;
+  }
+
+  setClass(cls: string): this {
+    this.settingEl.addClass(cls);
+    return this;
+  }
+
+  setTooltip(tooltip: string): this {
+    this.settingEl.title = tooltip;
+    return this;
+  }
+
+  setHeading(): this {
+    this.settingEl.addClass("setting-item-heading");
+    return this;
+  }
+
+  setDisabled(disabled: boolean): this {
+    this.settingEl.classList.toggle("is-disabled", Boolean(disabled));
+    for (const child of this.controlEl.children) child.disabled = Boolean(disabled);
+    return this;
+  }
+
+  addText(cb: (component: MockTextComponent) => unknown): this {
+    const component = new MockTextComponent(this.controlEl);
+    cb(component);
+    return this;
+  }
+
+  addDropdown(cb: (component: MockDropdownComponent) => unknown): this {
+    const component = new MockDropdownComponent(this.controlEl);
+    cb(component);
+    return this;
+  }
+
+  addToggle(cb: (component: MockToggleComponent) => unknown): this {
+    const component = new MockToggleComponent(this.controlEl);
+    cb(component);
+    return this;
+  }
+
+  addButton(cb: (component: MockButtonComponent) => unknown): this {
+    const component = new MockButtonComponent(this.controlEl);
+    cb(component);
+    return this;
+  }
+}
+
+/** 图标注入最小 mock：清空父元素并放入带 data-icon 标记的 span（便于断言）。 */
+export function setIcon(parent: unknown, iconId: string): void {
+  const element = asMockElement(parent);
+  element.empty();
+  element.createSpan({ cls: "svg-icon", attr: { "data-icon": iconId, "aria-hidden": "true" } });
 }
 
 /** 解析插件自身序列化格式的 frontmatter（够用即可，不需要完整 YAML）。 */

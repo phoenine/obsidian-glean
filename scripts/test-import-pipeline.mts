@@ -76,7 +76,6 @@ function makeSettings(overrides: Partial<ZhaiZhaiSettings> = {}): ZhaiZhaiSettin
       "治愈": "#269ea1"
     },
     defaultStatus: "在读",
-    includeThinkingCallouts: true,
     includeDataviewSection: true,
     wrapNameInBookBrackets: true,
     homeFile: "",
@@ -280,7 +279,7 @@ console.log("Kindle 端到端：导入 / 重试 / 本地编辑 / 删除不复活
   check("导入卡片零 schema 变更（无来源/CFI 字段）", !/source_id|sourceId|cfi|location|importedAt/i.test(cardContent));
   check("导入卡片 created 使用来源本地时间", cardContent.includes("created: 2024/01/02"));
   check("导入卡片 chapter/page/tags/mood 留空", cardContent.includes("chapter:\n") && cardContent.includes("page:\n") && cardContent.includes("tags:\n") && cardContent.includes("mood:\n"));
-  check("导入卡片思考卡骨架按 includeThinkingCallouts 写入", cardContent.includes("## 思考卡片") && cardContent.includes("> [!note] Topic"));
+  check("导入卡片默认不预写思考卡片空骨架", !cardContent.includes("## 思考卡片") && !cardContent.includes("> [!note] Topic"), cardContent);
   check("导入卡片文件名使用来源时间本地时区", importedCard.path === "读书卡片/文章摘要_2024-01-02-10-00-00.md", importedCard.path);
 
   // 重试失败项：复用已建新书，不重复建书
@@ -1346,13 +1345,13 @@ if (!sqliteAvailable) {
 }
 
 /* =====================================================================
-   7. ExcerptService 导入建卡复用（includeThinkingCallouts 关闭 + 同秒后缀）
+   7. ExcerptService 导入建卡（默认不预写思考卡片 + 同秒后缀）
    ===================================================================== */
 console.log("ExcerptService 导入建卡：设置复用 / 同秒后缀 / 不覆盖");
 {
   const env = makeEnv({
     "Books/《设置之书》.md": bookNote({ name: "设置之书", key: "SETKEY", author: "设置作者" })
-  }, { includeThinkingCallouts: false });
+  });
   const sourceDate = new Date(2024, 6, 8, 12, 0, 0);
   const first = await env.excerpts.createImportedExcerpt({
     bookKey: "SETKEY",
@@ -1373,7 +1372,7 @@ console.log("ExcerptService 导入建卡：设置复用 / 同秒后缀 / 不覆�
     "读书卡片/文章摘要_2024-07-08-12-00-00-1.md"
   ]);
   const content = env.app.vault.contents.get(first.path) ?? "";
-  check("includeThinkingCallouts=false 时不写思考卡骨架", !content.includes("## 思考卡片"));
+  check("导入摘抄默认不写思考卡片空骨架", !content.includes("## 思考卡片") && !content.includes("> [!note] Topic"), content);
   check("导入卡片 book 字段为 wikilink 且 created 本地日期", content.includes('book: "[[《设置之书》]]"') && content.includes("created: 2024/07/08"));
   const third = await env.excerpts.createImportedExcerpt({
     bookKey: "SETKEY",

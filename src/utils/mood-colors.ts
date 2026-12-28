@@ -42,6 +42,9 @@ export const DEFAULT_MOOD_COLORS: Readonly<Record<string, string>> = Object.free
 /** 默认 5 种心情名称（保持定稿顺序）。 */
 export const DEFAULT_MOOD_NAMES: readonly string[] = Object.freeze(["冷静", "警醒", "成长", "认知", "治愈"]);
 
+/** 设置页 / 校验共用的非法 hex 提示（白话，不出现内部术语）。 */
+export const MOOD_HEX_ERROR_MESSAGE = "颜色格式无效，请输入 6 位十六进制值（如 #3e84e6）";
+
 /**
  * 未配置 / 旧数据遗留自定义心情的确定性自动色板：
  * 与默认 5 色相区分（玫粉 / 靛蓝 / 翡翠 / 橄榄 / 檀棕 / 紫红 / 赤陶 / 湖蓝 / 草绿）。
@@ -472,7 +475,7 @@ export interface MoodRowValidation {
 
 export function validateMoodRows(rows: readonly { name: string; color: string }[]): MoodRowValidation {
   if (rows.length === 0) {
-    return { ok: false, rowErrors: [], generalError: "至少保留一个心情", options: [] };
+    return { ok: false, rowErrors: [], generalError: "至少保留 1 个心情", options: [] };
   }
   const trimmed = rows.map((row) => row.name.trim());
   const counts = new Map<string, number>();
@@ -482,10 +485,13 @@ export function validateMoodRows(rows: readonly { name: string; color: string }[
   }
   const rowErrors = rows.map((row, index) => {
     const name = trimmed[index];
-    if (!name) return "心情名称不能为空";
-    if ((counts.get(name) ?? 0) > 1) return `心情名称重复：「${name}」`;
-    if (!normalizeHexColor(row.color)) return "颜色格式无效，请使用 #RRGGBB";
-    return "";
+    const nameError = !name
+      ? "名称不能为空"
+      : (counts.get(name) ?? 0) > 1
+        ? `名称「${name}」重复`
+        : "";
+    const colorError = normalizeHexColor(row.color) ? "" : MOOD_HEX_ERROR_MESSAGE;
+    return [nameError, colorError].filter(Boolean).join("；");
   });
   const ok = rowErrors.every((error) => error === "");
   const options = rows.map((row, index) => ({

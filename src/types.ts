@@ -102,8 +102,6 @@ export interface ZhaiZhaiSettings {
   moodColors: Record<string, string>;
   /** 新建书籍的默认状态。 */
   defaultStatus: string;
-  /** 摘抄正文是否写入「思考卡片」callout 骨架。 */
-  includeThinkingCallouts: boolean;
   /** 新书正文是否写入 dataviewjs 读书卡片渲染块。 */
   includeDataviewSection: boolean;
   /** 书名是否自动包裹《》。 */

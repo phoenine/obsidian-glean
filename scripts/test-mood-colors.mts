@@ -272,10 +272,16 @@ check(
   "旧数据其他设置不受心情迁移影响",
   legacyNormalized.booksFolder === "我的书"
     && legacyNormalized.excerptsFolder === "我的摘抄"
-    && legacyNormalized.includeThinkingCallouts === false
+    && !Object.prototype.hasOwnProperty.call(legacyNormalized, "includeThinkingCallouts")
     && legacyNormalized.homeFile === "Custom/Home.base"
     && legacyNormalized.includeDataviewSection === true
     && legacyNormalized.aiModel.runtime === "openai-compatible"
+);
+check(
+  "设置类型与默认值不再包含 includeThinkingCallouts（旧 data.json 静默忽略）",
+  !("includeThinkingCallouts" in DEFAULT_SETTINGS)
+    && !("includeThinkingCallouts" in normalizeSettings({ includeThinkingCallouts: false, booksFolder: "CustomBooks" }))
+    && normalizeSettings({ includeThinkingCallouts: false, booksFolder: "CustomBooks" }).booksFolder === "CustomBooks"
 );
 check(
   "未知自定义心情自动配色稳定可复现",
@@ -426,7 +432,7 @@ check("validateMoodRows 非法颜色提示且不通过", (() => {
 })());
 check("validateMoodRows 空列表提示至少保留一个", (() => {
   const result = validateMoodRows([]);
-  return !result.ok && result.generalError === "至少保留一个心情";
+  return !result.ok && result.generalError === "至少保留 1 个心情";
 })());
 check(
   "设置行映射默认/自定义颜色",
@@ -1281,7 +1287,7 @@ check(
   "设置页仍保留结构化心情管理控件（名称/颜色/删除/添加/重置）",
   settingsSource.includes("心情选项")
     && settingsSource.includes("添加心情")
-    && settingsSource.includes("重置默认")
+    && settingsSource.includes("恢复默认")
     && settingsSource.includes("type: \"color\"")
     && settingsSource.includes("validateMoodRows")
     && settingsSource.includes("moodColors")
@@ -1331,12 +1337,43 @@ check(
     && stylesSource.includes(".zz-mood-color-fill")
 );
 check(
-  "设置页心情编辑器样式存在",
-  stylesSource.includes(".zz-mood-settings-row")
-    && stylesSource.includes(".zz-mood-settings-preview")
-    && stylesSource.includes(".zz-mood-settings-color-input")
-    && stylesSource.includes(".zz-mood-swatch")
-    && stylesSource.includes(".zz-mood-settings-error")
+  "设置页新版紧凑心情编辑器与单实例色板样式存在，旧卡片/平铺样式已移除",
+  stylesSource.includes(".zz-mood-list")
+    && stylesSource.includes(".zz-mood-row")
+    && stylesSource.includes(".zz-mood-dot-btn")
+    && stylesSource.includes(".zz-mood-name-input")
+    && stylesSource.includes(".zz-mood-color-btn")
+    && stylesSource.includes(".zz-mood-delete-btn")
+    && stylesSource.includes(".zz-mood-error")
+    && stylesSource.includes(".zz-mood-preview-box")
+    && stylesSource.includes(".zz-color-popover")
+    && stylesSource.includes(".zz-color-popover-swatches")
+    && stylesSource.includes(".zz-settings-collapsible")
+    && stylesSource.includes(".zz-collapsible-summary")
+    && stylesSource.includes(".zz-secret-wrap")
+    && stylesSource.includes(".zz-ai-field-row.is-disabled")
+    && !stylesSource.includes(".zz-mood-settings-row")
+    && !stylesSource.includes(".zz-mood-settings-preview")
+    && !stylesSource.includes(".zz-mood-settings-swatches")
+    && !stylesSource.includes(".zz-settings-section")
+    && !stylesSource.includes(".zz-settings-intro")
+);
+check(
+  "设置页独立 token 复用主工作区 --zz-accent（不使用原型强调色）",
+  stylesSource.includes(".zhaizhai-settings {\n  --zz-accent: #3e7f34;")
+    && stylesSource.includes(".theme-dark .zhaizhai-settings {\n  --zz-accent: #8bc681;")
+    && stylesSource.includes(".zhaizhai-modal {\n  --zz-accent: #3e7f34;\n  --zz-border: #c8dcc4;")
+    && !stylesSource.includes("#2e7d5b")
+    && !stylesSource.includes("#49a57c")
+    && stylesSource.includes("z-index: var(--layer-popover, 1000);")
+    && stylesSource.includes("grid-template-columns: repeat(7, 1fr);")
+);
+check(
+  "设置页窄屏 560px 仅非 Toggle/Heading 设置行堆叠，Toggle 与心情行保持横向",
+  stylesSource.includes("@media (max-width: 560px) {")
+    && stylesSource.includes(".setting-item:not(.setting-item-heading):not(.zz-toggle-setting):not(.zz-mood-setting-head)")
+    && stylesSource.includes("width: 90px;")
+    && stylesSource.includes(".zhaizhai-settings .zz-secret-wrap {\n    max-width: none;\n    width: 100%;")
 );
 
 console.log("");

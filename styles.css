@@ -2586,8 +2586,7 @@
 
 /* ===== 模态框 ===== */
 
-.zhaizhai-modal,
-.zhaizhai-settings {
+.zhaizhai-modal {
   --zz-accent: #3e7f34;
   --zz-border: #c8dcc4;
   --zz-border-soft: #d9e8d5;
@@ -2605,8 +2604,7 @@
   font-family: "Noto Sans SC", "PingFang SC", var(--font-interface);
 }
 
-.theme-dark .zhaizhai-modal,
-.theme-dark .zhaizhai-settings {
+.theme-dark .zhaizhai-modal {
   --zz-accent: #8bc681;
   --zz-border: color-mix(in srgb, #8bc681 34%, var(--background-modifier-border));
   --zz-border-soft: color-mix(in srgb, #8bc681 22%, var(--background-modifier-border));
@@ -2618,6 +2616,24 @@
   --zz-form-muted: var(--text-muted);
   --zz-form-surface: color-mix(in srgb, #18361d 10%, var(--background-secondary));
   --zz-form-text: var(--text-normal);
+}
+
+/* 设置页：表面 / 边框 / 文字继承 Obsidian 原生变量，仅保留拾墨强调色与危险色语义。 */
+.zhaizhai-settings {
+  --zz-accent: #3e7f34;
+  --zz-danger: #c94038;
+  --zz-danger-soft: rgba(201, 64, 56, 0.10);
+  --zz-danger-border: rgba(201, 64, 56, 0.28);
+  --interactive-accent: var(--zz-accent);
+  font-family: "Noto Sans SC", "PingFang SC", var(--font-interface);
+  color: var(--text-normal);
+}
+
+.theme-dark .zhaizhai-settings {
+  --zz-accent: #8bc681;
+  --zz-danger: #eb7268;
+  --zz-danger-soft: rgba(235, 114, 104, 0.16);
+  --zz-danger-border: rgba(235, 114, 104, 0.36);
 }
 
 .zhaizhai-modal {
@@ -3049,315 +3065,961 @@
 /* ===== 设置页 ===== */
 
 .zhaizhai-settings {
-  color: var(--zz-form-text);
+  color: var(--text-normal);
   max-width: 760px;
   padding-bottom: 32px;
 }
 
-.zhaizhai-settings > h2 {
-  color: var(--zz-form-text);
-  font-size: 20px;
-  font-weight: 700;
-  margin-bottom: 4px;
-}
-
-.zz-settings-intro {
-  color: var(--zz-form-muted);
-  font-size: 13px;
-  line-height: 19px;
-  margin-bottom: 18px;
-}
-
-.zz-settings-section {
-  background: var(--zz-form-surface);
-  border: 1px solid var(--zz-border-soft);
-  border-radius: 8px;
-  margin-bottom: 14px;
-  padding: 0 16px;
-}
-
-.zz-settings-section-header {
-  border-bottom: 1px solid var(--zz-border-soft);
-  padding: 14px 0 12px;
-}
-
-.zz-settings-section-title {
-  color: var(--zz-form-text);
-  font-size: 15px;
-  font-weight: 650;
-  line-height: 20px;
-}
-
-.zz-settings-section-desc {
-  color: var(--zz-form-muted);
-  font-size: 12px;
-  line-height: 17px;
-  margin-top: 2px;
-}
-
 .zhaizhai-settings .setting-item {
+  align-items: center;
   border-top: 0;
-  border-bottom: 1px solid var(--zz-border-soft);
-  padding: 14px 0;
+  border-bottom: 1px solid var(--background-modifier-border);
+  display: flex;
+  gap: 20px;
+  justify-content: space-between;
+  padding: 13px 0;
 }
 
 .zhaizhai-settings .setting-item:last-child {
   border-bottom: 0;
 }
 
+.zhaizhai-settings .setting-item-info {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
 .zhaizhai-settings .setting-item-name {
-  color: var(--zz-form-text);
-  font-size: 13px;
-  font-weight: 600;
+  color: var(--text-normal);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.4;
 }
 
 .zhaizhai-settings .setting-item-description {
-  color: var(--zz-form-muted);
+  color: var(--text-muted);
   font-size: 12px;
-  line-height: 17px;
+  font-weight: 400;
+  line-height: 1.45;
+  margin-top: 2px;
 }
 
-.zhaizhai-settings :is(input[type="text"], input[type="password"], select) {
+/* 分组标题（Obsidian 原生 Setting.setHeading() + 折叠分组 summary 共用） */
+.zhaizhai-settings .setting-item.zz-settings-heading {
+  align-items: center;
+  border-bottom: 1px solid var(--background-modifier-border);
+  padding: 22px 0 8px;
+}
+
+.zhaizhai-settings > .zz-settings-heading:first-child {
+  padding-top: 14px;
+}
+
+.zhaizhai-settings .zz-settings-heading .setting-item-info {
+  flex: 1 1 auto;
+  width: 100%;
+}
+
+.zhaizhai-settings .zz-settings-heading .setting-item-name {
+  color: var(--zz-accent);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1.4;
+}
+
+/* 输入框 / 下拉框 / 按钮基线与聚焦环 */
+.zhaizhai-settings .setting-item-control {
+  align-items: center;
+  display: flex;
+  flex: 0 0 auto;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.zhaizhai-settings .setting-item-control > :is(input[type="text"], input[type="url"], input[type="password"], select) {
   background: var(--background-primary);
-  border: 1px solid var(--zz-border-soft);
-  border-radius: 8px;
+  border: 1px solid var(--background-modifier-border-hover);
+  border-radius: 6px;
   box-shadow: none;
-  min-height: 34px;
+  box-sizing: border-box;
+  color: var(--text-normal);
+  font-family: inherit;
+  font-size: 13px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 10px;
+  width: 240px;
 }
 
-.zhaizhai-settings :is(input, select):focus,
-.zhaizhai-settings :is(input, select):focus-visible {
+.zhaizhai-settings .setting-item-control > select {
+  min-width: 156px;
+}
+
+.zhaizhai-settings .setting-item-control > :is(input[type="text"], input[type="url"], input[type="password"], select):focus {
   border-color: var(--zz-accent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--zz-accent) 14%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--zz-accent) 22%, transparent);
   outline: none;
 }
 
-/* 设置页：心情与配色管理 */
-.zhaizhai-settings .setting-item.zz-mood-settings-item {
-  border-bottom: 0;
-  padding-bottom: 8px;
-}
-
-.zz-mood-settings {
-  border-bottom: 1px solid var(--zz-border-soft);
-  padding: 0 0 14px;
-}
-
-.zz-mood-settings-list {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.zz-mood-settings-row {
-  background: var(--background-primary);
-  border: 1px solid var(--zz-border-soft);
-  border-radius: 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 10px 12px;
-}
-
-.zz-mood-settings-main {
-  align-items: center;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.zz-mood-settings-preview {
-  align-items: center;
-  background: var(--mc-bg, var(--zz-form-surface));
-  border: 1px solid var(--mc-border, var(--zz-border-soft));
-  border-radius: 999px;
-  color: var(--mc-text, var(--zz-form-text));
-  display: inline-flex;
-  flex: 0 0 auto;
+.zhaizhai-settings .setting-item-control > input.zz-mono-input[type],
+.zhaizhai-settings .zz-secret-wrap > input.zz-mono-input[type] {
+  font-family: var(--font-monospace);
   font-size: 12.5px;
-  font-weight: 650;
+}
+
+.zhaizhai-settings .setting-item-control > input::placeholder {
+  color: var(--text-faint);
+}
+
+.zhaizhai-settings :is(input, select, button, summary):focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--zz-accent) 60%, transparent);
+  outline-offset: 2px;
+}
+
+.zhaizhai-settings .checkbox-container:focus-visible {
+  outline: 2px solid var(--zz-accent);
+  outline-offset: 2px;
+}
+
+/* API Key 显隐包装 */
+.zhaizhai-settings .zz-secret-wrap {
+  align-items: center;
+  display: flex;
+  position: relative;
+  width: 240px;
+}
+
+.zhaizhai-settings .zz-secret-wrap > .zz-secret-input {
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border-hover);
+  border-radius: 6px;
+  box-shadow: none;
+  box-sizing: border-box;
+  color: var(--text-normal);
+  font-family: inherit;
+  font-size: 12.5px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 34px 0 10px;
+  width: 100%;
+}
+
+.zhaizhai-settings .zz-secret-wrap > .zz-secret-input:focus {
+  border-color: var(--zz-accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--zz-accent) 22%, transparent);
+  outline: none;
+}
+
+.zhaizhai-settings .zz-secret-wrap > .zz-secret-input:disabled {
+  cursor: not-allowed;
+}
+
+.zhaizhai-settings .zz-secret-toggle {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: 5px;
+  box-shadow: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  display: inline-flex;
+  height: 26px;
+  justify-content: center;
+  padding: 0;
+  position: absolute;
+  right: 4px;
+  transition: background-color 140ms ease, color 140ms ease;
+  width: 26px;
+}
+
+.zhaizhai-settings .zz-secret-toggle:hover:not(:disabled) {
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+
+.zhaizhai-settings .zz-secret-toggle:disabled {
+  cursor: not-allowed;
+  opacity: 0.48;
+}
+
+.zhaizhai-settings .zz-secret-toggle .svg-icon {
+  height: 15px;
+  width: 15px;
+}
+
+/* AI 服务商选「关闭」时下游行置灰禁用 */
+.zhaizhai-settings .zz-ai-field-row.is-disabled {
+  opacity: 0.48;
+}
+
+.zhaizhai-settings .zz-ai-field-row.is-disabled :is(input, select, button) {
+  cursor: not-allowed;
+}
+
+/* 高级与兼容折叠分组 */
+.zhaizhai-settings .zz-settings-collapsible {
+  margin-top: 8px;
+}
+
+.zhaizhai-settings .setting-item.zz-collapsible-summary {
+  align-items: center;
+  border-radius: 6px;
+  border-bottom: 1px solid var(--background-modifier-border);
+  cursor: pointer;
+  display: flex;
+  justify-content: space-between;
+  list-style: none;
+  margin: 0 -6px;
+  padding: 18px 6px 9px;
+  transition: background-color 140ms ease;
+  user-select: none;
+}
+
+.zhaizhai-settings .zz-collapsible-summary::-webkit-details-marker {
+  display: none;
+}
+
+.zhaizhai-settings .zz-collapsible-summary::marker {
+  content: "";
+}
+
+.zhaizhai-settings .zz-collapsible-summary:hover {
+  background: var(--background-modifier-hover);
+}
+
+.zhaizhai-settings .zz-collapsible-summary:focus-visible {
+  outline: 2px solid var(--zz-accent);
+  outline-offset: 2px;
+}
+
+.zhaizhai-settings .zz-settings-collapsible:not([open]) > .zz-collapsible-summary {
+  border-bottom-color: transparent;
+}
+
+.zhaizhai-settings .zz-collapsible-left {
+  align-items: center;
+  display: inline-flex;
   gap: 6px;
-  min-width: 72px;
-  padding: 5px 11px;
+  min-width: 0;
 }
 
-.zhaizhai-settings .zz-mood-settings-name {
-  flex: 1 1 140px;
-  max-width: 240px;
-  min-width: 120px;
+.zhaizhai-settings .zz-collapsible-chevron {
+  align-items: center;
+  color: var(--text-muted);
+  display: inline-flex;
+  flex-shrink: 0;
+  transition: transform 160ms ease, color 160ms ease;
 }
 
-.zhaizhai-settings .zz-mood-settings-name.is-invalid {
+.zhaizhai-settings .zz-collapsible-chevron .svg-icon {
+  height: 14px;
+  width: 14px;
+}
+
+.zhaizhai-settings .zz-settings-collapsible[open] .zz-collapsible-chevron {
+  color: var(--zz-accent);
+  transform: rotate(90deg);
+}
+
+.zhaizhai-settings .zz-collapsible-meta {
+  color: var(--text-faint);
+  flex-shrink: 0;
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.zhaizhai-settings .zz-collapsible-body {
+  padding-top: 2px;
+}
+
+/* ===== 设置页：心情选项编辑器 ===== */
+.zhaizhai-settings .setting-item.zz-mood-setting-head {
+  align-items: flex-start;
+  border-bottom: 0;
+  padding: 13px 0 4px;
+}
+
+.zhaizhai-settings .zz-mood-count {
+  color: var(--text-faint);
+  flex-shrink: 0;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.zhaizhai-settings .zz-mood-editor {
+  border-bottom: 1px solid var(--background-modifier-border);
+  padding: 6px 0 14px;
+}
+
+.zhaizhai-settings .zz-mood-list {
+  background: var(--background-secondary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.zhaizhai-settings .zz-mood-item {
+  border-bottom: 1px solid var(--background-modifier-border);
+  transition: background-color 120ms ease;
+}
+
+.zhaizhai-settings .zz-mood-item:last-child {
+  border-bottom: 0;
+}
+
+.zhaizhai-settings .zz-mood-item.is-selected {
+  background: var(--background-primary);
+}
+
+.zhaizhai-settings .zz-mood-row {
+  align-items: center;
+  display: flex;
+  gap: 8px;
+  padding: 7px 10px;
+}
+
+.zhaizhai-settings .zz-mood-dot-btn {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: 50%;
+  box-shadow: none;
+  cursor: pointer;
+  display: inline-flex;
+  flex-shrink: 0;
+  height: 24px;
+  justify-content: center;
+  padding: 0;
+  transition: background-color 140ms ease, transform 120ms ease;
+  width: 24px;
+}
+
+.zhaizhai-settings .zz-mood-dot-btn:hover {
+  background: var(--background-modifier-hover);
+}
+
+.zhaizhai-settings .zz-mood-dot-btn:active {
+  transform: scale(0.92);
+}
+
+.zhaizhai-settings .zz-mood-dot {
+  background: var(--mc-dot, var(--zz-accent));
+  border-radius: 50%;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--mc-dot, var(--zz-accent)) 18%, transparent);
+  display: block;
+  height: 11px;
+  transition: background-color 150ms ease, box-shadow 150ms ease;
+  width: 11px;
+}
+
+.zhaizhai-settings .zz-mood-name-input {
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  box-shadow: none;
+  color: var(--text-normal);
+  flex: 1 1 auto;
+  font-family: inherit;
+  font-size: 13.5px;
+  font-weight: 500;
+  height: 30px;
+  min-height: 30px;
+  min-width: 0;
+  padding: 0 9px;
+  transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.zhaizhai-settings .zz-mood-name-input:hover {
+  background: var(--background-primary);
+  border-color: var(--background-modifier-border);
+}
+
+.zhaizhai-settings .zz-mood-name-input:focus {
+  background: var(--background-primary);
+  border-color: var(--zz-accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--zz-accent) 22%, transparent);
+  outline: none;
+}
+
+.zhaizhai-settings .zz-mood-name-input.is-invalid {
+  background: var(--background-primary);
   border-color: var(--zz-danger);
+}
+
+.zhaizhai-settings .zz-mood-name-input.is-invalid:focus {
   box-shadow: 0 0 0 2px var(--zz-danger-soft);
 }
 
-.zz-mood-settings-color {
+.zhaizhai-settings .zz-mood-color-btn {
   align-items: center;
-  background: var(--background-secondary);
-  border: 1px solid var(--zz-border-soft);
-  border-radius: 8px;
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 6px;
+  box-shadow: none;
+  color: var(--text-muted);
+  cursor: pointer;
   display: inline-flex;
-  gap: 7px;
-  padding: 3px 8px 3px 4px;
+  flex-shrink: 0;
+  font-family: var(--font-monospace);
+  font-size: 12px;
+  gap: 6px;
+  height: 28px;
+  justify-content: space-between;
+  padding: 0 8px;
+  transition: border-color 140ms ease, color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+  width: 98px;
 }
 
-.zhaizhai-settings .zz-mood-settings-color-input {
-  appearance: none;
+.zhaizhai-settings .zz-mood-color-btn:hover {
+  border-color: var(--background-modifier-border-hover);
+  color: var(--text-normal);
+}
+
+.zhaizhai-settings .zz-mood-color-btn[aria-expanded="true"] {
+  border-color: var(--zz-accent);
+  color: var(--text-normal);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--zz-accent) 22%, transparent);
+}
+
+.zhaizhai-settings .zz-mood-color-btn.is-invalid {
+  background: var(--zz-danger-soft);
+  border-color: var(--zz-danger);
+  color: var(--zz-danger);
+}
+
+.zhaizhai-settings .zz-mood-color-chip {
+  border: 1px solid color-mix(in srgb, var(--text-normal) 18%, transparent);
+  border-radius: 3px;
+  flex-shrink: 0;
+  height: 12px;
+  width: 12px;
+}
+
+.zhaizhai-settings .zz-mood-color-hex {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.zhaizhai-settings .zz-mood-delete-btn {
+  align-items: center;
   background: transparent;
   border: 0;
   border-radius: 6px;
   box-shadow: none;
+  color: var(--text-faint);
   cursor: pointer;
-  height: 26px;
-  min-height: 0;
+  display: inline-flex;
+  flex-shrink: 0;
+  height: 28px;
+  justify-content: center;
   padding: 0;
-  width: 34px;
+  transition: background-color 140ms ease, color 140ms ease, opacity 140ms ease;
+  width: 28px;
 }
 
-.zz-mood-settings-color-input::-webkit-color-swatch-wrapper {
-  padding: 0;
-}
-
-.zz-mood-settings-color-input::-webkit-color-swatch {
-  border: 0;
-  border-radius: 5px;
-}
-
-.zz-mood-settings-color-input.is-invalid {
-  box-shadow: 0 0 0 2px var(--zz-danger);
-}
-
-.zz-mood-settings-hex {
-  color: var(--zz-form-muted);
-  font-family: var(--font-monospace, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
-  font-size: 11.5px;
-  letter-spacing: 0.01em;
-}
-
-.zz-mood-settings-btn,
-.zz-mood-settings-delete {
-  appearance: none;
-  background: var(--background-secondary);
-  border: 1px solid var(--zz-border-soft);
-  border-radius: 7px;
-  box-shadow: none;
-  color: var(--zz-form-text);
-  cursor: pointer;
-  font-family: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  min-height: 30px;
-  padding: 4px 10px;
-}
-
-.zz-mood-settings-delete {
-  color: var(--zz-danger);
-  margin-left: auto;
-}
-
-.zz-mood-settings-delete:hover:not(:disabled) {
+.zhaizhai-settings .zz-mood-delete-btn:hover:not(:disabled) {
   background: var(--zz-danger-soft);
-  border-color: var(--zz-danger-border);
+  color: var(--zz-danger);
 }
 
-.zz-mood-settings-delete:disabled {
+.zhaizhai-settings .zz-mood-delete-btn:disabled {
   cursor: not-allowed;
-  opacity: 0.45;
+  opacity: 0.32;
 }
 
-.zz-mood-settings-btn:hover {
-  border-color: var(--zz-accent);
-  color: var(--zz-accent);
+.zhaizhai-settings .zz-mood-delete-btn .svg-icon {
+  height: 14px;
+  width: 14px;
 }
 
-.zz-mood-settings-swatches {
-  align-items: center;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+.zhaizhai-settings .zz-mood-error {
+  color: var(--zz-danger);
+  display: none;
+  font-size: 11.5px;
+  line-height: 1.35;
+  padding: 0 12px 7px 42px;
 }
 
-.zz-mood-swatch {
-  appearance: none;
-  background: var(--zz-swatch-color, #c8dcc4);
-  border: 2px solid transparent;
-  border-radius: 50%;
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--zz-form-text) 14%, transparent);
-  cursor: pointer;
-  height: 18px;
-  min-height: 0;
-  padding: 0;
-  transition: transform 100ms ease, border-color 100ms ease;
-  width: 18px;
+.zhaizhai-settings .zz-mood-error.is-visible {
+  display: block;
 }
 
-.zz-mood-swatch:hover {
-  transform: scale(1.12);
-}
-
-.zz-mood-swatch.is-active {
-  border-color: var(--zz-form-text);
-  box-shadow: 0 0 0 2px var(--background-primary);
-}
-
-.zz-mood-settings-error,
-.zz-mood-settings-general-error {
+.zhaizhai-settings .zz-mood-general-error {
   color: var(--zz-danger);
   display: none;
   font-size: 12px;
   line-height: 16px;
-}
-
-.zz-mood-settings-error.is-visible,
-.zz-mood-settings-general-error.is-visible {
-  display: block;
-}
-
-.zz-mood-settings-general-error {
   margin-top: 8px;
 }
 
-.zz-mood-settings-actions {
+.zhaizhai-settings .zz-mood-general-error.is-visible {
+  display: block;
+}
+
+.zhaizhai-settings .zz-mood-actions {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: space-between;
+  margin-top: 10px;
+}
+
+.zhaizhai-settings .zz-mood-actions-left {
   align-items: center;
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+.zhaizhai-settings .zz-mood-action-btn {
+  align-items: center;
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border-hover);
+  border-radius: 6px;
+  box-shadow: none;
+  color: var(--text-normal);
+  cursor: pointer;
+  display: inline-flex;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  gap: 5px;
+  height: 30px;
+  padding: 0 11px;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.zhaizhai-settings .zz-mood-action-btn:hover {
+  background: var(--background-modifier-hover);
+  border-color: var(--text-faint);
+}
+
+.zhaizhai-settings .zz-mood-action-btn.is-accent {
+  background: color-mix(in srgb, var(--zz-accent) 12%, transparent);
+  border-color: transparent;
+  color: var(--zz-accent);
+}
+
+.zhaizhai-settings .zz-mood-action-btn.is-accent:hover {
+  background: var(--zz-accent);
+  border-color: var(--zz-accent);
+  color: #ffffff;
+}
+
+.theme-dark .zhaizhai-settings .zz-mood-action-btn.is-accent:hover {
+  color: #10200f;
+}
+
+.zhaizhai-settings .zz-mood-action-btn.is-ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-muted);
+}
+
+.zhaizhai-settings .zz-mood-action-btn.is-ghost:hover {
+  background: var(--background-modifier-hover);
+  border-color: transparent;
+  color: var(--text-normal);
+}
+
+.zhaizhai-settings .zz-mood-action-icon {
+  align-items: center;
+  display: inline-flex;
+}
+
+.zhaizhai-settings .zz-mood-action-icon .svg-icon {
+  height: 13px;
+  width: 13px;
+}
+
+.zhaizhai-settings .zz-mood-status-hint {
+  color: var(--text-faint);
+  font-size: 12px;
+  transition: opacity 200ms ease;
+}
+
+.zhaizhai-settings .zz-mood-status-hint.is-error {
+  color: var(--zz-danger);
+}
+
+.zhaizhai-settings .zz-mood-status-hint.is-success {
+  color: var(--zz-accent);
+}
+
+/* 心情卡片实时预览 */
+.zhaizhai-settings .zz-mood-preview-box {
+  background: var(--background-secondary);
+  border: 1px dashed var(--background-modifier-border-hover);
+  border-radius: 8px;
   margin-top: 12px;
+  padding: 11px 13px;
 }
 
-.zz-mood-settings-tip {
-  color: var(--zz-form-muted);
+.zhaizhai-settings .zz-mood-preview-header {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.zhaizhai-settings .zz-mood-preview-label {
+  color: var(--text-faint);
   font-size: 11.5px;
-  line-height: 16px;
-  margin-left: auto;
+  font-weight: 500;
 }
 
-@media (max-width: 520px) {
-  .zhaizhai-modal {
-    width: calc(100vw - 20px);
+.zhaizhai-settings .zz-mood-preview-pills {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.zhaizhai-settings .zz-mood-preview-pill {
+  align-items: center;
+  background: var(--mc-bg);
+  border: 1px solid var(--mc-border, transparent);
+  border-radius: 999px;
+  box-shadow: none;
+  color: var(--mc-text);
+  cursor: pointer;
+  display: inline-flex;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  gap: 5px;
+  height: 22px;
+  padding: 0 8px;
+  transition: opacity 140ms ease, box-shadow 140ms ease;
+}
+
+.zhaizhai-settings .zz-mood-preview-pill:hover {
+  opacity: 0.92;
+}
+
+.zhaizhai-settings .zz-mood-preview-pill.is-active {
+  box-shadow: 0 0 0 1.5px currentColor;
+}
+
+.zhaizhai-settings .zz-mood-preview-pill-dot {
+  background: var(--mc-dot);
+  border-radius: 50%;
+  flex-shrink: 0;
+  height: 6px;
+  width: 6px;
+}
+
+.zhaizhai-settings .zz-mood-preview-card {
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  border-left: 3px solid var(--mc-dot, var(--zz-accent));
+  border-radius: 7px;
+  padding: 10px 12px;
+  transition: border-color 160ms ease, background-color 160ms ease;
+}
+
+.zhaizhai-settings .zz-mood-preview-top {
+  align-items: center;
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+  margin-bottom: 5px;
+}
+
+.zhaizhai-settings .zz-mood-preview-tag {
+  align-items: center;
+  background: var(--mc-bg);
+  border: 1px solid var(--mc-border);
+  border-radius: 999px;
+  color: var(--mc-text);
+  display: inline-flex;
+  font-size: 11.5px;
+  font-weight: 600;
+  gap: 5px;
+  line-height: 1.55;
+  padding: 1px 8px;
+}
+
+.zhaizhai-settings .zz-mood-preview-tag-dot {
+  background: var(--mc-dot);
+  border-radius: 50%;
+  flex-shrink: 0;
+  height: 6px;
+  width: 6px;
+}
+
+.zhaizhai-settings .zz-mood-preview-meta {
+  color: var(--text-faint);
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.zhaizhai-settings .zz-mood-preview-quote {
+  color: var(--text-normal);
+  font-size: 12.5px;
+  line-height: 1.55;
+  margin: 0;
+}
+
+/* ===== 单实例覆盖式色板弹层（挂于 body，hide() 时销毁） ===== */
+.zz-color-popover {
+  --zz-accent: #3e7f34;
+  --zz-danger: #c94038;
+  --zz-danger-soft: rgba(201, 64, 56, 0.10);
+  --zz-danger-border: rgba(201, 64, 56, 0.28);
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border-hover);
+  border-radius: 10px;
+  box-shadow: var(--shadow-s, 0 6px 20px rgba(0, 0, 0, 0.16));
+  box-sizing: border-box;
+  color: var(--text-normal);
+  display: none;
+  font-family: var(--font-interface);
+  line-height: 1.4;
+  max-width: calc(100vw - 24px);
+  padding: 11px;
+  position: fixed;
+  width: 248px;
+  z-index: var(--layer-popover, 1000);
+}
+
+.zz-color-popover *,
+.zz-color-popover *::before,
+.zz-color-popover *::after {
+  box-sizing: border-box;
+}
+
+.theme-dark .zz-color-popover {
+  --zz-accent: #8bc681;
+  --zz-danger: #eb7268;
+  --zz-danger-soft: rgba(235, 114, 104, 0.16);
+  --zz-danger-border: rgba(235, 114, 104, 0.36);
+}
+
+.zz-color-popover.is-open {
+  animation: zz-popover-in 0.12s ease-out;
+  display: block;
+}
+
+@keyframes zz-popover-in {
+  from {
+    opacity: 0;
+    transform: translateY(-3px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.zz-color-popover .zz-color-popover-title {
+  align-items: center;
+  color: var(--text-muted);
+  display: flex;
+  font-size: 11.5px;
+  font-weight: 500;
+  gap: 8px;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.zz-color-popover .zz-color-popover-title-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.zz-color-popover .zz-color-popover-title-meta {
+  color: var(--text-faint);
+  flex-shrink: 0;
+  font-size: 11px;
+}
+
+.zz-color-popover .zz-color-popover-swatches {
+  display: grid;
+  gap: 6px;
+  grid-template-columns: repeat(7, 1fr);
+  margin-bottom: 10px;
+}
+
+.zz-color-popover .zz-color-swatch {
+  aspect-ratio: 1 / 1;
+  background: var(--zz-swatch-color, var(--background-modifier-border));
+  border: 1px solid rgba(0, 0, 0, 0.12);
+  border-radius: 6px;
+  box-shadow: none;
+  cursor: pointer;
+  padding: 0;
+  position: relative;
+  transition: transform 100ms ease, box-shadow 120ms ease;
+  width: 100%;
+}
+
+.theme-dark .zz-color-popover .zz-color-swatch {
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+.zz-color-popover .zz-color-swatch:hover {
+  transform: scale(1.1);
+}
+
+.zz-color-popover .zz-color-swatch.is-active {
+  box-shadow: 0 0 0 2px var(--background-primary), 0 0 0 3.5px var(--text-normal);
+}
+
+.zz-color-popover .zz-color-swatch.is-active::after {
+  align-items: center;
+  color: #ffffff;
+  content: "✓";
+  display: flex;
+  font-size: 10px;
+  font-weight: 700;
+  inset: 0;
+  justify-content: center;
+  position: absolute;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+}
+
+.zz-color-popover .zz-color-swatch:focus-visible {
+  outline: 2px solid var(--zz-accent);
+  outline-offset: 2px;
+}
+
+.zz-color-popover .zz-color-popover-custom {
+  align-items: center;
+  border-top: 1px solid var(--background-modifier-border);
+  display: flex;
+  gap: 7px;
+  padding-top: 9px;
+}
+
+.zz-color-popover .zz-color-native-wrap {
+  border: 1px solid var(--background-modifier-border-hover);
+  border-radius: 6px;
+  cursor: pointer;
+  flex-shrink: 0;
+  height: 30px;
+  overflow: hidden;
+  position: relative;
+  width: 30px;
+}
+
+.zz-color-popover .zz-color-native-wrap:focus-within {
+  outline: 2px solid var(--zz-accent);
+  outline-offset: 2px;
+}
+
+.zz-color-popover .zz-color-native-input {
+  background: none;
+  border: 0;
+  cursor: pointer;
+  height: calc(100% + 12px);
+  inset: -6px;
+  padding: 0;
+  position: absolute;
+  width: calc(100% + 12px);
+}
+
+.zz-color-popover .zz-color-hex-input {
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border-hover);
+  border-radius: 6px;
+  box-shadow: none;
+  color: var(--text-normal);
+  flex: 1 1 auto;
+  font-family: var(--font-monospace);
+  font-size: 12.5px;
+  height: 30px;
+  min-width: 0;
+  outline: none;
+  padding: 0 8px;
+}
+
+.zz-color-popover .zz-color-hex-input:focus {
+  border-color: var(--zz-accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--zz-accent) 22%, transparent);
+}
+
+.zz-color-popover .zz-color-hex-input.is-invalid {
+  border-color: var(--zz-danger);
+}
+
+.zz-color-popover .zz-color-hex-input.is-invalid:focus {
+  box-shadow: 0 0 0 2px var(--zz-danger-soft);
+}
+
+.zz-color-popover .zz-color-popover-error {
+  color: var(--zz-danger);
+  display: none;
+  font-size: 11px;
+  line-height: 1.35;
+  margin-top: 6px;
+}
+
+.zz-color-popover .zz-color-popover-error.is-visible {
+  display: block;
+}
+
+/* 窄屏：仅非 Toggle / 非 Heading 设置行纵向堆叠；Toggle 行与心情行保持横向 */
+@media (max-width: 560px) {
+  .zhaizhai-settings {
+    max-width: 100%;
   }
 
-  .zhaizhai-settings .setting-item {
+  .zhaizhai-settings .setting-item:not(.setting-item-heading):not(.zz-toggle-setting):not(.zz-mood-setting-head) {
     align-items: stretch;
     flex-direction: column;
     gap: 8px;
   }
 
-  .zhaizhai-settings .setting-item-control,
-  .zhaizhai-settings :is(input[type="text"], input[type="password"], select) {
+  .zhaizhai-settings .setting-item:not(.setting-item-heading):not(.zz-toggle-setting):not(.zz-mood-setting-head) .setting-item-control {
+    justify-content: stretch;
+  }
+
+  .zhaizhai-settings .setting-item-control > :is(input[type="text"], input[type="url"], input[type="password"], select),
+  .zhaizhai-settings .zz-secret-wrap {
     max-width: none;
     width: 100%;
   }
 
-  .zhaizhai-settings .zz-mood-settings-name {
-    flex-basis: 100%;
-    max-width: none;
+  .zhaizhai-settings .zz-mood-row {
+    gap: 6px;
+    padding: 6px 8px;
   }
 
-  .zz-mood-settings-tip {
-    flex-basis: 100%;
-    margin-left: 0;
+  .zhaizhai-settings .zz-mood-color-btn {
+    font-size: 11.5px;
+    padding: 0 6px;
+    width: 90px;
+  }
+
+  .zhaizhai-settings .zz-mood-error {
+    padding-left: 36px;
+  }
+
+  .zhaizhai-settings .zz-mood-preview-box {
+    padding: 10px;
+  }
+
+  .zhaizhai-settings .setting-item.zz-collapsible-summary {
+    margin: 0;
+    padding: 16px 2px 9px;
+  }
+
+  .zz-color-popover {
+    max-width: calc(100vw - 24px);
   }
 }
 

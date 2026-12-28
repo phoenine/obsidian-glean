@@ -49,7 +49,6 @@ const settings: ZhaiZhaiSettings = {
     "治愈": "#269ea1"
   },
   defaultStatus: "在读",
-  includeThinkingCallouts: true,
   includeDataviewSection: true,
   wrapNameInBookBrackets: true,
   homeFile: "",
@@ -183,8 +182,7 @@ includes(excerptContent, "  - 觉醒", "标签列表");
 includes(excerptContent, "mood: 成长", "心情");
 includes(excerptContent, "chapter: 1", "章节");
 includes(excerptContent, "page: 12", "页码");
-includes(excerptContent, "## 思考卡片", "思考卡片标题");
-includes(excerptContent, "> [!note] Topic", "callout 骨架");
+check("新建摘抄默认不预写空的思考卡片", !excerptContent.includes("## 思考卡片") && !excerptContent.includes("> [!note] Topic"), excerptContent);
 
 // ---- 扫描结果 ----
 console.log("再次扫描");
@@ -257,14 +255,48 @@ includes(afterThinkingWrite, "> [!quote] 教练点评", "更新思考卡片后�
 includes(afterThinkingWrite, "> ★★★★☆", "更新思考卡片后星标仍在");
 includes(afterThinkingWrite, "> 写思考后点评还在", "更新思考卡片后主题已改");
 
-// 从真实 KnowledgeOS 骨架文件读取空思考卡
+// 新建摘抄不预写空骨架；写思考卡按需写入（无内容不新增、有内容保持既有六区块格式）
 const realExcerpt = await excerpts.createExcerpt({
   book: newBook!,
   quote: "骨架测试。",
   chapter: "", page: "", insight: "", tags: [], mood: ""
 });
+const realExcerptContent = await app.vault.read(realExcerpt);
+check("新建摘抄正文无思考卡片", !realExcerptContent.includes("## 思考卡片") && !realExcerptContent.includes("> [!note] Topic"), realExcerptContent);
 const realEmpty = await excerpts.readThinkingCard(realExcerpt);
 check("空骨架读回全空字段", realEmpty.topic === "" && realEmpty.kid === "" && realEmpty.final === "");
+const emptyCard = { topic: "", initial: "", kid: "", gap: "", analogy: "", final: "" };
+await excerpts.writeThinkingCard(realExcerpt, emptyCard);
+check("writeThinkingCard 空内容不向新笔记写入空骨架", !(await app.vault.read(realExcerpt)).includes("## 思考卡片"));
+await excerpts.writeThinkingCard(realExcerpt, { ...emptyCard, topic: "按需写入的主题" });
+const onDemandContent = await app.vault.read(realExcerpt);
+includes(onDemandContent, "> [!note] Topic\n> 按需写入的主题", "writeThinkingCard 按需写入主题");
+includes(onDemandContent, "> [!abstract] Initial Understanding\n> ", "按需写入保持六区块既有格式");
+includes(onDemandContent, "> [!success] Final Explanation\n> ", "按需写入包含最终解释区块");
+check("按需写入保留 frontmatter", onDemandContent.includes("quote: 骨架测试。") && onDemandContent.includes("book_key: "), onDemandContent);
+check("按需写入后可读回内容", (await excerpts.readThinkingCard(realExcerpt)).topic === "按需写入的主题");
+await excerpts.writeThinkingCard(realExcerpt, emptyCard);
+check("已有思考卡片区块的笔记写空卡仍保留既有区块", (await app.vault.read(realExcerpt)).includes("## 思考卡片"));
+
+// 带部分思考内容的新建摘抄仍写入完整六区块格式
+const partialThinkingFile = await excerpts.createExcerpt({
+  book: newBook!,
+  quote: "部分思考内容。",
+  chapter: "", page: "", insight: "", tags: [], mood: ""
+}, { ...emptyCard, topic: "只填主题" });
+const partialThinkingContent = await app.vault.read(partialThinkingFile);
+includes(partialThinkingContent, "## 思考卡片", "带思考内容时写入标题");
+includes(partialThinkingContent, "> [!note] Topic\n> 只填主题", "带思考内容时写入字段内容");
+includes(partialThinkingContent, "> [!abstract] Initial Understanding\n> ", "带思考内容时保持完整六区块格式");
+
+// 旧笔记兼容：已有空骨架可正常读取，编辑保存后保持既有行为
+const oldSkeletonFile = app.vault.getAbstractFileByPath("读书卡片/文章摘要_2026-04-11-11-45-10.md") as TFile;
+const oldSkeletonCard = await excerpts.readThinkingCard(oldSkeletonFile);
+check("存量旧骨架笔记可正常读取", oldSkeletonCard.topic === "" && oldSkeletonCard.final === "");
+await excerpts.writeThinkingCard(oldSkeletonFile, { ...emptyCard, topic: "旧笔记新主题" });
+const oldSkeletonContent = await app.vault.read(oldSkeletonFile);
+includes(oldSkeletonContent, "> [!note] Topic\n> 旧笔记新主题", "旧骨架笔记编辑保存写入新内容");
+check("旧骨架笔记编辑保留原 frontmatter", oldSkeletonContent.includes("quote: 优势取向可以带来希望"), oldSkeletonContent);
 
 // ---- 路径路由辅助 ----
 console.log("路径路由辅助（数据层）");
@@ -283,7 +315,7 @@ const updatedExcerptContent = await app.vault.read(excerptFile);
 includes(updatedExcerptContent, "quote: 更新后的摘抄内容。", "quote 已更新");
 includes(updatedExcerptContent, "insight: 更新后的感悟", "insight 已更新");
 includes(updatedExcerptContent, "book_key: ", "book_key 保留");
-includes(updatedExcerptContent, "## 思考卡片", "正文思考卡片保留");
+check("无思考卡片的新摘抄更新属性后不新增空骨架", !updatedExcerptContent.includes("## 思考卡片"), updatedExcerptContent);
 const reParsed = excerpts.getExcerptByFile(excerptFile);
 check("更新后重新解析", reParsed?.quote === "更新后的摘抄内容。" && reParsed?.insight === "更新后的感悟");
 
@@ -1620,7 +1652,7 @@ check("编辑后重新解析", edited?.score === 4.2 && edited?.status === "读�
 
 // ---- 关闭 callout/dataview 开关 ----
 console.log("开关关闭时");
-const minimalSettings = { ...settings, includeThinkingCallouts: false, includeDataviewSection: false };
+const minimalSettings = { ...settings, includeDataviewSection: false };
 const booksMin = new BookService(app, () => minimalSettings);
 const excerptsMin = new ExcerptService(app, () => minimalSettings);
 const minimalBook = await booksMin.createBook({
@@ -1635,7 +1667,7 @@ const minimalExcerpt = await excerptsMin.createExcerpt({
   chapter: "", page: "", insight: "", tags: [], mood: ""
 });
 const minimalExcerptContent = await app.vault.read(minimalExcerpt);
-check("不写入 callout 骨架", !minimalExcerptContent.includes("思考卡片"));
+check("默认不写入思考卡片空骨架", !minimalExcerptContent.includes("思考卡片"));
 
 // ---- 聚合浏览派生与删除联动（真实服务扫描） ----
 console.log("聚合浏览派生与删除联动（真实服务扫描）");

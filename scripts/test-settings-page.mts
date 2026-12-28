@@ -1,0 +1,874 @@
+/**
+ * Item 68 设置页重新设计测试（静态结构 + 真实交互逻辑，不依赖无头浏览器）：
+ * - 旧 data.json 含 includeThinkingCallouts 静默忽略且不丢其他设置；
+ * - 四分区白话标题 / 文案 / 无内部术语 / 思考卡开关移除；
+ * - 高级与兼容默认折叠与两项开关；
+ * - AI 服务商切换下游置灰禁用、API Key 默认隐藏与显隐切换；
+ * - 心情紧凑单行编辑器、单实例色板弹层、校验、hex 规范化、添加/删除/恢复默认；
+ * - hide / display 清理监听器与弹层 DOM 幂等。
+ */
+import { readFile } from "node:fs/promises";
+import {
+  App,
+  getMockElement,
+  getSettingTabDocument
+} from "./mocks/obsidian-mock.ts";
+import { MockEvent } from "./mocks/dom-mock.ts";
+import { DEFAULT_SETTINGS, normalizeSettings, ZhaiZhaiSettingTab } from "../src/settings.ts";
+import {
+  DEFAULT_MOOD_COLORS,
+  DEFAULT_MOOD_NAMES,
+  MOOD_COLOR_SWATCHES,
+  normalizeHexColor
+} from "../src/utils/mood-colors.ts";
+import type ZhaiZhaiPlugin from "../src/main.ts";
+import type { ZhaiZhaiSettings } from "../src/types.ts";
+
+let failures = 0;
+let assertions = 0;
+
+function check(name: string, condition: boolean, detail?: string): void {
+  assertions += 1;
+  if (condition) {
+    console.log(`  ok  ${name}`);
+  } else {
+    failures += 1;
+    console.error(`FAIL  ${name}${detail ? `\n  ${detail}` : ""}`);
+  }
+}
+
+function makeAiConfig(overrides: Partial<ZhaiZhaiSettings["aiModel"]> = {}): ZhaiZhaiSettings["aiModel"] {
+  return {
+    runtime: "openai-compatible",
+    apiBaseUrl: "https://api.openai.com/v1",
+    apiKey: "",
+    model: "gpt-4o-mini",
+    ...overrides
+  };
+}
+
+function makePlugin(overrides: Partial<ZhaiZhaiSettings> = {}): {
+  plugin: { settings: ZhaiZhaiSettings; saveSettings: () => Promise<void> };
+  saves: () => number;
+} {
+  const settings = normalizeSettings({
+    ...DEFAULT_SETTINGS,
+    ...overrides,
+    aiModel: overrides.aiModel ?? makeAiConfig()
+  });
+  let saveCount = 0;
+  const plugin = {
+    settings,
+    saveSettings: async (): Promise<void> => {
+      saveCount += 1;
+    }
+  };
+  return { plugin, saves: () => saveCount };
+}
+
+function setup(overrides: Partial<ZhaiZhaiSettings> = {}) {
+  const { plugin, saves } = makePlugin(overrides);
+  const app = new App({});
+  const tab = new ZhaiZhaiSettingTab(
+    app as unknown as ConstructorParameters<typeof ZhaiZhaiSettingTab>[0],
+    plugin as unknown as ZhaiZhaiPlugin
+  );
+  tab.display();
+  const container = getMockElement(tab.containerEl);
+  const doc = getSettingTabDocument(tab.containerEl);
+  const win = doc.defaultView;
+  return { tab, plugin, container, doc, win, saves };
+}
+
+function fire(target: { dispatchEvent(event: unknown): boolean }, type: string, init: Record<string, unknown> = {}): void {
+  target.dispatchEvent(new MockEvent(type, init));
+}
+
+function setInputValue(input: ReturnType<typeof getMockElement>, value: string): void {
+  input.value = value;
+  fire(input, "input");
+}
+
+function settingByName(container: ReturnType<typeof getMockElement>, name: string) {
+  const item = container.querySelectorAll(".setting-item").find(
+    (element) => element.querySelector(".setting-item-name")?.textContent === name
+  );
+  if (!item) throw new Error(`未找到设置项：${name}`);
+  return item;
+}
+
+function settingDescText(container: ReturnType<typeof getMockElement>, name: string): string {
+  return settingByName(container, name).querySelector(".setting-item-description")?.textContent ?? "";
+}
+
+function moodRow(container: ReturnType<typeof getMockElement>, index: number) {
+  const row = container.querySelectorAll(".zz-mood-item")[index];
+  if (!row) throw new Error(`未找到第 ${index + 1} 行心情`);
+  return row;
+}
+
+const forbiddenTerms = ["渲染块", "callout", "骨架", "glean-book", "dataviewjs", "信息卡片块"];
+
+console.log("旧 data.json 兼容：includeThinkingCallouts 静默忽略");
+{
+  let normalized: ZhaiZhaiSettings | null = null;
+  let threw = false;
+  try {
+    normalized = normalizeSettings({
+      booksFolder: "我的书",
+      excerptsFolder: "我的摘抄",
+      moods: ["冷静", "专注"],
+      moodColors: { "专注": "#FF8800" },
+      defaultStatus: "读完",
+      includeThinkingCallouts: false,
+      includeDataviewSection: false,
+      wrapNameInBookBrackets: false,
+      homeFile: "Custom/Home.base",
+      aiModel: {
+        runtime: "ollama",
+        apiBaseUrl: "http://localhost:11434/v1",
+        apiKey: "sk-test",
+        model: "qwen2.5"
+      }
+    });
+  } catch {
+    threw = true;
+  }
+  check("含 includeThinkingCallouts 的旧 data.json 归一化不报错", !threw && normalized !== null);
+  check(
+    "归一化结果与默认设置均不再暴露 includeThinkingCallouts",
+    normalized !== null
+      && !Object.prototype.hasOwnProperty.call(normalized, "includeThinkingCallouts")
+      && !("includeThinkingCallouts" in normalized)
+      && !("includeThinkingCallouts" in DEFAULT_SETTINGS)
+      && !JSON.stringify(normalized).includes("includeThinkingCallouts")
+  );
+  check(
+    "旧 data.json 的其他设置全部保留不丢",
+    normalized !== null
+      && normalized.booksFolder === "我的书"
+      && normalized.excerptsFolder === "我的摘抄"
+      && normalized.defaultStatus === "读完"
+      && normalized.moods.join(",") === "冷静,专注"
+      && normalized.moodColors["专注"] === "#ff8800"
+      && normalizeHexColor(normalized.moodColors["冷静"]) === "#3e84e6"
+      && normalized.includeDataviewSection === false
+      && normalized.wrapNameInBookBrackets === false
+      && normalized.homeFile === "Custom/Home.base"
+      && normalized.aiModel.runtime === "ollama"
+      && normalized.aiModel.apiBaseUrl === "http://localhost:11434/v1"
+      && normalized.aiModel.apiKey === "sk-test"
+      && normalized.aiModel.model === "qwen2.5",
+    JSON.stringify(normalized)
+  );
+}
+
+console.log("四分区白话重构与静态结构");
+{
+  const { tab, plugin, container, doc, saves } = setup();
+  check("容器 class 为 zhaizhai-settings", container.classList.contains("zhaizhai-settings"));
+  check(
+    "移除顶部 h2、导语与旧 settingsSection 卡片包装",
+    !container.querySelector("h2")
+      && !container.querySelector(".zz-settings-intro")
+      && !container.querySelector(".zz-settings-section")
+      && !container.querySelector(".zz-settings-section-header")
+  );
+
+  const headings = container.querySelectorAll(".zz-settings-heading");
+  check(
+    "使用原生 Obsidian 分组标题并按顺序渲染四分区",
+    headings.length === 4
+      && headings[0].textContent === "目录"
+      && headings[0].classList.contains("setting-item-heading")
+      && headings[1].textContent === "摘抄与书籍"
+      && headings[1].classList.contains("setting-item-heading")
+      && headings[2].textContent === "AI 教练"
+      && headings[2].classList.contains("setting-item-heading")
+      && headings[3].textContent.includes("高级与兼容")
+      && headings[3].classList.contains("zz-collapsible-summary"),
+    headings.map((heading) => heading.textContent).join(" | ")
+  );
+
+  const expectedItems: Array<[string, string]> = [
+    ["书籍目录", "新建书籍笔记存放的文件夹"],
+    ["摘抄目录", "保存摘抄笔记存放的文件夹"],
+    ["默认状态", "新建书籍时的默认阅读状态"],
+    ["心情选项", "自定义摘抄可选的心情与颜色，点击色值可打开色板快速调整"],
+    ["AI 服务商", "用于摘抄推荐类比与思考点评的 AI 服务，选「关闭」可停用"],
+    ["API 地址", "服务商提供的接口地址，本地服务可直接使用默认地址"],
+    ["API Key", "云端服务需要填写，仅保存在本地；本地模型可留空"],
+    ["模型", "填写要使用的模型名称，如 gpt-4o-mini、deepseek-chat 等"],
+    [
+      "书籍笔记里显示摘抄卡片墙",
+      "需要安装 Dataview 插件；开启后新建书籍笔记会附带卡片墙，关闭后新书笔记保持简洁，已有笔记不受影响"
+    ],
+    ["书名自动加书名号《》", "新建书籍文件命名为《书名》.md，已有文件不受影响"]
+  ];
+  for (const [name, desc] of expectedItems) {
+    const item = container.querySelectorAll(".setting-item, .zz-mood-setting-head").find(
+      (element) => element.querySelector(".setting-item-name")?.textContent === name
+    );
+    check(
+      `设置项「${name}」存在且说明文案为白话定稿`,
+      Boolean(item) && item?.querySelector(".setting-item-description")?.textContent === desc,
+      `${name} -> ${item?.querySelector(".setting-item-description")?.textContent ?? "(missing)"}`
+    );
+  }
+
+  const names = container.querySelectorAll(".setting-item-name").map((element) => element.textContent);
+  check(
+    "默认状态位于心情选项之上，分区顺序正确",
+    names.indexOf("默认状态") >= 0
+      && names.indexOf("心情选项") >= 0
+      && names.indexOf("默认状态") < names.indexOf("心情选项")
+      && names.indexOf("书籍目录") < names.indexOf("摘抄目录")
+      && names.indexOf("摘抄目录") < names.indexOf("默认状态")
+      && names.indexOf("心情选项") < names.indexOf("AI 服务商")
+      && names.indexOf("模型") < names.indexOf("书籍笔记里显示摘抄卡片墙")
+  );
+
+  const renderedText = doc.body.textContent;
+  check(
+    "界面文案（含弹层）不含内部术语与旧设置项标题",
+    forbiddenTerms.every((term) => !renderedText.includes(term))
+      && !renderedText.includes("摘抄正文写入思考卡片")
+      && !renderedText.includes("新书正文写入读书卡片渲染块")
+      && !renderedText.includes("运行环境")
+      && !renderedText.includes("Base URL")
+      && !renderedText.includes("保存与书籍")
+      && !renderedText.includes("摘抄录入")
+      && !renderedText.includes("重置默认")
+      && !renderedText.includes("至少保留一个心情"),
+    renderedText.slice(0, 600)
+  );
+  const settingsSource = await readFile("src/settings.ts", "utf8");
+  check(
+    "settings.ts 中不再出现思考卡开关字段与内部术语",
+    !settingsSource.includes("includeThinkingCallouts")
+      && !settingsSource.includes("摘抄正文写入思考卡片")
+      && forbiddenTerms.every((term) => !settingsSource.includes(term))
+  );
+
+  const details = container.querySelector("details.zz-settings-collapsible");
+  const summary = container.querySelector(".zz-collapsible-summary");
+  check(
+    "高级与兼容使用 details 默认折叠并带无障碍属性",
+    Boolean(details)
+      && details.tagName.toLowerCase() === "details"
+      && !details.hasAttribute("open")
+      && Boolean(summary)
+      && summary?.tagName.toLowerCase() === "summary"
+      && summary?.getAttribute("aria-expanded") === "false"
+      && Boolean(summary?.querySelector('[data-icon="chevron-right"]'))
+      && summary?.querySelector(".zz-collapsible-meta")?.textContent === "2 项兼容设置"
+      && Boolean(summary?.querySelector(".zz-collapsible-chevron")),
+    doc.body.textContent.slice(0, 300)
+  );
+  const detailsToggles = details.querySelectorAll(".zz-toggle-setting");
+  check(
+    "折叠区内含两项兼容开关（默认均开启）",
+    detailsToggles.length === 2
+      && detailsToggles[0].querySelector(".setting-item-name")?.textContent === "书籍笔记里显示摘抄卡片墙"
+      && detailsToggles[1].querySelector(".setting-item-name")?.textContent === "书名自动加书名号《》"
+      && detailsToggles.every((row) => row.querySelector(".checkbox-container")?.classList.contains("is-enabled")),
+    detailsToggles.map((row) => row.textContent).join(" | ")
+  );
+  details.setAttribute("open", "");
+  fire(details, "toggle", { bubbles: false });
+  check("折叠区展开时 aria-expanded 同步为 true", summary?.getAttribute("aria-expanded") === "true");
+
+  const firstToggle = detailsToggles[0].querySelector(".checkbox-container");
+  const secondToggle = detailsToggles[1].querySelector(".checkbox-container");
+  const savesBeforeToggles = saves();
+  firstToggle?.click();
+  check(
+    "切换「书籍笔记里显示摘抄卡片墙」立即更新设置并持久化",
+    plugin.settings.includeDataviewSection === false
+      && !firstToggle?.classList.contains("is-enabled")
+      && saves() === savesBeforeToggles + 1
+  );
+  secondToggle?.click();
+  check(
+    "切换「书名自动加书名号《》」立即更新设置并持久化",
+    plugin.settings.wrapNameInBookBrackets === false
+      && !secondToggle?.classList.contains("is-enabled")
+      && saves() === savesBeforeToggles + 2
+  );
+
+  tab.hide();
+}
+
+console.log("目录 / 默认状态 / AI 教练与 API Key 显隐");
+{
+  const { tab, plugin, container, saves } = setup({
+    aiModel: makeAiConfig({ apiKey: "sk-initial" })
+  });
+  const booksInput = container.querySelector(".zz-books-folder-input");
+  const excerptsInput = container.querySelector(".zz-excerpts-folder-input");
+  check("目录输入存在并回显当前设置", booksInput?.value === "Books" && excerptsInput?.value === "读书卡片");
+
+  const savesBeforeInvalid = saves();
+  setInputValue(booksInput, "/absolute/path");
+  check(
+    "非法书籍目录被拦截：不改设置、不保存并由 Notice 提示",
+    plugin.settings.booksFolder === "Books" && saves() === savesBeforeInvalid
+  );
+  setInputValue(booksInput, " NewBooks ");
+  check(
+    "合法书籍目录即时保存",
+    plugin.settings.booksFolder === "NewBooks" && saves() === savesBeforeInvalid + 1
+  );
+  booksInput.value = "SomethingElse";
+  fire(booksInput, "blur");
+  check("失焦时非法/未保存输入回填已保存目录", booksInput.value === "NewBooks");
+  setInputValue(booksInput, "NewBooks/");
+  fire(booksInput, "blur");
+  check("合法斜杠规范写回目录并回填展示", plugin.settings.booksFolder === "NewBooks" && booksInput.value === "NewBooks");
+  setInputValue(excerptsInput, "NewExcerpts");
+  check("摘抄目录即时保存", plugin.settings.excerptsFolder === "NewExcerpts");
+
+  const statusSelect = container.querySelector(".zz-default-status-select");
+  statusSelect.value = "读完";
+  fire(statusSelect, "change");
+  check("默认状态下拉即时保存", plugin.settings.defaultStatus === "读完");
+
+  const runtimeSelect = container.querySelector(".zz-ai-runtime-select");
+  const baseUrlInput = container.querySelector(".zz-ai-base-url-input");
+  const apiKeyInput = container.querySelector(".zz-secret-input");
+  const apiKeyToggle = container.querySelector(".zz-secret-toggle");
+  const modelInput = container.querySelector(".zz-ai-model-input");
+  const aiRows = container.querySelectorAll(".zz-ai-field-row");
+  check(
+    "AI 字段结构与默认全启用",
+    aiRows.length === 3
+      && baseUrlInput?.value === "https://api.openai.com/v1"
+      && modelInput?.value === "gpt-4o-mini"
+      && !baseUrlInput?.disabled
+      && !apiKeyInput?.disabled
+      && !apiKeyToggle?.disabled
+      && !modelInput?.disabled
+      && aiRows.every((row) => !row.classList.contains("is-disabled"))
+  );
+
+  const savesBeforeDisable = saves();
+  runtimeSelect.value = "disabled";
+  fire(runtimeSelect, "change");
+  check(
+    "选「关闭」时下游三项置灰禁用但保留已填值不清空",
+    plugin.settings.aiModel.runtime === "disabled"
+      && plugin.settings.aiModel.apiBaseUrl === "https://api.openai.com/v1"
+      && baseUrlInput.disabled === true
+      && apiKeyInput.disabled === true
+      && apiKeyToggle.disabled === true
+      && modelInput.disabled === true
+      && baseUrlInput.value === "https://api.openai.com/v1"
+      && modelInput.value === "gpt-4o-mini"
+      && apiKeyInput.value === "sk-initial"
+      && aiRows.every((row) => row.classList.contains("is-disabled"))
+      && saves() === savesBeforeDisable + 1
+  );
+  const disabledKeyType = apiKeyInput.type;
+  apiKeyToggle.click();
+  check("禁用状态下 API Key 显隐按钮不响应", apiKeyInput.type === disabledKeyType);
+
+  runtimeSelect.value = "ollama";
+  fire(runtimeSelect, "change");
+  check(
+    "切换 AI 服务商同步更新 API 地址 DOM 并恢复启用",
+    plugin.settings.aiModel.runtime === "ollama"
+      && plugin.settings.aiModel.apiBaseUrl === "http://localhost:11434/v1"
+      && baseUrlInput.value === "http://localhost:11434/v1"
+      && baseUrlInput.disabled === false
+      && apiKeyInput.disabled === false
+      && apiKeyToggle.disabled === false
+      && modelInput.disabled === false
+      && aiRows.every((row) => !row.classList.contains("is-disabled"))
+  );
+  runtimeSelect.value = "lm-studio";
+  fire(runtimeSelect, "change");
+  check(
+    "切换 LM Studio 同步更新 API 地址 DOM",
+    plugin.settings.aiModel.apiBaseUrl === "http://localhost:1234/v1" && baseUrlInput.value === "http://localhost:1234/v1"
+  );
+
+  check(
+    "API Key 默认 password 且带眼形显隐按钮",
+    apiKeyInput.type === "password"
+      && apiKeyToggle.getAttribute("aria-label") === "显示 API Key"
+      && apiKeyToggle.getAttribute("aria-pressed") === "false"
+      && Boolean(apiKeyToggle.querySelector('[data-icon="eye"]'))
+  );
+  const savesBeforeVisibility = saves();
+  apiKeyToggle.click();
+  check(
+    "点击眼形按钮显示 API Key，仅切显示不改保存值",
+    apiKeyInput.type === "text"
+      && apiKeyToggle.getAttribute("aria-label") === "隐藏 API Key"
+      && apiKeyToggle.getAttribute("aria-pressed") === "true"
+      && Boolean(apiKeyToggle.querySelector('[data-icon="eye-off"]'))
+      && plugin.settings.aiModel.apiKey === "sk-initial"
+      && saves() === savesBeforeVisibility
+  );
+  apiKeyToggle.click();
+  check(
+    "再次点击恢复隐藏",
+    apiKeyInput.type === "password"
+      && apiKeyToggle.getAttribute("aria-label") === "显示 API Key"
+      && apiKeyToggle.getAttribute("aria-pressed") === "false"
+      && Boolean(apiKeyToggle.querySelector('[data-icon="eye"]'))
+  );
+  setInputValue(apiKeyInput, " sk-updated ");
+  check("API Key 修改即时保存（去首尾空白）", plugin.settings.aiModel.apiKey === "sk-updated");
+  setInputValue(modelInput, " deepseek-chat ");
+  check("模型修改即时保存", plugin.settings.aiModel.model === "deepseek-chat");
+  tab.hide();
+
+  const disabledSetup = setup({ aiModel: makeAiConfig({ runtime: "disabled", apiKey: "sk-keep" }) });
+  check(
+    "以「关闭」状态渲染时初始化即禁用下游三项",
+    disabledSetup.container.querySelector(".zz-ai-base-url-input")?.disabled === true
+      && disabledSetup.container.querySelector(".zz-secret-input")?.disabled === true
+      && disabledSetup.container.querySelector(".zz-secret-toggle")?.disabled === true
+      && disabledSetup.container.querySelector(".zz-ai-model-input")?.disabled === true
+      && disabledSetup.container.querySelectorAll(".zz-ai-field-row").every((row) => row.classList.contains("is-disabled"))
+      && disabledSetup.plugin.settings.aiModel.apiKey === "sk-keep"
+  );
+  disabledSetup.tab.hide();
+}
+
+console.log("心情编辑器：紧凑单行结构 / 预览 / 单实例色板");
+{
+  const { tab, plugin, container, doc, win, saves } = setup();
+  const moodItems = container.querySelectorAll(".zz-mood-item");
+  check(
+    "默认渲染 5 行紧凑心情，计数与结构正确",
+    moodItems.length === 5
+      && container.querySelector(".zz-mood-count")?.textContent === "5 项"
+      && moodItems.every((item) => {
+        const row = item.querySelector(".zz-mood-row");
+        const children = row?.children.map((child) => child.className) ?? [];
+        return Boolean(item.querySelector(".zz-mood-dot-btn"))
+          && Boolean(item.querySelector(".zz-mood-dot.zz-mood-themed"))
+          && Boolean(item.querySelector(".zz-mood-name-input"))
+          && Boolean(item.querySelector(".zz-mood-color-btn"))
+          && Boolean(item.querySelector(".zz-mood-color-chip"))
+          && Boolean(item.querySelector(".zz-mood-color-hex"))
+          && Boolean(item.querySelector(".zz-mood-delete-btn [data-icon=\"trash-2\"]"))
+          && children.length === 4
+          && children[0].includes("zz-mood-dot-btn")
+          && children[1].includes("zz-mood-name-input")
+          && children[2].includes("zz-mood-color-btn")
+          && children[3].includes("zz-mood-delete-btn")
+          && Boolean(item.querySelector(".zz-mood-error[role=\"alert\"]"));
+      })
+      && moodItems.map((item) => item.querySelector(".zz-mood-name-input")?.value).join(",") === DEFAULT_MOOD_NAMES.join(",")
+      && moodItems.map((item) => item.querySelector(".zz-mood-color-hex")?.textContent).join(",")
+        === DEFAULT_MOOD_NAMES.map((name) => DEFAULT_MOOD_COLORS[name]).join(","),
+    moodItems.map((item) => item.textContent).join(" | ")
+  );
+  check(
+    "移除行内名称胶囊预览与每行平铺 14 色板",
+    !container.querySelector(".zz-mood-settings-preview")
+      && !container.querySelector(".zz-mood-settings-preview-name")
+      && !container.querySelector(".zz-mood-settings-swatches")
+      && !container.querySelector(".zz-mood-swatch")
+      && container.querySelectorAll(".zz-mood-settings-row").length === 0
+  );
+  const previewBox = container.querySelector(".zz-mood-preview-box");
+  const previewPills = container.querySelectorAll(".zz-mood-preview-pill");
+  const previewCard = container.querySelector(".zz-mood-preview-card");
+  const previewTagLabel = container.querySelector(".zz-mood-preview-tag-label");
+  check(
+    "保留底部卡片标签实时预览并初始联动首项配色",
+    Boolean(previewBox)
+      && container.querySelector(".zz-mood-preview-label")?.textContent === "卡片标签实时预览"
+      && previewPills.length === 5
+      && previewPills[0].classList.contains("is-active")
+      && previewTagLabel?.textContent === "冷静"
+      && previewCard?.style.getPropertyValue("--zz-mood-light-dot") === DEFAULT_MOOD_COLORS["冷静"]
+      && previewCard?.style.getPropertyValue("--zz-mood-dark-dot") === "#74b0fc",
+    `${previewTagLabel?.textContent} / ${previewCard?.style.getPropertyValue("--zz-mood-light-dot")}`
+  );
+
+  const popover = doc.body.querySelector(".zz-color-popover");
+  const swatches = doc.body.querySelectorAll(".zz-color-swatch");
+  const nativeInput = doc.body.querySelector(".zz-color-native-input");
+  const hexInput = doc.body.querySelector(".zz-color-hex-input");
+  check(
+    "单实例色板弹层默认隐藏且结构齐全",
+    doc.body.querySelectorAll(".zz-color-popover").length === 1
+      && Boolean(popover)
+      && popover?.getAttribute("role") === "dialog"
+      && popover?.getAttribute("aria-label") === "选择心情颜色"
+      && !popover?.classList.contains("is-open")
+      && swatches.length === 14
+      && swatches.map((swatch) => swatch.getAttribute("data-color")).join(",") === MOOD_COLOR_SWATCHES.join(",")
+      && nativeInput?.type === "color"
+      && hexInput?.getAttribute("aria-label") === "十六进制颜色值"
+      && Boolean(doc.body.querySelector(".zz-color-popover-error[role=\"alert\"]"))
+  );
+
+  const firstColorBtn = moodRow(container, 0).querySelector(".zz-mood-color-btn");
+  const firstDotBtn = moodRow(container, 0).querySelector(".zz-mood-dot-btn");
+  const secondColorBtn = moodRow(container, 1).querySelector(".zz-mood-color-btn");
+  firstColorBtn.click();
+  check(
+    "点击颜色按钮打开单实例弹层并同步标题/色值/焦点",
+    popover.classList.contains("is-open")
+      && popover.getAttribute("aria-hidden") === "false"
+      && firstColorBtn.getAttribute("aria-expanded") === "true"
+      && firstDotBtn.getAttribute("aria-expanded") === "true"
+      && doc.body.querySelector(".zz-color-popover-title-text")?.textContent?.includes("冷静") === true
+      && hexInput.value === "#3e84e6"
+      && nativeInput.value === "#3e84e6"
+      && swatches.filter((swatch) => swatch.classList.contains("is-active")).length === 1
+      && swatches.find((swatch) => swatch.classList.contains("is-active"))?.getAttribute("data-color") === "#3e84e6"
+      && doc.activeElement === hexInput
+  );
+  secondColorBtn.click();
+  check(
+    "切换另一行仍复用同一弹层实例（不创建第二个）",
+    doc.body.querySelectorAll(".zz-color-popover").length === 1
+      && firstColorBtn.getAttribute("aria-expanded") === "false"
+      && secondColorBtn.getAttribute("aria-expanded") === "true"
+      && doc.body.querySelector(".zz-color-popover-title-text")?.textContent?.includes("警醒") === true
+      && hexInput.value === "#e35c5c"
+      && swatches.find((swatch) => swatch.classList.contains("is-active"))?.getAttribute("data-color") === "#e35c5c"
+  );
+
+  fire(doc, "keydown", { key: "Escape" });
+  check(
+    "Esc 关闭弹层并把焦点归还触发按钮",
+    !popover.classList.contains("is-open")
+      && secondColorBtn.getAttribute("aria-expanded") === "false"
+      && doc.activeElement === secondColorBtn
+  );
+
+  firstColorBtn.click();
+  fire(container, "click");
+  check(
+    "点击弹层外部关闭弹层",
+    !popover.classList.contains("is-open") && firstColorBtn.getAttribute("aria-expanded") === "false"
+  );
+
+  // 自动防溢出定位：左/下越界时夹紧并在下方不足时向上翻转
+  firstColorBtn.click();
+  firstColorBtn.getBoundingClientRect = () => ({
+    left: 20,
+    right: 120,
+    top: 700,
+    bottom: 728,
+    width: 100,
+    height: 28,
+    x: 20,
+    y: 700,
+    toJSON: () => ({})
+  });
+  popover.offsetWidth = 248;
+  popover.offsetHeight = 176;
+  win.innerWidth = 480;
+  win.innerHeight = 800;
+  fire(win, "resize");
+  check(
+    "弹层定位在左侧与下方越界时夹紧视口并向上翻转",
+    popover.style.getPropertyValue("left") === "10px" && popover.style.getPropertyValue("top") === "518px",
+    `${popover.style.getPropertyValue("left")} / ${popover.style.getPropertyValue("top")}`
+  );
+  firstColorBtn.getBoundingClientRect = () => ({
+    left: 370,
+    right: 470,
+    top: 72,
+    bottom: 100,
+    width: 100,
+    height: 28,
+    x: 370,
+    y: 72,
+    toJSON: () => ({})
+  });
+  fire(win, "resize");
+  check(
+    "弹层定位在右侧越界时夹紧视口边距",
+    popover.style.getPropertyValue("left") === "222px" && popover.style.getPropertyValue("top") === "106px",
+    `${popover.style.getPropertyValue("left")} / ${popover.style.getPropertyValue("top")}`
+  );
+
+  // 预设色 / 原生取色器 / 可编辑 hex 实时联动与持久化
+  const targetSwatch = swatches.find((swatch) => swatch.getAttribute("data-color") === "#c94f8a");
+  const savesBeforePreset = saves();
+  targetSwatch.click();
+  check(
+    "点击预设色更新行内色值、预览与 data.json",
+    plugin.settings.moodColors["冷静"] === "#c94f8a"
+      && moodRow(container, 0).querySelector(".zz-mood-color-hex")?.textContent === "#c94f8a"
+      && moodRow(container, 0).querySelector(".zz-mood-color-chip")?.style.getPropertyValue("backgroundColor") === "#c94f8a"
+      && hexInput.value === "#c94f8a"
+      && nativeInput.value === "#c94f8a"
+      && targetSwatch.classList.contains("is-active")
+      && previewCard.style.getPropertyValue("--zz-mood-light-dot") === "#c94f8a"
+      && popover.classList.contains("is-open")
+      && saves() === savesBeforePreset + 1,
+    `${plugin.settings.moodColors["冷静"]} / ${saves()}`
+  );
+  nativeInput.value = "#00ff00";
+  fire(nativeInput, "input");
+  check(
+    "原生取色器变更即时更新并保存",
+    plugin.settings.moodColors["冷静"] === "#00ff00"
+      && moodRow(container, 0).querySelector(".zz-mood-color-hex")?.textContent === "#00ff00"
+      && hexInput.value === "#00ff00"
+      && previewCard.style.getPropertyValue("--zz-mood-light-dot") === "#00ff00"
+  );
+
+  // #RGB 短写兼容与失焦规范化
+  setInputValue(hexInput, "#abc");
+  check(
+    "hex 输入兼容 #RGB 短写并在保存时归一化为 6 位小写",
+    plugin.settings.moodColors["冷静"] === "#aabbcc"
+      && hexInput.classList.contains("is-invalid") === false
+      && moodRow(container, 0).querySelector(".zz-mood-color-hex")?.textContent === "#abc"
+  );
+  fire(hexInput, "blur");
+  check(
+    "hex 失焦时把合法短写规范化为 #rrggbb 并回填显示",
+    plugin.settings.moodColors["冷静"] === "#aabbcc"
+      && hexInput.value === "#aabbcc"
+      && moodRow(container, 0).querySelector(".zz-mood-color-hex")?.textContent === "#aabbcc"
+  );
+
+  // 非法 hex 拦截保存并内联/弹层报错，色点与预览沿用上次合法色兜底
+  const savesBeforeInvalidHex = saves();
+  setInputValue(hexInput, "#e35g");
+  check(
+    "非法 hex 阻断保存并在弹层、行内、计数处同时提示",
+    plugin.settings.moodColors["冷静"] === "#aabbcc"
+      && saves() === savesBeforeInvalidHex
+      && hexInput.classList.contains("is-invalid")
+      && doc.body.querySelector(".zz-color-popover-error")?.classList.contains("is-visible")
+      && (doc.body.querySelector(".zz-color-popover-error")?.textContent ?? "").includes("颜色格式无效")
+      && moodRow(container, 0).querySelector(".zz-mood-color-btn")?.classList.contains("is-invalid")
+      && (moodRow(container, 0).querySelector(".zz-mood-error")?.textContent ?? "").includes("颜色格式无效")
+      && container.querySelector(".zz-mood-status-hint")?.textContent === "1 项需要修正"
+      && previewCard.style.getPropertyValue("--zz-mood-light-dot") === "#aabbcc"
+      && moodRow(container, 0).querySelector(".zz-mood-color-chip")?.style.getPropertyValue("backgroundColor") === "#aabbcc"
+  );
+  setInputValue(hexInput, "#123456");
+  check(
+    "修正为合法 hex 后错误清除并恢复保存",
+    plugin.settings.moodColors["冷静"] === "#123456"
+      && !hexInput.classList.contains("is-invalid")
+      && !doc.body.querySelector(".zz-color-popover-error")?.classList.contains("is-visible")
+      && !moodRow(container, 0).querySelector(".zz-mood-color-btn")?.classList.contains("is-invalid")
+      && container.querySelector(".zz-mood-status-hint")?.textContent === ""
+  );
+  setInputValue(hexInput, "#123");
+  fire(hexInput, "keydown", { key: "Enter" });
+  check(
+    "弹层 hex 输入按 Enter 确认：规范化并关闭归还焦点",
+    plugin.settings.moodColors["冷静"] === "#112233"
+      && hexInput.value === "#112233"
+      && moodRow(container, 0).querySelector(".zz-mood-color-hex")?.textContent === "#112233"
+      && !popover.classList.contains("is-open")
+      && doc.activeElement === firstColorBtn
+  );
+
+  // 名称校验：空名 / 重名 / 输入不被销毁 / 中文 IME
+  const row0Input = moodRow(container, 0).querySelector(".zz-mood-name-input");
+  const savesBeforeNameInvalid = saves();
+  setInputValue(row0Input, "");
+  check(
+    "空名称阻断保存并内联/汇总提示",
+    moodRow(container, 0).querySelector(".zz-mood-error")?.textContent === "名称不能为空"
+      && moodRow(container, 0).querySelector(".zz-mood-error")?.classList.contains("is-visible")
+      && row0Input.classList.contains("is-invalid")
+      && container.querySelector(".zz-mood-status-hint")?.textContent === "1 项需要修正"
+      && plugin.settings.moods[0] === "冷静"
+      && saves() === savesBeforeNameInvalid
+  );
+  fire(row0Input, "blur");
+  check(
+    "失焦不销毁输入元素且不丢当前输入",
+    container.querySelectorAll(".zz-mood-item")[0].contains(row0Input)
+      && row0Input.value === ""
+      && container.querySelectorAll(".zz-mood-name-input")[0] === row0Input
+  );
+  setInputValue(row0Input, "警醒");
+  check(
+    "重名时所有重复行标红提示并阻断保存",
+    (moodRow(container, 0).querySelector(".zz-mood-error")?.textContent ?? "").includes("名称「警醒」重复")
+      && (moodRow(container, 1).querySelector(".zz-mood-error")?.textContent ?? "").includes("名称「警醒」重复")
+      && moodRow(container, 0).querySelector(".zz-mood-name-input")?.classList.contains("is-invalid")
+      && moodRow(container, 1).querySelector(".zz-mood-name-input")?.classList.contains("is-invalid")
+      && plugin.settings.moods[0] === "冷静"
+      && saves() === savesBeforeNameInvalid
+  );
+  setInputValue(row0Input, "冷静");
+  check(
+    "修正名称后恢复保存且输入元素保持同一实例",
+    plugin.settings.moods[0] === "冷静"
+      && container.querySelectorAll(".zz-mood-item")[0].contains(row0Input)
+      && container.querySelector(".zz-mood-status-hint")?.textContent === ""
+  );
+
+  const row1Input = moodRow(container, 1).querySelector(".zz-mood-name-input");
+  const savesBeforeComposition = saves();
+  fire(row1Input, "compositionstart");
+  setInputValue(row1Input, "pin");
+  check(
+    "中文 IME 组合输入期间不销毁输入、不触发保存",
+    row1Input.value === "pin"
+      && container.querySelectorAll(".zz-mood-item")[1].contains(row1Input)
+      && saves() === savesBeforeComposition
+  );
+  fire(row1Input, "compositionend");
+  check(
+    "IME 组合结束后正常校验并保存",
+    container.querySelectorAll(".zz-mood-item")[1].contains(row1Input)
+      && plugin.settings.moods[1] === "pin"
+      && saves() === savesBeforeComposition + 1
+  );
+  setInputValue(row1Input, "警醒");
+
+  // 添加 / 删除下限 / 恢复默认
+  const rowsBeforeAdd = container.querySelectorAll(".zz-mood-item").length;
+  const usedBeforeAdd = new Set([
+    ...Object.values(DEFAULT_MOOD_COLORS),
+    ...moodItems.map((item) => item.querySelector(".zz-mood-color-hex")?.textContent ?? "")
+  ]);
+  container.querySelector(".zz-mood-add-btn").click();
+  const addedRows = container.querySelectorAll(".zz-mood-item");
+  const addedInput = addedRows[addedRows.length - 1].querySelector(".zz-mood-name-input");
+  check(
+    "添加心情自动分配不重复名称与未占用色并聚焦全选",
+    addedRows.length === rowsBeforeAdd + 1
+      && addedInput?.value === "新心情"
+      && plugin.settings.moods[plugin.settings.moods.length - 1] === "新心情"
+      && normalizeHexColor(plugin.settings.moodColors["新心情"]) !== null
+      && !usedBeforeAdd.has(plugin.settings.moodColors["新心情"])
+      && doc.activeElement === addedInput
+      && addedInput.selectionStart === 0
+      && addedInput.selectionEnd === addedInput.value.length
+  );
+  const currentRow0Input = moodRow(container, 0).querySelector(".zz-mood-name-input");
+  setInputValue(currentRow0Input, "");
+  const rowsBeforeBlockedAdd = container.querySelectorAll(".zz-mood-item").length;
+  container.querySelector(".zz-mood-add-btn").click();
+  check(
+    "存在校验错误时添加被阻断并聚焦首个错误输入",
+    container.querySelectorAll(".zz-mood-item").length === rowsBeforeBlockedAdd && doc.activeElement === currentRow0Input
+  );
+  setInputValue(currentRow0Input, "冷静");
+
+  const rowForDelete = moodRow(container, 1);
+  const deletedName = rowForDelete.querySelector(".zz-mood-name-input")?.value;
+  rowForDelete.querySelector(".zz-mood-delete-btn")?.click();
+  check(
+    "删除心情立即持久化",
+    container.querySelectorAll(".zz-mood-item").length === rowsBeforeBlockedAdd - 1
+      && !plugin.settings.moods.includes(deletedName ?? "")
+  );
+
+  let guard = 0;
+  while (container.querySelectorAll(".zz-mood-item").length > 1 && guard < 20) {
+    guard += 1;
+    moodRow(container, 0).querySelector(".zz-mood-delete-btn")?.click();
+  }
+  check(
+    "至少保留 1 项：仅剩 1 项时删除按钮禁用且禁止继续删除",
+    container.querySelectorAll(".zz-mood-item").length === 1
+      && plugin.settings.moods.length === 1
+      && moodRow(container, 0).querySelector(".zz-mood-delete-btn")?.disabled === true
+      && moodRow(container, 0).querySelector(".zz-mood-delete-btn")?.title === "至少保留 1 个心情"
+      && moodRow(container, 0).querySelector(".zz-mood-delete-btn")?.getAttribute("aria-label") === "至少保留 1 个心情"
+  );
+  const soleRowBefore = container.querySelectorAll(".zz-mood-item").length;
+  moodRow(container, 0).querySelector(".zz-mood-delete-btn")?.click();
+  check("最后一项点击删除无效", container.querySelectorAll(".zz-mood-item").length === soleRowBefore);
+
+  moodRow(container, 0).querySelector(".zz-mood-color-btn")?.click();
+  const resetBtn = container.querySelector(".zz-mood-reset-btn");
+  resetBtn.click();
+  check(
+    "恢复默认恢复默认 5 项与 5 色、关闭弹层、清空报错并短暂提示",
+    container.querySelectorAll(".zz-mood-item").length === 5
+      && plugin.settings.moods.join(",") === DEFAULT_MOOD_NAMES.join(",")
+      && DEFAULT_MOOD_NAMES.every((name) => plugin.settings.moodColors[name] === DEFAULT_MOOD_COLORS[name])
+      && container.querySelectorAll(".zz-mood-error.is-visible").length === 0
+      && container.querySelector(".zz-mood-status-hint")?.textContent === "已恢复默认心情"
+      && container.querySelector(".zz-mood-status-hint")?.classList.contains("is-success")
+      && !doc.body.querySelector(".zz-color-popover")?.classList.contains("is-open")
+  );
+  tab.hide();
+}
+
+console.log("hide / display 清理与幂等");
+{
+  const { tab, container, doc, win } = setup();
+  const isPopoverOpenCount = (): number => doc.body.querySelectorAll(".zz-color-popover").length;
+  check(
+    "display 后注册全局监听并创建唯一弹层 DOM",
+    doc.listenerCount("click") === 1
+      && doc.listenerCount("keydown") === 1
+      && win.listenerCount("resize") === 1
+      && win.listenerCount("scroll") === 1
+      && isPopoverOpenCount() === 1
+  );
+  container.querySelector(".zz-mood-color-btn").click();
+  check("弹层可正常打开", doc.body.querySelector(".zz-color-popover")?.classList.contains("is-open") === true);
+  tab.hide();
+  check(
+    "hide 移除 document/window 监听并销毁弹层 DOM",
+    doc.listenerCount("click") === 0
+      && doc.listenerCount("keydown") === 0
+      && win.listenerCount("resize") === 0
+      && win.listenerCount("scroll") === 0
+      && isPopoverOpenCount() === 0
+  );
+  let secondHideThrew = false;
+  try {
+    tab.hide();
+  } catch {
+    secondHideThrew = true;
+  }
+  check(
+    "hide 幂等：重复调用不抛错且状态保持干净",
+    !secondHideThrew
+      && doc.listenerCount("click") === 0
+      && win.listenerCount("scroll") === 0
+      && isPopoverOpenCount() === 0
+  );
+
+  tab.display();
+  check(
+    "重新 display 正常重建并仅保留一份监听与一个弹层",
+    doc.listenerCount("click") === 1
+      && win.listenerCount("scroll") === 1
+      && isPopoverOpenCount() === 1
+      && container.querySelectorAll(".zz-settings-heading").length === 4
+      && container.querySelectorAll(".zz-mood-item").length === 5
+  );
+  tab.display();
+  check(
+    "display 开头防御清理：重复 display 不叠加监听/弹层/内容",
+    doc.listenerCount("click") === 1
+      && doc.listenerCount("keydown") === 1
+      && win.listenerCount("resize") === 1
+      && win.listenerCount("scroll") === 1
+      && isPopoverOpenCount() === 1
+      && container.querySelectorAll(".zz-settings-heading").length === 4
+      && container.querySelectorAll(".zz-mood-item").length === 5
+  );
+  tab.hide();
+  check(
+    "最终 hide 后清理干净",
+    doc.listenerCount("click") === 0 && win.listenerCount("scroll") === 0 && isPopoverOpenCount() === 0
+  );
+}
+
+console.log("");
+console.log(`共 ${assertions} 条断言`);
+if (failures > 0) {
+  console.error(`${failures} settings-page test(s) failed`);
+  process.exit(1);
+}
+console.log("all settings-page tests passed");

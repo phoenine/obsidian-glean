@@ -101,11 +101,7 @@ export class ExcerptService {
     };
     const frontmatter = serializeFrontmatter(orderedFields(fields));
     const card = thinking ?? EMPTY_THINKING_CARD;
-    const hasThinking = THINKING_FIELDS.some((field) => card[field.key].trim() !== "");
-    const shouldWriteCallouts = this.getSettings().includeThinkingCallouts || hasThinking;
-    const body = shouldWriteCallouts
-      ? `\n\n${serializeThinkingCard(card)}\n`
-      : "\n";
+    const body = hasThinkingCardContent(card) ? `\n\n${serializeThinkingCard(card)}\n` : "\n";
     const folderPath = this.excerptsFolderPath();
     const targetPath = this.uniquePath(folderPath);
     await ensureVaultFolder(this.app, folderPath);
@@ -116,7 +112,7 @@ export class ExcerptService {
    * 按导入口径新建摘抄卡片（一条来源高亮 = 一张卡）：
    * - created / 文件名时间戳均使用来源本地时间（不随导入时刻变化）
    * - quote/insight/created/book_key/book 按现有 KnowledgeOS 字段顺序写入，零 schema 变更
-   * - tags / mood 留空；思考卡骨架复用 includeThinkingCallouts 设置
+   * - tags / mood 留空；默认不预写空的思考卡片，待用户在摘抄详情填写并保存时按需写入
    * - 同秒冲突沿用 uniquePath 的 -1 后缀，不跳过、不覆盖已有文件
    */
   async createImportedExcerpt(input: {
@@ -143,11 +139,7 @@ export class ExcerptService {
       mood: ""
     };
     const frontmatter = serializeFrontmatter(orderedFields(fields));
-    const card = EMPTY_THINKING_CARD;
-    const shouldWriteCallouts = this.getSettings().includeThinkingCallouts;
-    const body = shouldWriteCallouts
-      ? `\n\n${serializeThinkingCard(card)}\n`
-      : "\n";
+    const body = "\n";
     const folderPath = this.excerptsFolderPath();
     const targetPath = this.uniquePath(folderPath, timestampForFilename(input.created));
     await ensureVaultFolder(this.app, folderPath);
@@ -175,9 +167,19 @@ export class ExcerptService {
     };
   }
 
-  /** 把思考卡片写回摘抄笔记正文（保留 frontmatter 与文末教练点评）。 */
+  /**
+   * 把思考卡片写回摘抄笔记正文（保留 frontmatter 与文末教练点评）：
+   * 按需写入 —— 思考卡没有任何内容且旧笔记本来就没有思考卡片区块时保持正文不变，
+   * 避免重新引入空骨架；已有思考卡的旧笔记仍按原逻辑整块替换（不做破坏性改动）。
+   */
   async writeThinkingCard(file: TFile, card: ThinkingCard): Promise<void> {
-    await this.app.vault.process(file, (data) => replaceThinkingCard(data, card));
+    await this.app.vault.process(file, (data) => {
+      if (!hasThinkingCardContent(card)) {
+        const hasExistingBlock = parseThinkingCard(data) !== null || /^## 思考卡片[ \t]*$/m.test(data);
+        if (!hasExistingBlock) return data;
+      }
+      return replaceThinkingCard(data, card);
+    });
   }
 
   /** 把教练点评写到摘抄笔记最下方的 quote callout（已有则替换）。 */
@@ -321,6 +323,11 @@ function normalizeTagsFromFrontmatter(value: unknown): string[] | undefined {
   if (!list) return undefined;
   const normalized = normalizeTagLabels(list);
   return normalized.length > 0 ? normalized : undefined;
+}
+
+/** 思考卡是否填写过任意字段（空白不算内容）。 */
+function hasThinkingCardContent(card: ThinkingCard): boolean {
+  return THINKING_FIELDS.some((field) => card[field.key].trim() !== "");
 }
 
 function orderedFields(fields: Record<string, unknown>): Record<string, unknown> {
