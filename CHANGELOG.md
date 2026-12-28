@@ -9,6 +9,9 @@ All notable changes to this project are documented in this file. The format is b
 - Welcome start card for empty vaults (storage folders, import highlights, add your first book) and single unified defaults (`Books/` for books, `Excerpts/` for excerpts).
 - Built-in `zhaizhai-book` excerpt card wall with responsive waterfall layout, mood palettes, and click/keyboard navigation.
 - Legacy `dataviewjs` card wall compatibility and the `Glean: convert legacy card walls` command, which previews affected books and requires confirmation before replacing legacy blocks with `zhaizhai-book`.
+- TauriView local library import (desktop, read-only): reads `library.json` and `*.annotations.json` from the auto-detected books folder or a user-selected folder/files; bookmarks are not imported.
+- Cross-source same-book merge confirmation: overlapping excerpts from different sources require an explicit per-item decision (merge, skip, or create a separate card) with a preview; the existing quote is kept by default, extending or replacing it requires explicit confirmation, and no local edits are overwritten silently.
+- Import ledger stored in the plugin folder (`import-state.json`) with records of imported items, book mappings, and ignored/skipped entries; deleted imported excerpts are skipped on re-import and never come back, with ledger and restore controls in the import workspace.
 - Bilingual interface: Follow Obsidian / 简体中文 / English, applying immediately without changing saved notes or frontmatter values.
 - AI coach privacy and safety: off by default, confirmation dialog before enabling a provider, API URL validation, safe endpoint display and secret redaction in errors, redaction of keys in status messages, and a "Test connection" check that sends no excerpt content.
 
