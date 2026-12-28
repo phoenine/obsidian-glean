@@ -211,6 +211,15 @@ export class MockElement extends MockEventTarget {
     this.classes = new Set(String(value ?? "").split(/\s+/).filter(Boolean));
   }
 
+  get isConnected(): boolean {
+    let current: MockElement | null = this;
+    while (current) {
+      if (current === this.ownerDocument.body || current === this.ownerDocument.documentElement) return true;
+      current = current.parentElement;
+    }
+    return false;
+  }
+
   get textContent(): string {
     return this.ownText + this.children.map((child) => child.textContent).join("");
   }
@@ -484,6 +493,7 @@ export class MockWindow extends MockEventTarget {
 }
 
 export class MockDocument extends MockEventTarget {
+  readonly head: MockElement;
   readonly body: MockElement;
   readonly documentElement: MockElement;
   readonly defaultView: MockWindow;
@@ -493,7 +503,9 @@ export class MockDocument extends MockEventTarget {
     super();
     this.defaultView = new MockWindow(this);
     this.documentElement = new MockElement("html", this);
+    this.head = new MockElement("head", this);
     this.body = new MockElement("body", this);
+    this.documentElement.appendChild(this.head);
     this.documentElement.appendChild(this.body);
     this.activeElement = this.body;
   }
@@ -514,5 +526,9 @@ export class MockDocument extends MockEventTarget {
 
   querySelector(selector: string): MockElement | null {
     return this.documentElement.querySelector(selector);
+  }
+
+  getElementById(id: string): MockElement | null {
+    return this.documentElement.querySelector(`#${id}`);
   }
 }

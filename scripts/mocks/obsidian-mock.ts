@@ -7,8 +7,11 @@ import { MockDocument, MockElement } from "./dom-mock.ts";
 
 export class Notice {
   message: string;
+  static messages: string[] = [];
+
   constructor(message: string) {
     this.message = message;
+    Notice.messages.push(message);
     console.log(`[Notice] ${message}`);
   }
 }
@@ -185,6 +188,10 @@ class MemoryVault {
     return [...this.files.values()];
   }
 
+  getMarkdownFiles(): TFile[] {
+    return [...this.files.values()].filter((file) => file.extension === "md");
+  }
+
   on(name: string, callback: (...args: unknown[]) => void): { off(): void } {
     return this.events.on(name, callback);
   }
@@ -337,6 +344,49 @@ export class FileManager {
 class MockWorkspace {
   layoutReady = true;
   openedLinks: Array<{ linktext: string; sourcePath: string; newLeaf: boolean }> = [];
+  rootSplit: unknown = {};
+  private events = new MockEvents();
+  private layoutReadyCallbacks: Array<() => void> = [];
+
+  on(name: string, callback: (...args: unknown[]) => void): { off(): void } {
+    return this.events.on(name, callback);
+  }
+
+  listenerCount(name?: string): number {
+    return this.events.listenerCount(name);
+  }
+
+  onLayoutReady(callback: () => void): void {
+    this.layoutReadyCallbacks.push(callback);
+  }
+
+  triggerLayoutReady(): void {
+    for (const callback of this.layoutReadyCallbacks.splice(0)) callback();
+  }
+
+  getLeavesOfType(): unknown[] {
+    return [];
+  }
+
+  detachLeavesOfType(): void {}
+
+  getActiveViewOfType(): null {
+    return null;
+  }
+
+  getActiveFile(): null {
+    return null;
+  }
+
+  getLeaf(): unknown {
+    return {};
+  }
+
+  revealLeaf(): Promise<void> {
+    return Promise.resolve();
+  }
+
+  setActiveLeaf(): void {}
 
   openLinkText(linktext: string, sourcePath: string, newLeaf = false): Promise<void> {
     this.openedLinks.push({ linktext, sourcePath, newLeaf });
@@ -627,6 +677,149 @@ export class Setting {
     cb(component);
     return this;
   }
+}
+
+/** 弹窗最小 mock：使用测试注入的全局 document（若有），便于通过 DOM 查询/点击按钮。 */
+export class Modal {
+  app: unknown;
+  containerEl: HTMLElement;
+  modalEl: HTMLElement;
+  titleEl: HTMLElement;
+  contentEl: HTMLElement;
+  private mockDocument: MockDocument;
+  private opened = false;
+
+  constructor(app?: unknown) {
+    this.app = app;
+    const globalDocument = (globalThis as { document?: unknown }).document;
+    this.mockDocument = globalDocument instanceof MockDocument ? globalDocument : new MockDocument();
+    const modalEl = this.mockDocument.createElement("div");
+    modalEl.addClass("modal");
+    const containerEl = modalEl.createDiv({ cls: "modal-container" });
+    const contentEl = containerEl.createDiv({ cls: "modal-content" });
+    const titleEl = contentEl.createDiv({ cls: "modal-title" });
+    this.modalEl = modalEl as unknown as HTMLElement;
+    this.containerEl = containerEl as unknown as HTMLElement;
+    this.contentEl = contentEl as unknown as HTMLElement;
+    this.titleEl = titleEl as unknown as HTMLElement;
+  }
+
+  open(): void {
+    if (this.opened) return;
+    this.opened = true;
+    this.mockDocument.body.appendChild(this.modalEl as unknown as MockElement);
+    const result = this.onOpen();
+    if (result && typeof (result as Promise<void>).catch === "function") {
+      (result as Promise<void>).catch(() => undefined);
+    }
+  }
+
+  close(): void {
+    if (!this.opened) return;
+    this.opened = false;
+    this.onClose();
+    (this.modalEl as unknown as MockElement).remove();
+  }
+
+  isOpen(): boolean {
+    return this.opened;
+  }
+
+  onOpen(): Promise<void> | void {}
+
+  onClose(): void {}
+}
+
+/** Plugin 最小 mock：记录 addCommand / addRibbonIcon 等注册项供测试断言。 */
+export class Plugin extends Component {
+  app: unknown;
+  manifest: { id: string; dir?: string; [key: string]: unknown };
+  commands: Array<{ id: string; name?: string; callback?: () => unknown; [key: string]: unknown }> = [];
+  ribbons: Array<{ icon: string; title: string; callback: () => unknown }> = [];
+  settingTabs: unknown[] = [];
+  views: Array<{ type: string; factory: unknown }> = [];
+  codeBlockProcessors: Array<{ language: string; handler: unknown; sortOrder?: number }> = [];
+  private storedData: unknown = null;
+
+  constructor(app?: unknown, manifest?: { id?: string; dir?: string; [key: string]: unknown }) {
+    super();
+    this.app = app;
+    this.manifest = {
+      id: manifest?.id ?? "test-plugin",
+      dir: manifest?.dir ?? "",
+      ...(manifest ?? {})
+    };
+  }
+
+  async loadData(): Promise<unknown> {
+    return this.storedData;
+  }
+
+  async saveData(data: unknown): Promise<void> {
+    this.storedData = data;
+  }
+
+  addCommand(command: { id: string; name?: string; callback?: () => unknown; [key: string]: unknown }): typeof command {
+    this.commands.push(command);
+    return command;
+  }
+
+  addRibbonIcon(icon: string, title: string, callback: () => unknown): { icon: string; title: string; callback: () => unknown } {
+    const entry = { icon, title, callback };
+    this.ribbons.push(entry);
+    return entry;
+  }
+
+  addSettingTab(tab: unknown): void {
+    this.settingTabs.push(tab);
+  }
+
+  registerView(type: string, factory: unknown): void {
+    this.views.push({ type, factory });
+  }
+
+  registerMarkdownCodeBlockProcessor(language: string, handler: unknown, sortOrder?: number): unknown {
+    const entry = { language, handler, sortOrder };
+    this.codeBlockProcessors.push(entry);
+    return entry;
+  }
+}
+
+/** ItemView 最小 mock（仅供 main.ts 模块加载时类继承使用）。 */
+export class ItemView extends Component {
+  app: unknown;
+  leaf: unknown;
+
+  constructor(leaf?: unknown) {
+    super();
+    this.leaf = leaf;
+    this.app = (leaf as { app?: unknown } | undefined)?.app;
+  }
+
+  getViewType(): string {
+    return "";
+  }
+
+  getDisplayText(): string {
+    return "";
+  }
+}
+
+/** WorkspaceLeaf 最小 mock。 */
+export class WorkspaceLeaf {
+  app: unknown;
+  view: unknown = null;
+
+  constructor(app?: unknown) {
+    this.app = app;
+  }
+
+  detach(): void {}
+}
+
+/** 网络请求最小 mock（测试不会真实触发 AI 请求）。 */
+export async function requestUrl(): Promise<never> {
+  throw new Error("requestUrl is not available in tests");
 }
 
 /** 图标注入最小 mock：清空父元素并放入带 data-icon 标记的 span（便于断言）。 */

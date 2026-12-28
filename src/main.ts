@@ -2,6 +2,7 @@ import { Notice, Plugin, normalizePath } from "obsidian";
 import { ExcerptService } from "./services/excerpt-service";
 import { BookService } from "./services/book-service";
 import { ImportService } from "./services/import-service";
+import { openBookCardMigrationFlow } from "./services/book-card-migration-service";
 import { ThinkingAi } from "./services/ai/thinking-ai";
 import { ZhaiZhaiSettingTab, normalizeSettings } from "./settings";
 import { ZHAIZHAI_VIEW_TYPE, type Book, type ZhaiZhaiSettings } from "./types";
@@ -63,6 +64,12 @@ export default class ZhaiZhaiPlugin extends Plugin {
       id: "new-excerpt",
       name: "新建摘抄",
       callback: () => new ExcerptFormModal(this, this.getActiveBook()).open()
+    });
+
+    this.addCommand({
+      id: "convert-legacy-book-card-walls",
+      name: "拾墨：转换旧版卡片墙",
+      callback: () => openBookCardMigrationFlow(this)
     });
 
     this.addSettingTab(new ZhaiZhaiSettingTab(this.app, this));
