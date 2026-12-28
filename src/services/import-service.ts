@@ -108,6 +108,13 @@ import {
   type MatchBook
 } from "../utils/import-types";
 import type { Book, ZhaiZhaiSettings } from "../types";
+import {
+  isLegacyMatchKey,
+  legacyMatchKeyPath,
+  matchKeyForBook,
+  normalizeBookKey,
+  readBookKeyFromContent
+} from "../utils/book-key";
 
 export interface ImportServiceOptions {
   pluginDir?: string;
@@ -157,9 +164,7 @@ function delayTick(): Promise<void> {
 
 
 function extractBookKeyFromContent(content: string): string {
-  const match = /^book_key:\s*(.+?)\s*$/m.exec(content);
-  if (!match) return "";
-  return match[1].trim().replace(/^["']|["']$/g, "");
+  return readBookKeyFromContent(content);
 }
 
 export class ImportService {
@@ -466,11 +471,10 @@ export class ImportService {
 
   private listMatchBooks(): { full: Book[]; match: MatchBook[] } {
     const all = this.books.listBooks();
-    const valid = all.filter((book) => book.bookKey.trim().length > 0);
     return {
-      full: valid,
-      match: valid.map((book) => ({
-        bookKey: book.bookKey,
+      full: all,
+      match: all.map((book) => ({
+        bookKey: matchKeyForBook(book),
         name: book.name,
         author: book.author,
         source: book.source,
@@ -489,6 +493,84 @@ export class ImportService {
       book: excerpt.book,
       created: excerpt.created
     }));
+  }
+
+  /** 将分组里的目标引用（真实 key / 旧路径 ref）解析为当前书架匹配 key。 */
+  private resolveMatchTargetKey(
+    targetKeyInput: string,
+    match: readonly MatchBook[],
+    full: readonly Book[]
+  ): string | null {
+    const targetKey = normalizeBookKey(targetKeyInput);
+    if (!targetKey) return null;
+    if (match.some((book) => book.bookKey === targetKey)) return targetKey;
+    const legacyPath = legacyMatchKeyPath(targetKey);
+    if (legacyPath) {
+      const normalized = normalizePath(legacyPath);
+      const raw = full.find((book) => normalizePath(book.path) === normalized);
+      if (raw) return matchKeyForBook(raw);
+    }
+    const raw = full.find((book) => normalizeBookKey(book.bookKey) === targetKey);
+    return raw ? matchKeyForBook(raw) : null;
+  }
+
+  /**
+   * 导入匹配/绑定无 key 旧书时的安全路径：
+   * 先把匹配到的旧书补齐合法 32 位 hex book_key 并写回笔记，
+   * 再把分组目标与候选引用切换为真实 key，后续账本映射与摘抄写入都不会出现空 key。
+   */
+  private async backfillKeylessExistingGroups(
+    groups: ImportBookGroup[],
+    books: Book[]
+  ): Promise<boolean> {
+    const replacements = new Map<string, string>();
+    for (const group of groups) {
+      if (group.action !== "existing" || !group.targetBookKey) continue;
+      const targetKey = normalizeBookKey(group.targetBookKey);
+      if (!targetKey) continue;
+      let book = books.find(
+        (entry) =>
+          matchKeyForBook(entry) === targetKey
+          || (normalizeBookKey(entry.bookKey) !== "" && normalizeBookKey(entry.bookKey) === targetKey)
+      );
+      if (!book) {
+        const legacyPath = legacyMatchKeyPath(targetKey);
+        if (legacyPath) {
+          const normalized = normalizePath(legacyPath);
+          book = books.find((entry) => normalizePath(entry.path) === normalized);
+        }
+      }
+      if (!book || normalizeBookKey(book.bookKey)) continue;
+      if (!book.file) {
+        throw new Error(`无法为旧书籍《${book.name}》补齐 book_key：找不到书籍文件`);
+      }
+      const oldMatchKey = matchKeyForBook(book);
+      let ensuredKey = "";
+      try {
+        ensuredKey = (await this.books.ensureBookKey(book.file)).bookKey;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        throw new Error(`为旧书籍《${book.name}》补齐 book_key 失败：${message}`);
+      }
+      if (!ensuredKey || isLegacyMatchKey(ensuredKey)) {
+        throw new Error(`为旧书籍《${book.name}》补齐 book_key 失败：生成结果无效`);
+      }
+      book.bookKey = ensuredKey;
+      book.bookKeyMissing = false;
+      replacements.set(oldMatchKey, ensuredKey);
+      replacements.set(group.targetBookKey, ensuredKey);
+      replacements.set(targetKey, ensuredKey);
+    }
+    if (replacements.size === 0) return false;
+    for (const group of groups) {
+      const nextTarget = replacements.get(group.targetBookKey);
+      if (nextTarget && nextTarget !== group.targetBookKey) group.targetBookKey = nextTarget;
+      group.candidates = group.candidates.map((candidate) => {
+        const nextKey = replacements.get(candidate.bookKey);
+        return nextKey && nextKey !== candidate.bookKey ? { ...candidate, bookKey: nextKey } : candidate;
+      });
+    }
+    return true;
   }
 
   /** 账本对账：active 但路径缺失 → ignored；excerpts 目录为空时中止对账防误判。 */
@@ -513,7 +595,7 @@ export class ImportService {
   async prepareImport(parseResult: ImportParseResult): Promise<ImportPreview> {
     await this.ensureReady();
     await this.reconcileLedger();
-    const { match } = this.listMatchBooks();
+    const { full, match } = this.listMatchBooks();
     const groups = buildImportBookGroups({
       source: parseResult.source,
       rawBooks: parseResult.books,
@@ -521,6 +603,7 @@ export class ImportService {
       ledger: this.state,
       defaultStatus: this.getSettings().defaultStatus
     });
+    await this.backfillKeylessExistingGroups(groups, full);
     return this.buildPreviewWithGroups(parseResult, groups);
   }
 
@@ -535,13 +618,16 @@ export class ImportService {
   ): Promise<ImportPreview> {
     await this.ensureReady();
     await this.reconcileLedger();
-    const { match } = this.listMatchBooks();
+    const { full, match } = this.listMatchBooks();
     const bookByKey = new Map(match.map((book) => [book.bookKey, book]));
     const validated = groups.map((group) => {
       // 所有组都按最新书架重建候选，避免共享候选列表残留已删除书
       const freshCandidates = findBookCandidates(group.sourceTitle, match).candidates.map(toCandidate);
       if (group.action === "existing" && group.targetBookKey) {
-        const targetBook = bookByKey.get(group.targetBookKey);
+        const targetKey = this.resolveMatchTargetKey(group.targetBookKey, match, full);
+        const targetBook = targetKey
+          ? match.find((book) => book.bookKey === targetKey)
+          : undefined;
         if (!targetBook) {
           return {
             ...group,
@@ -558,6 +644,7 @@ export class ImportService {
         const tag = sourceTagFor(group.source);
         return {
           ...group,
+          targetBookKey: targetBook.bookKey,
           candidates: freshCandidates,
           existingSources,
           appendSourceTag: group.appendSourceTag ?? !hasSourceTag(existingSources, tag)
@@ -572,6 +659,7 @@ export class ImportService {
       }
       return { ...group, candidates: freshCandidates };
     });
+    await this.backfillKeylessExistingGroups(validated, full);
     return this.buildPreviewWithGroups(parseResult, validated, mergeDecisions);
   }
 
@@ -602,7 +690,9 @@ export class ImportService {
       await this.ensureReady();
       const now = this.nowFn();
       const nowIso = now.toISOString();
-      const { full, match } = this.listMatchBooks();
+      let { full, match } = this.listMatchBooks();
+      await this.backfillKeylessExistingGroups(params.groups, full);
+      ({ full, match } = this.listMatchBooks());
       const preview = buildImportPreview({
         parseResult: params.parseResult,
         groups: params.groups,
@@ -626,13 +716,28 @@ export class ImportService {
       draft = applyGroupPersistence(draft, params.groups, nowIso);
 
       // 基线匹配已有卡片（含跨源重叠选择跳过的条目）：写入账本 active（不重复建卡）
-      const bookFullByKey = new Map(full.map((book) => [book.bookKey, book]));
+      const bookFullByKey = new Map<string, Book>();
+      for (const book of full) {
+        bookFullByKey.set(matchKeyForBook(book), book);
+        const actualKey = normalizeBookKey(book.bookKey);
+        if (actualKey) bookFullByKey.set(actualKey, book);
+      }
       for (const entry of preview.classified) {
         if (entry.bucket !== "imported" || !entry.baselineNew || !entry.baselinePath || !entry.group) continue;
-        const targetKey = entry.baselineBookKey ?? entry.group.targetBookKey ?? "";
+        const targetKey = normalizeBookKey(entry.baselineBookKey) || normalizeBookKey(entry.group.targetBookKey);
         const targetBook = targetKey ? bookFullByKey.get(targetKey) : undefined;
         const existingRecord = draft.items[entry.item.sourceId];
         if (existingRecord) continue;
+        if (targetKey) {
+          const baselineFile = this.app.vault.getAbstractFileByPath(normalizePath(entry.baselinePath));
+          if (baselineFile instanceof TFile) {
+            try {
+              await this.excerpts.ensureExcerptBookKey(baselineFile, targetKey);
+            } catch {
+              // 旧卡补齐 book_key 失败不阻断账本记录（不产生新的空 key 摘抄）
+            }
+          }
+        }
         draft = recordActiveItem(draft, {
           sourceId: entry.item.sourceId,
           sourceHash: entry.item.sourceHash,
@@ -704,10 +809,11 @@ export class ImportService {
       if (failed.length === 0) return params.result;
       const now = this.nowFn();
       const nowIso = now.toISOString();
-      const { match } = this.listMatchBooks();
+      const { full, match } = this.listMatchBooks();
       const draft = cloneImportState(this.state);
       const queue = failed.map((entry) => entry.item);
       const groups = uniqueGroups(failed.map((entry) => entry.group));
+      await this.backfillKeylessExistingGroups(groups, full);
       const perBook: ImportPerBookResult[] = params.result.perBook.map((row) => ({ ...row }));
       const emptySummary = {
         rawCount: 0,
@@ -773,7 +879,7 @@ export class ImportService {
   }
 
   private validateGroupsForExecution(groups: ImportBookGroup[], fullBooks: Book[]): void {
-    const booksByKey = new Map(fullBooks.map((book) => [book.bookKey, book]));
+    const booksByKey = new Map(fullBooks.map((book) => [matchKeyForBook(book), book]));
     for (const group of groups) {
       if (group.action === "pending") {
         throw new Error(`书目《${group.sourceTitle}》尚未确认归属。`);
@@ -827,7 +933,7 @@ export class ImportService {
     const settings = this.getSettings();
     const excerptsFolder = normalizePath(settings.excerptsFolder);
     let draft = cloneImportState(input.draft);
-    const fullBooks = this.books.listBooks().filter((book) => book.bookKey.trim().length > 0);
+    const fullBooks = this.books.listBooks().filter((book) => normalizeBookKey(book.bookKey).length > 0);
     const bookByKey = new Map<string, ResolvedBook>();
     for (const book of fullBooks) {
       bookByKey.set(book.bookKey, {
@@ -905,7 +1011,15 @@ export class ImportService {
         if (updatedInsight || updatedQuote) {
           await this.excerpts.updateExcerptFields(cardFile, updates);
         }
-        const targetBookKey = overlap.bookKey || group?.targetBookKey || "";
+        const targetBookKey = normalizeBookKey(overlap.bookKey) || normalizeBookKey(group?.targetBookKey);
+        if (!targetBookKey) {
+          throw new Error("目标书籍缺少有效 book_key，无法记录合并绑定");
+        }
+        try {
+          await this.excerpts.ensureExcerptBookKey(cardFile, targetBookKey);
+        } catch {
+          // 目标卡片 book_key 补齐失败不覆盖已有卡片内容；账本仍记录真实目标书籍 key
+        }
         draft = recordActiveItem(draft, {
           sourceId: item.sourceId,
           sourceHash: item.sourceHash,
@@ -1132,7 +1246,29 @@ export class ImportService {
   }): Promise<ResolvedBook> {
     const { group, bookByKey, settings, nowIso } = input;
     if (group.action === "existing") {
-      const book = bookByKey.get(group.targetBookKey);
+      let book = bookByKey.get(group.targetBookKey);
+      if (!book) {
+        const targetKey = group.targetBookKey;
+        const rawBook = this.books.listBooks().find(
+          (entry) =>
+            matchKeyForBook(entry) === targetKey
+            || (normalizeBookKey(entry.bookKey) !== "" && normalizeBookKey(entry.bookKey) === targetKey)
+        );
+        if (rawBook?.file) {
+          const ensured = await this.books.ensureBookKey(rawBook.file);
+          book = {
+            bookKey: ensured.bookKey,
+            name: rawBook.name,
+            basename: rawBook.file.basename ?? rawBook.name,
+            path: rawBook.path
+          };
+          bookByKey.set(book.bookKey, book);
+          group.targetBookKey = ensured.bookKey;
+          group.candidates = group.candidates.map((candidate) =>
+            candidate.bookKey === targetKey ? { ...candidate, bookKey: ensured.bookKey } : candidate
+          );
+        }
+      }
       if (!book) throw new Error(`目标书籍不存在：${group.targetBookKey || "（空）"}`);
       return book;
     }
@@ -1143,10 +1279,10 @@ export class ImportService {
       throw new Error("元数据缺失或未匹配书目禁止新建 Unknown 书");
     }
     const draftName = group.newBookDraft.name.trim();
-    const booksForValidation = [...bookByKey.values()].map((book) => ({
-      bookKey: book.bookKey,
+    const booksForValidation = this.books.listBooks().map((book) => ({
+      bookKey: matchKeyForBook(book),
       name: book.name,
-      author: [] as string[],
+      author: book.author,
       path: book.path
     }));
     const nameError = newBookNameError(group, booksForValidation, input.groupsForValidation ?? [group]);

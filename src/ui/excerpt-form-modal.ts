@@ -1,7 +1,9 @@
 import { Modal, Notice, Setting } from "obsidian";
+import type { TFile } from "obsidian";
 import type ZhaiZhaiPlugin from "../main";
 import type { Book, ExcerptInput } from "../types";
 import { formPanel, inlineInput, inlineSelect, pairRow } from "../utils/form";
+import { matchKeyForBook } from "../utils/book-key";
 import {
   collectExcerptEditMoodOptions,
   validateExcerptEditDraft,
@@ -27,6 +29,9 @@ export class ExcerptFormModal extends Modal {
   private insightEl: HTMLTextAreaElement = document.createElement("textarea");
   private tagsEl: HTMLInputElement = document.createElement("input");
   private moodEl: HTMLSelectElement = document.createElement("select");
+  private booksByOption = new Map<string, Book>();
+  private saving = false;
+  private saveButton: HTMLButtonElement | null = null;
 
   constructor(
     private plugin: ZhaiZhaiPlugin,
@@ -43,6 +48,11 @@ export class ExcerptFormModal extends Modal {
     this.modalEl.addClass("zhaizhai-modal");
     contentEl.addClass("zz-capture-form");
     const books = this.plugin.books.listBooks();
+    this.booksByOption = new Map<string, Book>();
+    for (const book of books) {
+      const optionKey = matchKeyForBook(book);
+      if (!this.booksByOption.has(optionKey)) this.booksByOption.set(optionKey, book);
+    }
     const panel = formPanel(contentEl);
 
     new Setting(panel)
@@ -53,9 +63,9 @@ export class ExcerptFormModal extends Modal {
           dropdown.addOption("", "（请先在拾墨书架新建书籍）");
         } else {
           for (const book of books) {
-            dropdown.addOption(book.bookKey, book.name);
+            dropdown.addOption(matchKeyForBook(book), book.name);
           }
-          const initial = this.presetBook?.bookKey ?? books[0].bookKey;
+          const initial = this.presetBook ? matchKeyForBook(this.presetBook) : matchKeyForBook(books[0]);
           dropdown.setValue(initial);
         }
       });
@@ -108,11 +118,13 @@ export class ExcerptFormModal extends Modal {
     const cancel = actions.createEl("button", { text: "取消" });
     cancel.addEventListener("click", () => this.close());
     const save = actions.createEl("button", { text: "保存摘抄" });
+    this.saveButton = save;
     save.addEventListener("click", () => void this.save());
   }
 
   private async save(): Promise<void> {
-    const book = this.plugin.books.getBookByKey(this.bookSelect.value);
+    if (this.saving) return;
+    const book = this.booksByOption.get(this.bookSelect.value) ?? null;
     if (!book) {
       new Notice("请先新建书籍，再添加摘抄");
       return;
@@ -140,13 +152,32 @@ export class ExcerptFormModal extends Modal {
       tags: parsed.tags,
       mood: parsed.mood
     };
-    const file = await this.plugin.excerpts.createExcerpt(input);
+    this.saving = true;
+    if (this.saveButton) this.saveButton.disabled = true;
+    let file: TFile | null = null;
+    try {
+      file = await this.plugin.excerpts.createExcerpt(input);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      new Notice(`保存摘抄失败：${message}。表单内容已保留，请检查后重试。`);
+      return;
+    } finally {
+      this.saving = false;
+      if (this.saveButton) this.saveButton.disabled = false;
+    }
+    if (!file) return;
+    const savedKey = this.plugin.excerpts.getExcerptByFile(file)?.bookKey ?? book.bookKey;
     new Notice("摘抄已保存");
     this.close();
-    await this.plugin.showExcerptInWorkspace(file.path, {
-      returnTo: this.preset.returnTo ?? "book-detail",
-      bookKey: book.bookKey
-    });
+    try {
+      await this.plugin.showExcerptInWorkspace(file.path, {
+        returnTo: this.preset.returnTo ?? "book-detail",
+        bookKey: savedKey
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      new Notice(`摘抄已保存，但打开摘抄详情失败：${message}`);
+    }
   }
 
   private focusField(field: ExcerptEditField): void {

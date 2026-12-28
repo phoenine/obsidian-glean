@@ -24,7 +24,7 @@ export default class ZhaiZhaiPlugin extends Plugin {
     await this.loadSettings();
 
     this.books = new BookService(this.app, () => this.settings);
-    this.excerpts = new ExcerptService(this.app, () => this.settings);
+    this.excerpts = new ExcerptService(this.app, () => this.settings, this.books);
     this.imports = new ImportService(this.app, () => this.settings, this.books, this.excerpts, {
       pluginId: this.manifest.id,
       pluginDir: this.manifest.dir

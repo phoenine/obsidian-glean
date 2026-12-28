@@ -128,23 +128,120 @@ function findCoachReviewIndex(content: string): number {
   return -1;
 }
 
-/** 替换正文中的思考卡片区块；文末「教练点评」callout 予以保留。 */
+interface ScannedLine {
+  start: number;
+  contentEnd: number;
+  text: string;
+}
+
+function scanContentLines(content: string): ScannedLine[] {
+  const lines: ScannedLine[] = [];
+  if (content.length === 0) return lines;
+  let start = 0;
+  while (start < content.length) {
+    const newlineIndex = content.indexOf("\n", start);
+    if (newlineIndex === -1) {
+      const hasCr = content.endsWith("\r");
+      const contentEnd = hasCr ? content.length - 1 : content.length;
+      lines.push({ start, contentEnd, text: content.slice(start, contentEnd) });
+      break;
+    }
+    const hasCr = newlineIndex > start && content[newlineIndex - 1] === "\r";
+    const contentEnd = hasCr ? newlineIndex - 1 : newlineIndex;
+    lines.push({ start, contentEnd, text: content.slice(start, contentEnd) });
+    start = newlineIndex + 1;
+  }
+  return lines;
+}
+
+function isHorizontalRule(text: string): boolean {
+  return /^---[ \t]*$/.test(text);
+}
+
+function isThinkingCalloutLine(text: string): boolean | null {
+  const match = /^>\s*\[!(\w+)\]\s*(.*)$/.exec(text);
+  if (!match) return null;
+  return match[2].trim() in CALLOUT_TITLE_TO_KEY;
+}
+
+/**
+ * 查找思考卡片区块的结束偏移（不含该行换行符）：
+ * - 优先匹配标题后的成对 `---` 分隔线（闭分隔线结束即区块结束）；
+ * - 缺少分隔线时，回退到最后一个思考 callout 内容行，绝不吞掉其后的教练点评 / 自定义正文。
+ */
+function findThinkingBlockEnd(lines: ScannedLine[], headingLineIndex: number): number {
+  const headingEnd = lines[headingLineIndex].contentEnd;
+  let delimiterSeen = false;
+  let started = false;
+  let lastContentEnd = headingEnd;
+  for (let i = headingLineIndex + 1; i < lines.length; i += 1) {
+    const line = lines[i];
+    const text = line.text;
+    if (isHorizontalRule(text)) {
+      if (delimiterSeen || started) return line.contentEnd;
+      delimiterSeen = true;
+      lastContentEnd = line.contentEnd;
+      continue;
+    }
+    const thinkingCallout = isThinkingCalloutLine(text);
+    if (thinkingCallout === true) {
+      started = true;
+      lastContentEnd = line.contentEnd;
+      continue;
+    }
+    if (thinkingCallout === false) {
+      break;
+    }
+    if (/^>\s?/.test(text)) {
+      if (!started) break;
+      lastContentEnd = line.contentEnd;
+      continue;
+    }
+    if (text.trim() === "") continue;
+    break;
+  }
+  return lastContentEnd;
+}
+
+/**
+ * 替换正文中的思考卡片区块；仅替换思考卡片区域，
+ * 其之前的正文、其后的教练点评 / dataviewjs / 自定义说明与尾部内容全部原样保留。
+ */
 export function replaceThinkingCard(content: string, card: ThinkingCard): string {
   const newBlock = serializeThinkingCard(card);
-  const headingIndex = content.indexOf("## 思考卡片");
+  const lines = scanContentLines(content);
+  const headingLineIndex = lines.findIndex((line) => /^## 思考卡片[ \t]*$/.test(line.text));
   const reviewIndex = findCoachReviewIndex(content);
-  const reviewAfterThinking = reviewIndex !== -1 && (headingIndex === -1 || reviewIndex > headingIndex);
 
-  if (headingIndex === -1) {
-    const prefix = (reviewAfterThinking ? content.slice(0, reviewIndex) : content).replace(/\s*$/, "");
-    const suffix = reviewAfterThinking ? content.slice(reviewIndex).replace(/^\s*/, "") : "";
-    return prefix + "\n\n" + newBlock + (suffix ? "\n\n" + suffix : "\n");
+  if (headingLineIndex === -1) {
+    if (reviewIndex !== -1) {
+      const before = content.slice(0, reviewIndex);
+      const after = content.slice(reviewIndex);
+      const separatorBefore = before === ""
+        ? ""
+        : before.endsWith("\n\n")
+          ? ""
+          : before.endsWith("\n")
+            ? "\n"
+            : "\n\n";
+      const separatorAfter = after.startsWith("\n") ? "" : "\n\n";
+      return before + separatorBefore + newBlock + separatorAfter + after;
+    }
+    const separator = content === ""
+      ? ""
+      : content.endsWith("\n\n")
+        ? ""
+        : content.endsWith("\n")
+          ? "\n"
+          : "\n\n";
+    return content + separator + newBlock + "\n";
   }
 
-  const thinkingEnd = reviewAfterThinking ? reviewIndex : content.length;
-  const prefix = content.slice(0, headingIndex);
-  const after = content.slice(thinkingEnd).replace(/^\s*/, "");
-  return prefix + newBlock + (after ? "\n\n" + after : "\n");
+  const headingStart = lines[headingLineIndex].start;
+  const blockEnd = findThinkingBlockEnd(lines, headingLineIndex);
+  const prefix = content.slice(0, headingStart);
+  const suffix = content.slice(blockEnd);
+  return prefix + newBlock + (suffix.length > 0 ? suffix : "\n");
 }
 
 function trimBlock(lines: string[]): string {

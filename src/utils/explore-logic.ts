@@ -307,7 +307,9 @@ export function filterExploreExcerpts(
   filters: ExploreDetailFilters
 ): Excerpt[] {
   const base = exploreBaseExcerpts(excerpts, selection);
-  const bookByKey = new Map(books.map((book) => [book.bookKey, book]));
+  const bookByKey = new Map(
+    books.filter((book) => String(book.bookKey ?? "").trim()).map((book) => [String(book.bookKey).trim(), book])
+  );
   const q = filters.search.trim().toLowerCase();
 
   const filtered = base.filter((excerpt) => {
@@ -375,7 +377,9 @@ export function collectExploreBookOptions(
   baseExcerpts: readonly Excerpt[],
   books: readonly Book[]
 ): ExploreBookOption[] {
-  const bookByKey = new Map(books.map((book) => [book.bookKey, book]));
+  const bookByKey = new Map(
+    books.filter((book) => String(book.bookKey ?? "").trim()).map((book) => [String(book.bookKey).trim(), book])
+  );
   const counts = new Map<string, number>();
   for (const excerpt of baseExcerpts) {
     const key = String(excerpt.bookKey ?? "").trim();

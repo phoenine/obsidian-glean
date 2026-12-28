@@ -567,3 +567,129 @@ export function appendFrontmatterSource(content: string, sourceTag: string): { c
     changed: true
   };
 }
+
+/**
+ * 更新已知顶层字段并保留其余 frontmatter 原始内容：
+ * - `orderedKeys` 中的字段按给定顺序输出；更新字段重新序列化，未更新字段保留原始 YAML 行与注释；
+ * - 未知顶层字段（含嵌套映射 / 对象数组）保持原始行、原始相对顺序；
+ * - 正文按原始字节保留（不重写换行符 / 尾部空白）。
+ * 解析失败（含重复键、损坏 YAML）时抛出错误，拒绝写入以免丢数据。
+ */
+export function updateFrontmatterFields(
+  content: string,
+  orderedKeys: readonly string[],
+  fields: Record<string, unknown>
+): string {
+  const split = splitFrontmatter(content);
+  if (!split.ok) {
+    if (split.hasOpeningDelimiter) {
+      throw new Error(`无法解析现有 frontmatter：${split.error ?? "格式错误"}，已拒绝写入`);
+    }
+    const ordered: Record<string, unknown> = {};
+    for (const key of orderedKeys) {
+      if (hasOwn(fields, key)) ordered[key] = fields[key];
+    }
+    for (const [key, value] of Object.entries(fields)) {
+      if (!hasOwn(ordered, key)) ordered[key] = value;
+    }
+    return `${serializeFrontmatter(ordered)}\n${content}`;
+  }
+  const parsed = parseFrontmatterEntries(content);
+  if (!parsed.ok) {
+    throw new Error(`无法解析现有 frontmatter：${parsed.error ?? "格式错误"}，已拒绝写入`);
+  }
+  const existing = new Map<string, FrontmatterEntry>();
+  for (const entry of parsed.entries) existing.set(entry.key, entry);
+  const known = new Set<string>(orderedKeys);
+  const indent = parsed.topIndent ?? "";
+  const lines: string[] = [...parsed.leadingTrivia];
+  for (const key of orderedKeys) {
+    const entry = existing.get(key);
+    if (hasOwn(fields, key)) {
+      lines.push(
+        ...serializeFrontmatterField(key, fields[key]).map((line) => `${indent}${line}`)
+      );
+      if (entry && entry.trailingLines.length > 0) lines.push(...entry.trailingLines);
+    } else if (entry) {
+      lines.push(...entry.rawLines, ...entry.trailingLines);
+    }
+  }
+  for (const entry of parsed.entries) {
+    if (known.has(entry.key)) continue;
+    lines.push(...entry.rawLines, ...entry.trailingLines);
+  }
+  return replaceFrontmatter(content, ["---", ...lines, "---"].join("\n"));
+}
+
+export interface SetFrontmatterFieldOptions {
+  /** 新字段插入位置：优先位于这些前序字段之后（按首次出现顺序取最后一个）。 */
+  after?: readonly string[];
+}
+
+/**
+ * 只写入/替换单个顶层字段：
+ * - 已存在：仅替换该字段的行，保留其后续注释行；
+ * - 不存在：按 after 前序字段之后插入（无前序则插入最前）；
+ * - 其余字段的原始行、顺序、注释与正文保持不变。
+ */
+export function setFrontmatterFieldPreservingOrder(
+  content: string,
+  key: string,
+  value: unknown,
+  options: SetFrontmatterFieldOptions = {}
+): string {
+  const split = splitFrontmatter(content);
+  if (!split.ok) {
+    if (split.hasOpeningDelimiter) {
+      throw new Error(`无法解析现有 frontmatter：${split.error ?? "格式错误"}，已拒绝写入`);
+    }
+    return `${serializeFrontmatter({ [key]: value })}\n${content}`;
+  }
+  const parsed = parseFrontmatterEntries(content);
+  if (!parsed.ok) {
+    throw new Error(`无法解析现有 frontmatter：${parsed.error ?? "格式错误"}，已拒绝写入`);
+  }
+  const indent = parsed.topIndent ?? "";
+  const nextEntries = parsed.entries.map((entry) => ({
+    ...entry,
+    rawLines: [...entry.rawLines],
+    trailingLines: [...entry.trailingLines]
+  }));
+  const serialized = serializeFrontmatterField(key, value).map((line) => `${indent}${line}`);
+  const existing = nextEntries.find((entry) => entry.key === key);
+  if (existing) {
+    existing.rawLines = serialized;
+    existing.value = value;
+  } else {
+    let insertIndex = 0;
+    for (let i = 0; i < nextEntries.length; i += 1) {
+      if (options.after?.includes(nextEntries[i].key)) insertIndex = i + 1;
+    }
+    nextEntries.splice(insertIndex, 0, {
+      key,
+      inlineValue: "",
+      value,
+      rawLines: serialized,
+      trailingLines: []
+    });
+  }
+  const outLines: string[] = [split.lines[0]];
+  for (const line of parsed.leadingTrivia) outLines.push(line);
+  for (const entry of nextEntries) {
+    for (const line of entry.rawLines) outLines.push(line);
+    for (const line of entry.trailingLines) outLines.push(line);
+  }
+  outLines.push(split.lines[split.closingIndex]);
+  const rebuiltFrontmatter = outLines.join(split.newline || "\n");
+  const rest = content.slice(split.closingLineEnd);
+  const rebuilt = `${rebuiltFrontmatter}${split.closingLineEnding}${rest}`;
+  const verify = parseFrontmatterEntries(rebuilt);
+  if (!verify.ok) {
+    throw new Error(`无法安全写入字段 ${key}：${verify.error ?? "frontmatter 复解析失败"}`);
+  }
+  return rebuilt;
+}
+
+function hasOwn(record: object, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(record, key);
+}

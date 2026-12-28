@@ -134,6 +134,67 @@ check("替换后以结尾分隔线收尾", replaced.trimEnd().endsWith("---"));
 const noHeading = "---\nx: 1\n---\n\n## 读书卡片\n\n正文\n";
 const appended = replaceThinkingCard(noHeading, fullCard);
 check("无标题时追加到末尾", appended.includes("## 思考卡片") && appended.indexOf("## 思考卡片") > appended.indexOf("## 读书卡片"));
+check("无标题追加时保留原有正文", appended.startsWith(noHeading.trimEnd()));
+
+// 思考卡片后含教练点评 / dataviewjs / 自定义尾部内容：只能替换思考卡片区域，不能截断后续正文。
+const coachBlock = [
+  "> [!quote] 教练点评",
+  "> ★★★★☆",
+  "> **亮点**",
+  "> 点评保留",
+  ""
+].join("\n");
+const customTail = [
+  "",
+  "## 读书卡片",
+  "",
+  "```dataviewjs",
+  "const current = dv.current();",
+  "```",
+  "",
+  "### 自定义说明",
+  "",
+  "尾部额外段落，替换思考卡片后必须逐字保留。",
+  ""
+].join("\n");
+const prefixBefore = "---\ncreated: 2026/04/11\n---\n\n";
+const thinkingWithReviewAndTail = `${prefixBefore}${realBody}\n${coachBlock}${customTail}`;
+const replacedWithTail = replaceThinkingCard(thinkingWithReviewAndTail, fullCard);
+check(
+  "替换思考卡片保留其后教练点评与 dataviewjs/自定义尾文",
+  replacedWithTail.startsWith(prefixBefore)
+    && replacedWithTail.endsWith(`${coachBlock}${customTail}`)
+    && replacedWithTail.includes("> 真正的觉醒是发自内心的渴望")
+    && !replacedWithTail.includes("> 优势取向带来希望")
+    && (replacedWithTail.match(/^## 思考卡片$/gm) ?? []).length === 1,
+  replacedWithTail
+);
+const thinkingWithTailOnly = `${prefixBefore}${realBody}\n${customTail}`;
+const replacedTailOnly = replaceThinkingCard(thinkingWithTailOnly, fullCard);
+check(
+  "无教练点评时思考卡片后的额外段落不被截断",
+  replacedTailOnly.endsWith(customTail)
+    && replacedTailOnly.includes("const current = dv.current();")
+    && replacedTailOnly.includes("尾部额外段落")
+    && replacedTailOnly.startsWith(prefixBefore),
+  replacedTailOnly
+);
+const beforeAndAfter = `${prefixBefore}前方说明\n\n${realBody}\n\n## 附录\n\n后续内容\n`;
+const replacedBoth = replaceThinkingCard(beforeAndAfter, fullCard);
+check(
+  "思考卡片前后正文均按原样保留",
+  replacedBoth.startsWith(`${prefixBefore}前方说明\n\n`) && replacedBoth.endsWith("\n\n## 附录\n\n后续内容\n"),
+  replacedBoth
+);
+const crlfThinking = `---\r\ncreated: 1\r\n---\r\n\r\n${realBody.replaceAll("\n", "\r\n")}\r\n${coachBlock.replaceAll("\n", "\r\n")}\r\n`;
+const replacedCrlf = replaceThinkingCard(crlfThinking, fullCard);
+check(
+  "CRLF 思考卡片替换后保留后方点评与换行符",
+  replacedCrlf.includes("> 真正的觉醒是发自内心的渴望")
+    && replacedCrlf.includes("> [!quote] 教练点评\r\n> ★★★★☆")
+    && replacedCrlf.startsWith("---\r\ncreated: 1\r\n---\r\n\r\n"),
+  replacedCrlf
+);
 
 // 往返一致性
 check("解析(序列化(card)) 恒等", JSON.stringify(parseThinkingCard(fullBlock)) === JSON.stringify(fullCard));

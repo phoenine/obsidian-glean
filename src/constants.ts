@@ -3,3 +3,9 @@ export const BOOK_STATUS_OPTIONS = ["在读", "读完", "想读", "搁置"];
 
 /** 书籍正文的「读书卡片」区块标题。 */
 export const BOOK_CARDS_HEADING = "## 读书卡片";
+
+/** 默认书籍目录（与 KnowledgeOS 兼容）。 */
+export const DEFAULT_BOOKS_FOLDER = "Books";
+
+/** 默认摘抄目录（与 KnowledgeOS 兼容）。 */
+export const DEFAULT_EXCERPTS_FOLDER = "读书卡片";

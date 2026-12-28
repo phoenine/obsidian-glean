@@ -10,6 +10,8 @@ export interface Book {
   file: TFile;
   path: string;
   bookKey: string;
+  /** 旧笔记缺少或为空的 book_key（读路径用于避免空 key 碰撞；补建后自动消失）。 */
+  bookKeyMissing?: boolean;
   name: string;
   author: string[];
   description?: string;

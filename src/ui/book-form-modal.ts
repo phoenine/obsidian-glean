@@ -16,6 +16,8 @@ export class BookFormModal extends Modal {
   private statusEl: HTMLSelectElement = document.createElement("select");
   private startEl: HTMLInputElement = document.createElement("input");
   private coverEl: HTMLInputElement = document.createElement("input");
+  private saving = false;
+  private saveButton: HTMLButtonElement | null = null;
 
   constructor(
     private plugin: ZhaiZhaiPlugin,
@@ -82,14 +84,30 @@ export class BookFormModal extends Modal {
         text.setValue(existing?.cover ?? "").setPlaceholder("https://…");
       });
 
+    if (existing) {
+      const existingKey = existing.bookKey.trim();
+      const keySetting = new Setting(panel).setName("book_key");
+      if (existingKey) {
+        keySetting
+          .setDesc("书籍唯一标识（保留现有值，不暴露可编辑空 key）。")
+          .addText((text) => {
+            text.setValue(existingKey).setDisabled(true);
+          });
+      } else {
+        keySetting.setDesc("旧书籍缺少 book_key：保存时会自动生成合法的 32 位十六进制标识并写回，不会丢失未知字段与正文。");
+      }
+    }
+
     const actions = contentEl.createDiv({ cls: "zz-modal-actions" });
     const cancel = actions.createEl("button", { text: "取消" });
     cancel.addEventListener("click", () => this.close());
     const save = actions.createEl("button", { text: existing ? "保存修改" : "创建书籍" });
+    this.saveButton = save;
     save.addEventListener("click", () => void this.save());
   }
 
   private async save(): Promise<void> {
+    if (this.saving) return;
     const input: BookInput = {
       name: this.nameEl.value,
       author: splitList(this.authorEl.value),
@@ -107,18 +125,44 @@ export class BookFormModal extends Modal {
       return;
     }
 
-    if (this.existing) {
-      await this.plugin.books.updateBook(this.existing.file, input);
-      new Notice("书籍已更新");
+    this.saving = true;
+    if (this.saveButton) this.saveButton.disabled = true;
+    let updated: { bookKey: string; generated: boolean; file: import("obsidian").TFile } | null = null;
+    let created: import("obsidian").TFile | null = null;
+    try {
+      if (this.existing) {
+        updated = await this.plugin.books.updateBook(this.existing.file, input);
+      } else {
+        created = await this.plugin.books.createBook(input);
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      new Notice(`保存书籍失败：${message}。表单内容已保留，请检查后重试。`);
+      return;
+    } finally {
+      this.saving = false;
+      if (this.saveButton) this.saveButton.disabled = false;
+    }
+    if (updated) {
+      new Notice(updated.generated ? "书籍已更新，并已自动补齐 book_key" : "书籍已更新");
       this.close();
-      await this.plugin.showBookInWorkspace({ key: this.existing.bookKey });
+      await this.openBookAfterSave({ key: updated.bookKey, path: updated.file.path });
       return;
     }
-    const file = await this.plugin.books.createBook(input);
-    if (!file) return;
-    new Notice("书籍已创建");
-    this.close();
-    await this.plugin.showBookInWorkspace({ path: file.path });
+    if (created) {
+      new Notice("书籍已创建");
+      this.close();
+      await this.openBookAfterSave({ path: created.path });
+    }
+  }
+
+  private async openBookAfterSave(target: { key?: string; path: string }): Promise<void> {
+    try {
+      await this.plugin.showBookInWorkspace(target);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      new Notice(`书籍已保存，但打开书籍详情失败：${message}`);
+    }
   }
 
   onClose(): void {

@@ -3,11 +3,14 @@
  * 扫描已有书籍/摘抄 → 新建书籍 → 新建摘抄 → 编辑书籍。
  * 由 scripts/test-pipeline.mjs 打包后运行。
  */
-import { App, TFile } from "./mocks/obsidian-mock.ts";
+import { App, TFile, TFolder } from "./mocks/obsidian-mock.ts";
 import { parse as parseYaml } from "yaml";
 import { BookService } from "../src/services/book-service.ts";
 import { ExcerptService } from "../src/services/excerpt-service.ts";
+import { normalizeSettings } from "../src/settings.ts";
 import type { ExcerptFieldUpdates, ZhaiZhaiSettings } from "../src/types.ts";
+import { validateFolderPath } from "../src/utils/folder-path.ts";
+import { ensureVaultFolder } from "../src/utils/vault-folders.ts";
 import { ExcerptEditSessionStore, validateExcerptEditSession } from "../src/utils/excerpt-edit.ts";
 import { ExcerptSaveConflictError } from "../src/utils/excerpt-frontmatter.ts";
 import {
@@ -1696,6 +1699,424 @@ check("统计总数与扫描结果一致", readingStats.totalEx === statsExcerpt
 check("统计读到思考卡完成率", readingStats.thinkingAnyCount >= 1 && readingStats.thinkingRate > 0);
 check("统计读到教练点评与平均星级", readingStats.reviewedCount >= 1 && readingStats.avgCoachScore !== null);
 check("统计分布与标签摘要非空", readingStats.categoryItems.length > 0 && readingStats.topTags.length > 0 && readingStats.heatmap.cells.length > 0);
+
+// ---- P0-1：默认目录自动创建、设置目录校验与失败兜底 ----
+console.log("默认目录自动创建与目录设置校验");
+const emptyApp = new App({});
+const emptyBooks = new BookService(emptyApp as unknown as ConstructorParameters<typeof BookService>[0], () => settings);
+const emptyExcerpts = new ExcerptService(
+  emptyApp as unknown as ConstructorParameters<typeof ExcerptService>[0],
+  () => settings,
+  emptyBooks
+);
+const autoBook = await emptyBooks.createBook({
+  name: "自动目录书",
+  author: ["作者"],
+  description: "",
+  score: "",
+  category: "",
+  source: [],
+  status: "在读",
+  start: "2026/05/22",
+  cover: "",
+  bookKey: ""
+});
+check(
+  "空 Vault 新建书籍自动创建 Books/ 目录",
+  autoBook !== null
+    && autoBook.path === "Books/《自动目录书》.md"
+    && emptyApp.vault.getAbstractFileByPath("Books") instanceof TFolder,
+  autoBook?.path
+);
+const autoBookRecord = emptyBooks.getBookByPath("Books/《自动目录书》.md")!;
+const autoExcerpt = await emptyExcerpts.createExcerpt({
+  book: autoBookRecord,
+  quote: "自动目录摘抄。",
+  chapter: "",
+  page: "",
+  insight: "",
+  tags: [],
+  mood: ""
+});
+check(
+  "空 Vault 新建摘抄自动创建 读书卡片/ 目录",
+  autoExcerpt.path.startsWith("读书卡片/文章摘要_")
+    && emptyApp.vault.getAbstractFileByPath("读书卡片") instanceof TFolder,
+  autoExcerpt.path
+);
+const nestedSettings: ZhaiZhaiSettings = {
+  ...settings,
+  booksFolder: "知识库/Books",
+  excerptsFolder: "知识库/读书卡片"
+};
+const nestedApp = new App({});
+const nestedBooks = new BookService(nestedApp as unknown as ConstructorParameters<typeof BookService>[0], () => nestedSettings);
+const nestedExcerpts = new ExcerptService(
+  nestedApp as unknown as ConstructorParameters<typeof ExcerptService>[0],
+  () => nestedSettings,
+  nestedBooks
+);
+const nestedBook = await nestedBooks.createBook({
+  name: "嵌套目录书",
+  author: [],
+  description: "",
+  score: "",
+  category: "",
+  source: [],
+  status: "在读",
+  start: "2026/05/22",
+  cover: "",
+  bookKey: ""
+});
+const nestedBookRecord = nestedBooks.getBookByPath("知识库/Books/《嵌套目录书》.md")!;
+await nestedExcerpts.createExcerpt({
+  book: nestedBookRecord,
+  quote: "嵌套目录摘抄。",
+  chapter: "",
+  page: "",
+  insight: "",
+  tags: [],
+  mood: ""
+});
+check(
+  "多级目录自动逐级创建父级目录",
+  nestedBook !== null
+    && nestedApp.vault.getAbstractFileByPath("知识库") instanceof TFolder
+    && nestedApp.vault.getAbstractFileByPath("知识库/Books") instanceof TFolder
+    && nestedApp.vault.getAbstractFileByPath("知识库/读书卡片") instanceof TFolder
+);
+const existingFolderApp = new App({ "Books/《已有目录书》.md": "---\nname: 已有目录书\nbook_key: EXISTKEY\n---\n" });
+let existingFolderError = "";
+try {
+  await ensureVaultFolder(
+    existingFolderApp as unknown as ConstructorParameters<typeof BookService>[0],
+    "Books"
+  );
+} catch (error) {
+  existingFolderError = error instanceof Error ? error.message : String(error);
+}
+check("目录已存在时 ensureVaultFolder 安全跳过", existingFolderError === "");
+const raceFolderApp = {
+  vault: {
+    getAbstractFileByPath: () => null,
+    createFolder: async () => {
+      throw new Error("Folder already exists.");
+    }
+  }
+} as unknown as ConstructorParameters<typeof BookService>[0];
+let raceFolderError = "";
+try {
+  await ensureVaultFolder(raceFolderApp, "Books");
+} catch (error) {
+  raceFolderError = error instanceof Error ? error.message : String(error);
+}
+check("createFolder 报已存在时安全兜底不失败", raceFolderError === "");
+
+check("合法目录配置归一化去除首尾空白与多余斜杠", (() => {
+  const result = validateFolderPath("  Books/子目录/ ");
+  return result.ok && result.value === "Books/子目录";
+})());
+const invalidFolderInputs: Array<[string, unknown]> = [
+  ["空字符串", ""],
+  ["纯空白", "   "],
+  ["绝对路径", "/Books"],
+  ["盘符路径", "C:\\Books"],
+  ["上级目录", "../Books"],
+  ["中间上级目录", "Books/../读书卡片"],
+  ["非法字符", "Books/*bad"]
+];
+for (const [label, input] of invalidFolderInputs) {
+  check(`目录校验拒绝${label}`, validateFolderPath(input).ok === false);
+}
+const normalizedBadSettings = normalizeSettings({
+  booksFolder: "   ",
+  excerptsFolder: "/abs/读书卡片"
+});
+check(
+  "normalizeSettings 对空/非法目录回退默认目录",
+  normalizedBadSettings.booksFolder === "Books"
+    && normalizedBadSettings.excerptsFolder === "读书卡片",
+  JSON.stringify({ booksFolder: normalizedBadSettings.booksFolder, excerptsFolder: normalizedBadSettings.excerptsFolder })
+);
+const badFolderApp = new App({});
+const badFolderSettings: ZhaiZhaiSettings = { ...settings, booksFolder: "   ", excerptsFolder: "/abs/读书卡片" };
+const fallbackBooks = new BookService(
+  badFolderApp as unknown as ConstructorParameters<typeof BookService>[0],
+  () => badFolderSettings
+);
+const fallbackBook = await fallbackBooks.createBook({
+  name: "回退目录书",
+  author: [],
+  description: "",
+  score: "",
+  category: "",
+  source: [],
+  status: "在读",
+  start: "2026/05/22",
+  cover: "",
+  bookKey: ""
+});
+const fallbackExcerpts = new ExcerptService(
+  badFolderApp as unknown as ConstructorParameters<typeof ExcerptService>[0],
+  () => badFolderSettings,
+  fallbackBooks
+);
+const fallbackExcerpt = await fallbackExcerpts.createExcerpt({
+  book: fallbackBooks.getBookByPath("Books/《回退目录书》.md")!,
+  quote: "回退目录摘抄。",
+  chapter: "",
+  page: "",
+  insight: "",
+  tags: [],
+  mood: ""
+});
+check(
+  "空/非法目录设置不会写入 Vault 根目录",
+  fallbackBook?.path === "Books/《回退目录书》.md"
+    && fallbackExcerpt.path.startsWith("读书卡片/")
+    && !badFolderApp.vault.getFiles().some((file) => !file.path.includes("/")),
+  `${fallbackBook?.path} / ${fallbackExcerpt.path}`
+);
+
+// ---- P0-2：updateBook 保留未知 frontmatter / 原始注释与正文 ----
+console.log("updateBook 保留未知 frontmatter 与无 key 补建");
+const richOldBookBody = [
+  "",
+  "## 读书卡片",
+  "",
+  "```dataviewjs",
+  "const keep = dv.current();",
+  "```",
+  "",
+  "尾部说明保留",
+  ""
+].join("\n");
+const richOldBookContent = [
+  "---",
+  "start: 2024/01/01",
+  "# 书籍注释保留",
+  "name: 旧书补建",
+  "author:",
+  "  - 作者甲",
+  "custom_note: keep-me",
+  "custom_map:",
+  "  nested: true",
+  "  list:",
+  "    - a",
+  "    - b",
+  "custom_comment_flag: value # 行内注释",
+  "---"
+].join("\n") + richOldBookBody;
+const richOldBookFile = await app.vault.create("Books/《旧书补建》.md", richOldBookContent);
+const richBookBefore = books.getBookByPath("Books/《旧书补建》.md");
+check(
+  "读取无 key 旧书标记缺失且不暴露假 key",
+  richBookBefore !== null && richBookBefore.bookKey === "" && richBookBefore.bookKeyMissing === true,
+  JSON.stringify({ bookKey: richBookBefore?.bookKey, missing: richBookBefore?.bookKeyMissing })
+);
+const richUpdate = await books.updateBook(richOldBookFile, {
+  name: "旧书补建",
+  author: ["作者甲"],
+  description: "简介更新",
+  score: "4.5",
+  category: "测试分类",
+  source: ["Kindle"],
+  status: "在读",
+  start: "2024/01/02",
+  cover: "",
+  bookKey: ""
+});
+const richAfter = await app.vault.read(richOldBookFile);
+const richFm = parseFrontmatterObject(richAfter);
+check(
+  "编辑无 key 旧书自动生成并写回 32 位大写 hex book_key",
+  richUpdate.generated === true
+    && /^[A-F0-9]{32}$/.test(richUpdate.bookKey)
+    && richFm.book_key === richUpdate.bookKey,
+  JSON.stringify({ result: richUpdate, fm: richFm.book_key })
+);
+check(
+  "updateBook 保留未知字段/嵌套结构/注释/原始行内注释",
+  richFm.custom_note === "keep-me"
+    && JSON.stringify(richFm.custom_map) === JSON.stringify({ nested: true, list: ["a", "b"] })
+    && richFm.custom_comment_flag === "value"
+    && richAfter.includes("# 书籍注释保留")
+    && richAfter.includes("custom_comment_flag: value # 行内注释"),
+  richAfter.slice(0, richAfter.indexOf("\n---", 4))
+);
+check(
+  "updateBook 更新已知字段且正文逐字保留",
+  richFm.name === "旧书补建"
+    && richFm.score === 4.5
+    && richFm.category === "测试分类"
+    && richFm.description === "简介更新"
+    && richAfter.endsWith(richOldBookBody),
+  JSON.stringify({ fm: richFm, tail: richAfter.slice(-richOldBookBody.length) })
+);
+const richBookFieldOrder = ["start:", "book_key:", "cover:", "name:", "author:", "description:", "score:", "category:", "source:", "status:", "custom_note:"];
+const richBookFieldIndexes = richBookFieldOrder.map((key) => richAfter.indexOf(`\n${key}`));
+check(
+  "updateBook 已知字段按 KnowledgeOS 顺序输出且未知字段在后",
+  richBookFieldIndexes.every((index) => index > 0)
+    && richBookFieldIndexes.every((index, i) => i === 0 || index > richBookFieldIndexes[i - 1]),
+  richBookFieldIndexes.join(",")
+);
+const existingLegacyKeyContent = "---\nstart: 2024/01/01\nbook_key: ABC123\nname: 旧 key 书\n---\n\n正文\n";
+const existingLegacyKeyFile = await app.vault.create("Books/《旧 key 书》.md", existingLegacyKeyContent);
+const legacyKeyUpdate = await books.updateBook(existingLegacyKeyFile, {
+  name: "旧 key 书",
+  author: [],
+  description: "",
+  score: "3",
+  category: "",
+  source: [],
+  status: "在读",
+  start: "2024/01/01",
+  cover: "",
+  bookKey: ""
+});
+const legacyKeyAfter = await app.vault.read(existingLegacyKeyFile);
+check(
+  "编辑已有非空旧 key 书籍不会被覆盖或重新生成",
+  legacyKeyUpdate.generated === false
+    && legacyKeyUpdate.bookKey === "ABC123"
+    && legacyKeyAfter.includes("\nbook_key: ABC123\n"),
+  legacyKeyAfter
+);
+
+// ---- P0-3：无 key 旧书补齐、摘抄不串书、读路径不碰撞 ----
+console.log("book_key 缺失兼容与补齐");
+const keylessAFile = await app.vault.create(
+  "Books/《无钥匙甲》.md",
+  "---\nname: 无钥匙甲\nauthor:\n  - 甲\nlegacy_note: A保留\n---\n\n甲书正文\n"
+);
+const keylessBFile = await app.vault.create(
+  "Books/《无钥匙乙》.md",
+  "---\nname: 无钥匙乙\nauthor:\n  - 乙\nlegacy_note: B保留\n---\n\n乙书正文\n"
+);
+const legacyExcerptA = await app.vault.create(
+  "读书卡片/文章摘要_2024-02-01-08-00-00.md",
+  "---\ncreated: 2024/02/01\nbook_key:\nquote: 甲的旧摘抄\nbook: \"[[《无钥匙甲》]]\"\n---\n\n"
+);
+const legacyExcerptB = await app.vault.create(
+  "读书卡片/文章摘要_2024-02-01-08-00-01.md",
+  "---\ncreated: 2024/02/01\nbook_key:\nquote: 乙的旧摘抄\nbook: \"[[《无钥匙乙》]]\"\n---\n\n"
+);
+const keylessBooks = books.listBooks();
+const keylessA = keylessBooks.find((book) => book.path === "Books/《无钥匙甲》.md")!;
+const keylessB = keylessBooks.find((book) => book.path === "Books/《无钥匙乙》.md")!;
+check("getBookByKey('') 不返回任意无 key 旧书", books.getBookByKey("") === null);
+check("listExcerptsForBook('') 不返回全部空 key 摘抄", excerpts.listExcerptsForBook("").length === 0);
+check(
+  "两本无 key 旧书的旧摘抄按 book 链接各自归属不串书",
+  keylessA.excerptCount === 1
+    && keylessB.excerptCount === 1
+    && excerpts.listExcerptsForBookRecord(keylessA).map((item) => item.path).join(",") === legacyExcerptA.path
+    && excerpts.listExcerptsForBookRecord(keylessB).map((item) => item.path).join(",") === legacyExcerptB.path,
+  JSON.stringify({ a: keylessA.excerptCount, b: keylessB.excerptCount })
+);
+const newExcerptA = await excerpts.createExcerpt({
+  book: keylessA,
+  quote: "甲的新摘抄。",
+  chapter: "",
+  page: "",
+  insight: "",
+  tags: [],
+  mood: ""
+});
+const newExcerptB = await excerpts.createExcerpt({
+  book: keylessB,
+  quote: "乙的新摘抄。",
+  chapter: "",
+  page: "",
+  insight: "",
+  tags: [],
+  mood: ""
+});
+const keylessAContent = await app.vault.read(keylessAFile);
+const keylessBContent = await app.vault.read(keylessBFile);
+const keylessAFm = parseFrontmatterObject(keylessAContent);
+const keylessBFm = parseFrontmatterObject(keylessBContent);
+const newExcerptAContent = await app.vault.read(newExcerptA);
+const newExcerptBContent = await app.vault.read(newExcerptB);
+check(
+  "为无 key 旧书新建摘抄前先补齐并持久化合法 32 位 hex book_key",
+  /^[A-F0-9]{32}$/.test(String(keylessAFm.book_key))
+    && /^[A-F0-9]{32}$/.test(String(keylessBFm.book_key))
+    && keylessAFm.book_key !== keylessBFm.book_key,
+  JSON.stringify({ a: keylessAFm.book_key, b: keylessBFm.book_key })
+);
+check(
+  "补齐 book_key 保留旧书未知字段与正文",
+  keylessAFm.legacy_note === "A保留"
+    && keylessBFm.legacy_note === "B保留"
+    && keylessAContent.endsWith("\n\n甲书正文\n")
+    && keylessBContent.endsWith("\n\n乙书正文\n"),
+  `${keylessAContent}\n---\n${keylessBContent}`
+);
+check(
+  "两本无 key 旧书新建的摘抄各自写入对应 book_key 不串书",
+  newExcerptAContent.includes(`book_key: ${keylessAFm.book_key}`)
+    && newExcerptBContent.includes(`book_key: ${keylessBFm.book_key}`)
+    && !newExcerptAContent.includes(`book_key: ${keylessBFm.book_key}`)
+    && !newExcerptBContent.includes(`book_key: ${keylessAFm.book_key}`)
+    && excerpts.listExcerptsForBook(String(keylessAFm.book_key)).map((item) => item.path).join(",") === newExcerptA.path
+    && excerpts.listExcerptsForBook(String(keylessBFm.book_key)).map((item) => item.path).join(",") === newExcerptB.path,
+  JSON.stringify({
+    aKey: keylessAFm.book_key,
+    bKey: keylessBFm.book_key,
+    aList: excerpts.listExcerptsForBook(String(keylessAFm.book_key)).map((item) => item.path),
+    bList: excerpts.listExcerptsForBook(String(keylessBFm.book_key)).map((item) => item.path)
+  })
+);
+check(
+  "补齐后旧摘抄仍可通过链接归属原书，且新摘抄不再空 key",
+  excerpts.listExcerptsForBookRecord(books.getBookByPath("Books/《无钥匙甲》.md")!).some((item) => item.path === legacyExcerptA.path)
+    && excerpts.listExcerptsForBookRecord(books.getBookByPath("Books/《无钥匙甲》.md")!).every((item) => item.path !== legacyExcerptB.path)
+    && newExcerptAContent.includes("book_key: ")
+    && !/^book_key:\s*$/m.test(newExcerptAContent),
+  newExcerptAContent
+);
+const malformedKeylessFile = await app.vault.create(
+  "Books/《损坏旧书》.md",
+  "---\nname: 损坏旧书\nbook_key:\n正文没有结束分隔符\n"
+);
+const malformedBook = books.getBookByPath("Books/《损坏旧书》.md")!;
+const excerptsBeforeMalformed = excerpts.listExcerpts().length;
+let malformedExcerptError = "";
+try {
+  await excerpts.createExcerpt({
+    book: malformedBook,
+    quote: "不应写入。",
+    chapter: "",
+    page: "",
+    insight: "",
+    tags: [],
+    mood: ""
+  });
+} catch (error) {
+  malformedExcerptError = error instanceof Error ? error.message : String(error);
+}
+check(
+  "旧书 frontmatter 损坏无法补 key 时阻止写入摘抄并给出错误",
+  malformedExcerptError.includes("frontmatter")
+    && excerpts.listExcerpts().length === excerptsBeforeMalformed
+    && malformedKeylessFile !== null,
+  malformedExcerptError
+);
+let emptyImportedRejected = false;
+try {
+  await excerpts.createImportedExcerpt({
+    bookKey: "",
+    bookBasename: "无钥匙甲",
+    quote: "空 key 导入应拒绝",
+    insight: "",
+    created: new Date(2026, 0, 1, 8, 0, 0)
+  });
+} catch {
+  emptyImportedRejected = true;
+}
+check("createImportedExcerpt 拒绝写入空 book_key 摘抄", emptyImportedRejected);
 
 console.log("");
 if (failures > 0) {

@@ -59,6 +59,7 @@ export class TFolder {
 class MemoryVault {
   files = new Map<string, TFile>();
   contents = new Map<string, string>();
+  folders = new Set<string>();
   adapter: MemoryAdapter;
   configDir = ".obsidian";
 
@@ -70,6 +71,8 @@ class MemoryVault {
   }
 
   addFile(path: string, content: string): TFile {
+    path = normalizePath(path);
+    this.recordParentFolders(path);
     const name = path.split("/").pop() ?? path;
     const basename = name.replace(/\.md$/, "");
     const extension = name.endsWith(".md") ? "md" : "";
@@ -84,13 +87,33 @@ class MemoryVault {
   }
 
   getAbstractFileByPath(path: string): TFile | TFolder | null {
-    const file = this.files.get(path);
+    const normalized = normalizePath(path);
+    const file = this.files.get(normalized);
     if (file) return file;
+    if (this.folders.has(normalized)) return new TFolder(normalized);
     return null;
   }
 
   async create(path: string, content: string): Promise<TFile> {
     return this.addFile(path, content);
+  }
+
+  async createFolder(path: string): Promise<TFolder> {
+    const normalized = normalizePath(path);
+    if (!normalized) throw new Error("Folder path cannot be empty");
+    if (this.files.has(normalized) || this.folders.has(normalized)) {
+      throw new Error(`Folder already exists: ${normalized}`);
+    }
+    const conflict = this.files.get(normalized);
+    if (conflict) throw new Error(`Path is already a file: ${normalized}`);
+    const segments = normalized.split("/");
+    let current = "";
+    for (const segment of segments) {
+      current = current ? `${current}/${segment}` : segment;
+      if (this.files.has(current)) throw new Error(`Path is already a file: ${current}`);
+      this.folders.add(current);
+    }
+    return new TFolder(normalized);
   }
 
   async read(file: TFile): Promise<string> {
@@ -103,8 +126,18 @@ class MemoryVault {
   }
 
   removeFile(path: string): void {
-    this.files.delete(path);
-    this.contents.delete(path);
+    const normalized = normalizePath(path);
+    this.files.delete(normalized);
+    this.contents.delete(normalized);
+  }
+
+  private recordParentFolders(path: string): void {
+    const segments = normalizePath(path).split("/");
+    let current = "";
+    for (let i = 0; i < segments.length - 1; i += 1) {
+      current = current ? `${current}/${segments[i]}` : segments[i];
+      if (current) this.folders.add(current);
+    }
   }
 }
 
@@ -187,6 +220,16 @@ export class App {
     this.metadataCache = new MetadataCache(this.vault);
     this.fileManager = new FileManager(this.vault);
   }
+}
+
+/** 设置页类型的最小占位（测试只覆盖纯逻辑 / 服务层，不渲染设置页）。 */
+export class PluginSettingTab {
+  containerEl = { empty: () => undefined } as unknown as HTMLElement;
+  constructor(..._args: unknown[]) {}
+}
+
+export class Setting {
+  constructor(..._args: unknown[]) {}
 }
 
 /** 解析插件自身序列化格式的 frontmatter（够用即可，不需要完整 YAML）。 */

@@ -1,7 +1,8 @@
-import { App, PluginSettingTab, Setting, normalizePath } from "obsidian";
+import { App, Notice, PluginSettingTab, Setting, normalizePath } from "obsidian";
 import type ZhaiZhaiPlugin from "./main";
-import { BOOK_STATUS_OPTIONS } from "./constants";
+import { BOOK_STATUS_OPTIONS, DEFAULT_BOOKS_FOLDER, DEFAULT_EXCERPTS_FOLDER } from "./constants";
 import type { AiModelConfig, AiRuntime, ZhaiZhaiSettings } from "./types";
+import { normalizeFolderSetting, validateFolderPath } from "./utils/folder-path";
 
 const RUNTIME_DEFAULT_BASE_URL: Record<AiRuntime, string> = {
   "openai-compatible": "https://api.openai.com/v1",
@@ -18,8 +19,8 @@ const DEFAULT_AI_CONFIG: AiModelConfig = {
 };
 
 export const DEFAULT_SETTINGS: ZhaiZhaiSettings = {
-  booksFolder: "Books",
-  excerptsFolder: "读书卡片",
+  booksFolder: DEFAULT_BOOKS_FOLDER,
+  excerptsFolder: DEFAULT_EXCERPTS_FOLDER,
   moods: ["冷静", "警醒", "成长", "认知", "治愈"],
   defaultStatus: "在读",
   includeThinkingCallouts: true,
@@ -70,9 +71,7 @@ function normalizePathValue(value: unknown, fallback: string): string {
 }
 
 function normalizeFolder(value: unknown, fallback: string): string {
-  if (typeof value !== "string" || !value.trim()) return fallback;
-  const normalized = normalizePath(value.trim()).replace(/^\/+|\/+$/g, "");
-  return normalized || fallback;
+  return normalizePath(normalizeFolderSetting(value, fallback)).replace(/^\/+|\/+$/g, "");
 }
 
 function normalizeStringList(value: unknown, fallback: string[]): string[] {
@@ -116,29 +115,49 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
 
     new Setting(storageSection)
       .setName("书籍目录")
-      .setDesc("新建书籍笔记的存放目录，格式与 KnowledgeOS 的 Books/ 一致。")
-      .addText((text) =>
+      .setDesc("新建书籍笔记的存放目录（相对 Vault 根目录，不能为空或绝对路径），格式与 KnowledgeOS 的 Books/ 一致。")
+      .addText((text) => {
         text
           .setPlaceholder("Books")
           .setValue(this.plugin.settings.booksFolder)
           .onChange(async (value) => {
-            this.plugin.settings.booksFolder = value.trim() || DEFAULT_SETTINGS.booksFolder;
+            const result = validateFolderPath(value);
+            if (!result.ok) {
+              new Notice(`书籍目录无效：${result.error}`);
+              return;
+            }
+            this.plugin.settings.booksFolder = result.value;
             await this.plugin.saveSettings();
-          })
-      );
+          });
+        text.inputEl.addEventListener("blur", () => {
+          if (text.inputEl.value.trim() !== this.plugin.settings.booksFolder) {
+            text.setValue(this.plugin.settings.booksFolder);
+          }
+        });
+      });
 
     new Setting(storageSection)
       .setName("摘抄目录")
-      .setDesc("摘抄卡片的存放目录，格式与 KnowledgeOS 的 读书卡片/ 一致。")
-      .addText((text) =>
+      .setDesc("摘抄卡片的存放目录（相对 Vault 根目录，不能为空或绝对路径），格式与 KnowledgeOS 的 读书卡片/ 一致。")
+      .addText((text) => {
         text
           .setPlaceholder("读书卡片")
           .setValue(this.plugin.settings.excerptsFolder)
           .onChange(async (value) => {
-            this.plugin.settings.excerptsFolder = value.trim() || DEFAULT_SETTINGS.excerptsFolder;
+            const result = validateFolderPath(value);
+            if (!result.ok) {
+              new Notice(`摘抄目录无效：${result.error}`);
+              return;
+            }
+            this.plugin.settings.excerptsFolder = result.value;
             await this.plugin.saveSettings();
-          })
-      );
+          });
+        text.inputEl.addEventListener("blur", () => {
+          if (text.inputEl.value.trim() !== this.plugin.settings.excerptsFolder) {
+            text.setValue(this.plugin.settings.excerptsFolder);
+          }
+        });
+      });
 
     new Setting(storageSection)
       .setName("拾墨主页文件（兼容保留）")

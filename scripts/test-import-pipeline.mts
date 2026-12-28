@@ -3060,6 +3060,148 @@ console.log("TauriView 本地导入与跨源同书合并管线（探测 / 合并
   eq("删除后再次导入 TauriView 不复活（1 条进入 ignored）", afterDelPreview.summary.ignoredCount, 1);
 }
 
+// ---- P0-3：导入匹配无 key 旧书时先补齐 book_key 再绑定/写摘抄 ----
+console.log("导入匹配无 key 旧书：补齐 book_key 后绑定");
+{
+  const oldBookPath = "Books/《无钥匙旧书》.md";
+  const otherOldBookPath = "Books/《另一本无钥匙书》.md";
+  const oldBookContent = [
+    "---",
+    "start: 2024/01/01",
+    "name: 无钥匙旧书",
+    "author:",
+    "  - 旧书作者",
+    "custom_keep: 保留未知字段",
+    "custom_map:",
+    "  nested: true",
+    "---",
+    "",
+    "## 读书卡片",
+    "",
+    "旧书正文尾部保留",
+    ""
+  ].join("\n");
+  const otherOldBookContent = [
+    "---",
+    "name: 另一本无钥匙书",
+    "author:",
+    "  - 另一位作者",
+    "---",
+    "",
+    "另一本正文",
+    ""
+  ].join("\n");
+  const legacyEmptyKeyCardPath = "读书卡片/旧空key卡.md";
+  const legacyEmptyKeyCardContent = [
+    "---",
+    "created: 2024/01/01",
+    "book_key:",
+    "quote: 旧书已有摘抄",
+    'book: "[[《无钥匙旧书》]]"',
+    "insight:",
+    "---",
+    "",
+    "旧卡正文保留",
+    ""
+  ].join("\n");
+  const env = makeEnv({
+    [oldBookPath]: oldBookContent,
+    [otherOldBookPath]: otherOldBookContent,
+    [legacyEmptyKeyCardPath]: legacyEmptyKeyCardContent
+  });
+  await env.service.init();
+  const beforeBook = env.books.getBookByPath(oldBookPath)!;
+  check(
+    "无 key 旧书初始读取为缺失 key",
+    beforeBook.bookKey === "" && beforeBook.bookKeyMissing === true,
+    beforeBook.bookKey
+  );
+  const kindleText = [
+    "无钥匙旧书 (旧书作者)",
+    "- 您在位置 #10-20的标注 | 添加于 2024年2月1日 上午08:00:00",
+    "无钥匙旧书里的新摘抄",
+    "",
+    "=========="
+    ,
+    "无钥匙旧书 (旧书作者)",
+    "- 您在位置 #30-40的标注 | 添加于 2024年2月1日 上午09:00:00",
+    "旧书已有摘抄",
+    "",
+    "=========="
+  ].join("\n");
+  const parseResult = env.service.parseKindleFile("My Clippings.txt", new TextEncoder().encode(kindleText));
+  const preview = await env.service.prepareImport(parseResult);
+  const oldGroup = preview.groups.find((group) => group.sourceTitle === "无钥匙旧书")!;
+  const bookAfterPrepare = env.app.vault.contents.get(oldBookPath) ?? "";
+  const preparedKeyMatch = /^book_key: ([A-F0-9]{32})$/m.exec(bookAfterPrepare);
+  check(
+    "导入匹配唯一命中无 key 旧书并在预览匹配阶段补齐 32 位 hex book_key",
+    oldGroup.action === "existing"
+      && oldGroup.matchOrigin === "unique"
+      && oldGroup.targetBookKey === preparedKeyMatch?.[1]
+      && oldGroup.candidates.some((candidate) => candidate.bookKey === preparedKeyMatch?.[1]),
+    JSON.stringify({ action: oldGroup.action, origin: oldGroup.matchOrigin, target: oldGroup.targetBookKey, key: preparedKeyMatch?.[1] })
+  );
+  check(
+    "预览阶段补齐 key 保留旧书未知字段与正文",
+    preparedKeyMatch !== null
+      && bookAfterPrepare.includes("custom_keep: 保留未知字段")
+      && bookAfterPrepare.includes("  nested: true")
+      && bookAfterPrepare.endsWith("\n\n旧书正文尾部保留\n"),
+    bookAfterPrepare
+  );
+  const gate = evaluateImportConfirmation({
+    summary: preview.summary,
+    classified: preview.classified,
+    groups: preview.groups,
+    ledger: env.service.getLedgerState(),
+    books: env.books.listBooks()
+  });
+  check("补齐 key 后书目匹配门禁放行", gate.allowed, JSON.stringify(gate));
+  const exec = await env.service.executeImport({
+    parseResult,
+    groups: preview.groups
+  });
+  const finalKey = preparedKeyMatch?.[1] ?? "";
+  const importedCard = excerptList(env).find((excerpt) => excerpt.quote === "无钥匙旧书里的新摘抄")!;
+  const cardContent = env.app.vault.contents.get(importedCard.path) ?? "";
+  const ledgerState = env.service.getLedgerState();
+  check(
+    "导入绑定无 key 旧书后新摘抄使用补齐的真实 book_key（无空 key 摘抄）",
+    exec.createdCount === 1
+      && exec.skippedImported === 1
+      && exec.failedItems.length === 0
+      && importedCard.bookKey === finalKey
+      && cardContent.includes(`book_key: ${finalKey}`)
+      && !/^book_key:\s*$/m.test(cardContent),
+    JSON.stringify({ created: exec.createdCount, failed: exec.failedItems, key: finalKey, cardKey: importedCard.bookKey })
+  );
+  check(
+    "导入账本映射与 active 记录写入真实 book_key（不含临时 ref/空 key）",
+    ledgerState.bookMappings.some((mapping) => mapping.sourceBookId.length > 0 && mapping.bookKey === finalKey)
+      && Object.values(ledgerState.items).some((record) => record.bookKey === finalKey)
+      && Object.values(ledgerState.items).filter((record) => record.bookKey === finalKey).length === 2
+      && !ledgerState.bookMappings.some((mapping) => mapping.bookKey.startsWith("__keyless__:")),
+    JSON.stringify({ mappings: ledgerState.bookMappings, items: ledgerState.items })
+  );
+  const legacyCardAfter = env.app.vault.contents.get(legacyEmptyKeyCardPath) ?? "";
+  check(
+    "导入基线匹配旧空 key 摘抄时补齐该卡 book_key 并保留正文/其余字段",
+    legacyCardAfter.includes(`book_key: ${finalKey}`)
+      && legacyCardAfter.includes("created: 2024/01/01")
+      && legacyCardAfter.includes('book: "[[《无钥匙旧书》]]"')
+      && legacyCardAfter.endsWith("\n\n旧卡正文保留\n"),
+    legacyCardAfter
+  );
+  const otherAfter = env.app.vault.contents.get(otherOldBookPath) ?? "";
+  check(
+    "匹配并绑定无 key 旧书不会误补另一本无 key 旧书",
+    !/^book_key:\s*[A-F0-9]{32}\s*$/m.test(otherAfter)
+      && otherAfter.endsWith("\n\n另一本正文\n"),
+    otherAfter
+  );
+}
+
 console.log("");
 console.log(`共 ${assertions} 条断言`);
 if (failures > 0) {

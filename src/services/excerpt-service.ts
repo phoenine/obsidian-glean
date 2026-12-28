@@ -1,9 +1,14 @@
 import { App, TFile, normalizePath } from "obsidian";
-import type { Excerpt, ExcerptEditSnapshot, ExcerptFieldUpdates, ExcerptInput, ZhaiZhaiSettings } from "../types";
+import { DEFAULT_EXCERPTS_FOLDER } from "../constants";
+import { BookService } from "./book-service";
+import type { Book, Excerpt, ExcerptEditSnapshot, ExcerptFieldUpdates, ExcerptInput, ZhaiZhaiSettings } from "../types";
 import { timestampForFilename, todaySlash } from "../utils/date";
 import { formatSlashDateLocal } from "../utils/import-normalize";
-import { serializeFrontmatter, toStringList } from "../utils/frontmatter";
+import { serializeFrontmatter, setFrontmatterFieldPreservingOrder, toStringList } from "../utils/frontmatter";
 import { normalizeTagLabels } from "../utils/tags";
+import { excerptBelongsToBook, isLegacyMatchKey, normalizeBookKey, readBookKeyFromContent } from "../utils/book-key";
+import { normalizeFolderSetting } from "../utils/folder-path";
+import { ensureVaultFolder } from "../utils/vault-folders";
 import {
   EXCERPT_FIELD_ORDER,
   parseExcerptEditSnapshot,
@@ -22,14 +27,19 @@ import { parseCoachReview, replaceCoachReview, type CoachReview } from "../utils
 
 /** 摘抄卡片的读写：扫描 读书卡片/、新建卡片。 */
 export class ExcerptService {
+  private books: BookService;
+
   constructor(
     private app: App,
-    private getSettings: () => ZhaiZhaiSettings
-  ) {}
+    private getSettings: () => ZhaiZhaiSettings,
+    books?: BookService
+  ) {
+    this.books = books ?? new BookService(app, getSettings);
+  }
 
   /** 全部摘抄卡片，按创建时间倒序（新在前）。 */
   listExcerpts(): Excerpt[] {
-    const folderPath = normalizePath(this.getSettings().excerptsFolder);
+    const folderPath = this.excerptsFolderPath();
     const excerpts: Excerpt[] = [];
     for (const file of this.app.vault.getFiles()) {
       if (!file.path.startsWith(`${folderPath}/`) || file.extension !== "md") continue;
@@ -46,12 +56,23 @@ export class ExcerptService {
 
   /** 某本书的全部摘抄，按创建时间倒序。 */
   listExcerptsForBook(bookKey: string): Excerpt[] {
-    return this.listExcerpts().filter((excerpt) => excerpt.bookKey === bookKey);
+    const key = normalizeBookKey(bookKey);
+    if (!key) return [];
+    return this.listExcerpts().filter((excerpt) => normalizeBookKey(excerpt.bookKey) === key);
+  }
+
+  /**
+   * 某本书的全部摘抄（含无 key 旧书按 book wikilink 回退归属）：
+   * - 有 key 的书籍按非空 book_key 精确匹配；
+   * - 无 key 旧书只匹配同样无 key 且链接指向该书的旧摘抄，避免空 key 串书。
+   */
+  listExcerptsForBookRecord(book: Book): Excerpt[] {
+    return this.listExcerpts().filter((excerpt) => excerptBelongsToBook(excerpt, book));
   }
 
   /** 路径是否位于配置的摘抄目录。 */
   isExcerptPath(path: string): boolean {
-    const folderPath = normalizePath(this.getSettings().excerptsFolder);
+    const folderPath = this.excerptsFolderPath();
     return path.startsWith(`${folderPath}/`) && path.endsWith(".md");
   }
 
@@ -64,7 +85,9 @@ export class ExcerptService {
   /** 新建摘抄卡片，返回创建的 TFile。 */
   async createExcerpt(input: ExcerptInput, thinking: ThinkingCard | null = null): Promise<TFile> {
     const quote = input.quote.trim();
-    const bookKey = input.book.bookKey;
+    const bookKey = await this.ensureBookKeyFor(input.book);
+    input.book.bookKey = bookKey;
+    input.book.bookKeyMissing = false;
     const fields: Record<string, unknown> = {
       created: todaySlash(),
       book_key: bookKey,
@@ -83,8 +106,9 @@ export class ExcerptService {
     const body = shouldWriteCallouts
       ? `\n\n${serializeThinkingCard(card)}\n`
       : "\n";
-    const folderPath = normalizePath(this.getSettings().excerptsFolder);
+    const folderPath = this.excerptsFolderPath();
     const targetPath = this.uniquePath(folderPath);
+    await ensureVaultFolder(this.app, folderPath);
     return this.app.vault.create(targetPath, `${frontmatter}${body}`);
   }
 
@@ -103,9 +127,13 @@ export class ExcerptService {
     created: Date;
     page?: number;
   }): Promise<TFile> {
+    const bookKey = normalizeBookKey(input.bookKey);
+    if (!bookKey || isLegacyMatchKey(bookKey)) {
+      throw new Error("目标书籍缺少有效 book_key，已拒绝写入空 book_key 摘抄");
+    }
     const fields: Record<string, unknown> = {
       created: formatSlashDateLocal(input.created),
-      book_key: input.bookKey,
+      book_key: bookKey,
       quote: input.quote.trim(),
       book: `[[${input.bookBasename}]]`,
       insight: input.insight.trim(),
@@ -120,14 +148,15 @@ export class ExcerptService {
     const body = shouldWriteCallouts
       ? `\n\n${serializeThinkingCard(card)}\n`
       : "\n";
-    const folderPath = normalizePath(this.getSettings().excerptsFolder);
+    const folderPath = this.excerptsFolderPath();
     const targetPath = this.uniquePath(folderPath, timestampForFilename(input.created));
+    await ensureVaultFolder(this.app, folderPath);
     return this.app.vault.create(targetPath, `${frontmatter}${body}`);
   }
 
   /** 预览某来源时间对应的预计落盘路径（当前磁盘状态下的唯一路径）。 */
   previewImportedExcerptPath(created: Date): string {
-    const folderPath = normalizePath(this.getSettings().excerptsFolder);
+    const folderPath = this.excerptsFolderPath();
     return this.uniquePath(folderPath, timestampForFilename(created));
   }
 
@@ -167,6 +196,32 @@ export class ExcerptService {
     options: ExcerptUpdateOptions = {}
   ): Promise<void> {
     await this.app.vault.process(file, (data) => updateExcerptContent(data, updates, options));
+  }
+
+  /**
+   * 为无 book_key 的旧摘抄补齐 book_key（保留其余字段原始行/未知字段/正文）。
+   * 已有非空 book_key 时原样返回不改写。
+   */
+  async ensureExcerptBookKey(file: TFile, bookKey: string): Promise<{ bookKey: string; changed: boolean }> {
+    const key = normalizeBookKey(bookKey);
+    if (!key || isLegacyMatchKey(key)) {
+      throw new Error("目标书籍缺少有效 book_key，无法补齐摘抄 book_key");
+    }
+    const content = await this.app.vault.read(file);
+    const existing = readBookKeyFromContent(content);
+    if (existing) return { bookKey: existing, changed: false };
+    let finalKey = key;
+    let changed = true;
+    await this.app.vault.process(file, (data) => {
+      const liveExisting = readBookKeyFromContent(data);
+      if (liveExisting) {
+        finalKey = liveExisting;
+        changed = false;
+        return data;
+      }
+      return setFrontmatterFieldPreservingOrder(data, "book_key", key, { after: ["created"] });
+    });
+    return { bookKey: finalKey, changed };
   }
 
   /** 从实时正文读取摘抄可编辑字段的原始快照（解析失败抛出错误）。 */
@@ -232,7 +287,7 @@ export class ExcerptService {
       file,
       path: file.path,
       created: fm.created !== undefined && fm.created !== null ? String(fm.created) : undefined,
-      bookKey: fm.book_key !== undefined && fm.book_key !== null ? String(fm.book_key) : undefined,
+      bookKey: normalizeBookKey(fm.book_key) || undefined,
       quote,
       book: fm.book !== undefined && fm.book !== null ? String(fm.book) : undefined,
       insight: fm.insight !== undefined && fm.insight !== null ? String(fm.insight) : undefined,
@@ -242,6 +297,22 @@ export class ExcerptService {
       mood: fm.mood !== undefined && fm.mood !== null ? String(fm.mood) : undefined,
       rawEditSnapshot
     };
+  }
+
+  private async ensureBookKeyFor(book: Book): Promise<string> {
+    if (book.file) {
+      const ensured = await this.books.ensureBookKey(book.file);
+      return ensured.bookKey;
+    }
+    const key = normalizeBookKey(book.bookKey);
+    if (!key || isLegacyMatchKey(key)) {
+      throw new Error("目标书籍缺少 book_key 且无法读取书籍文件，已取消保存");
+    }
+    return key;
+  }
+
+  private excerptsFolderPath(): string {
+    return normalizePath(normalizeFolderSetting(this.getSettings().excerptsFolder, DEFAULT_EXCERPTS_FOLDER));
   }
 }
 

@@ -14,6 +14,7 @@ import {
   ignoredReasonLabel
 } from "../utils/import-ledger";
 import { summarizeQuote } from "../utils/import-normalize";
+import { matchKeyForBook, normalizeBookKey } from "../utils/book-key";
 import {
   buildMatchingBookBuckets,
   buildPreviewBookSections,
@@ -51,7 +52,8 @@ import {
   type ImportParseResult,
   type ImportPreview,
   type ImportPreviewSummary,
-  type ImportSource
+  type ImportSource,
+  type MatchBook
 } from "../utils/import-types";
 import type { Book } from "../types";
 import {
@@ -176,8 +178,22 @@ export class ImportWorkspace {
   }
 
   private bookByKey(bookKey: string | undefined): Book | undefined {
-    if (!bookKey) return undefined;
-    return this.booksCache.find((book) => book.bookKey === bookKey);
+    const key = normalizeBookKey(bookKey);
+    if (!key) return undefined;
+    return this.booksCache.find(
+      (book) => matchKeyForBook(book) === key || normalizeBookKey(book.bookKey) === key
+    );
+  }
+
+  private matchBooks(): MatchBook[] {
+    return this.booksCache.map((book) => ({
+      bookKey: matchKeyForBook(book),
+      name: book.name,
+      author: book.author,
+      source: book.source,
+      excerptCount: book.excerptCount,
+      path: book.path
+    }));
   }
 
   private requestRender(): void {
@@ -1573,7 +1589,7 @@ export class ImportWorkspace {
       shell.createDiv({ cls: "zz-imp-panel", text: "暂无书目匹配数据，请返回上一步重新读取来源文件。" });
       return;
     }
-    const buckets = buildMatchingBookBuckets(this.state.groups, this.state.classified, this.booksCache);
+    const buckets = buildMatchingBookBuckets(this.state.groups, this.state.classified, this.matchBooks());
     this.renderStep3SummaryBar(shell, summary, buckets);
     if (buckets.pending.length > 0) this.renderStep3PendingSection(shell, buckets.pending);
     if (buckets.newBooks.length > 0) this.renderStep3NewBooksSection(shell, buckets.newBooks);
@@ -1585,12 +1601,12 @@ export class ImportWorkspace {
     const gate = evaluateMatchingNextGate({
       groups: this.state.groups,
       summaryPendingBooks: summary.pendingBooks,
-      books: this.booksCache,
+      books: this.matchBooks(),
       previewError: this.state.previewError,
       busy: this.state.busy
     });
     const newBookIssue = buckets.newBooks
-      .map((group) => newBookNameError(group, this.booksCache, this.state.groups))
+      .map((group) => newBookNameError(group, this.matchBooks(), this.state.groups))
       .find((reason): reason is string => Boolean(reason));
     if (gate.pendingBooks > 0) {
       const warn = status.createSpan({ cls: "zz-imp-warn-text" });
@@ -1766,7 +1782,7 @@ export class ImportWorkspace {
     const list = section.createDiv({ cls: "zz-imp-brow-list" });
     for (const group of groups) {
       const isEditing = this.state.editingNewBookId === group.sourceBookId;
-      const nameError = newBookNameError(group, this.booksCache, this.state.groups);
+      const nameError = newBookNameError(group, this.matchBooks(), this.state.groups);
       const row = list.createDiv({ cls: `zz-imp-brow${nameError ? " is-pending" : ""}` });
       const main = row.createDiv({ cls: "zz-imp-brow-main" });
       const info = main.createDiv({ cls: "zz-imp-brow-info" });
@@ -2038,13 +2054,16 @@ export class ImportWorkspace {
         );
       }
     }
-    const others = this.booksCache.filter((book) => book.bookKey && !seen.has(book.bookKey));
+    const others = this.booksCache.filter((book) => {
+      const key = matchKeyForBook(book);
+      return !seen.has(key);
+    });
     if (others.length > 0) {
       const optgroup = select.createEl("optgroup", { attr: { label: "匹配到书架现有书" } });
       for (const book of others) {
         addBookOption(
           optgroup,
-          book.bookKey,
+          matchKeyForBook(book),
           `《${book.name}》${book.author.length > 0 ? `（${book.author.join(" / ")}）` : ""}`
         );
       }
@@ -2085,7 +2104,7 @@ export class ImportWorkspace {
     const authors = candidate?.author ?? book?.author ?? [];
     const authorHint = buildAuthorHintFor(group.sourceAuthor, authors);
     const existingSources = computeExistingSourcesForBook(
-      book ? { bookKey: book.bookKey, source: book.source } : candidate,
+      book ? { bookKey: matchKeyForBook(book), source: book.source } : candidate,
       this.host.plugin.imports.getLedgerState()
     );
     const incomingTag = importSourceBookTag(group.source);
@@ -2106,7 +2125,7 @@ export class ImportWorkspace {
     const gate = evaluateMatchingNextGate({
       groups: this.state.groups,
       summaryPendingBooks: summary.pendingBooks,
-      books: this.booksCache,
+      books: this.matchBooks(),
       previewError: this.state.previewError,
       busy: this.state.busy
     });
@@ -2233,7 +2252,7 @@ export class ImportWorkspace {
       classified: this.state.classified,
       groups: this.state.groups,
       ledger: this.host.plugin.imports.getLedgerState(),
-      books: this.booksCache,
+      books: this.matchBooks(),
       previewError: this.state.previewError,
       busy: this.state.busy
     });
@@ -2726,9 +2745,8 @@ export class ImportWorkspace {
 
   private shelfBookCandidates(): ImportBookCandidate[] {
     return this.booksCache
-      .filter((book) => Boolean(book.bookKey))
       .map((book) => ({
-        bookKey: book.bookKey,
+        bookKey: matchKeyForBook(book),
         name: book.name,
         author: book.author,
         excerptCount: book.excerptCount,
@@ -2847,7 +2865,7 @@ export class ImportWorkspace {
       classified: this.state.classified,
       groups: this.state.groups,
       ledger: this.host.plugin.imports.getLedgerState(),
-      books: this.booksCache,
+      books: this.matchBooks(),
       previewError: this.state.previewError,
       busy: this.state.busy
     });

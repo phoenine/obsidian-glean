@@ -164,6 +164,7 @@ const STATS_NOTES_CONCURRENCY = 4;
 export class ZhaiZhaiView extends ItemView {
   private mode: ZhaiZhaiViewMode = "books";
   private selectedBookKey: string | null = null;
+  private selectedBookPath: string | null = null;
   private pendingBookPath: string | null = null;
   private selectedExcerptPath: string | null = null;
   private pendingExcerptPath: string | null = null;
@@ -352,11 +353,10 @@ export class ZhaiZhaiView extends ItemView {
 
   /** 站内打开书籍详情（不打开原笔记）。 */
   openBook(target: { key?: string; path?: string }): void {
+    const byPath = target.path ? this.plugin.books.getBookByPath(target.path) : null;
     this.pendingBookPath = target.path ?? null;
-    this.selectedBookKey = target.key ?? null;
-    if (!this.selectedBookKey && target.path) {
-      this.selectedBookKey = this.plugin.books.getBookByPath(target.path)?.bookKey ?? null;
-    }
+    this.selectedBookPath = byPath?.path ?? target.path ?? null;
+    this.selectedBookKey = target.key ?? byPath?.bookKey ?? null;
     this.mode = "book-detail";
     this.resetTransientState();
     this.render();
@@ -527,12 +527,17 @@ export class ZhaiZhaiView extends ItemView {
   private resolveSelectedBook(): Book | null {
     if (this.selectedBookKey) {
       const book = this.plugin.books.getBookByKey(this.selectedBookKey);
-      if (book) return book;
-    }
-    if (this.pendingBookPath) {
-      const book = this.plugin.books.getBookByPath(this.pendingBookPath);
       if (book) {
-        this.selectedBookKey = book.bookKey;
+        this.selectedBookPath = book.path;
+        return book;
+      }
+    }
+    const path = this.selectedBookPath ?? this.pendingBookPath;
+    if (path) {
+      const book = this.plugin.books.getBookByPath(path);
+      if (book) {
+        this.selectedBookKey = book.bookKey || null;
+        this.selectedBookPath = book.path;
         this.pendingBookPath = null;
         return book;
       }
@@ -636,6 +641,9 @@ export class ZhaiZhaiView extends ItemView {
 
   private goBooks(): void {
     this.mode = "books";
+    this.selectedBookKey = null;
+    this.selectedBookPath = null;
+    this.pendingBookPath = null;
     this.resetTransientState();
     this.render();
   }
@@ -763,7 +771,8 @@ export class ZhaiZhaiView extends ItemView {
   private renderBookCard(parent: HTMLElement, book: Book): void {
     const card = parent.createEl("article", { cls: "zz-book-card" });
     card.addEventListener("click", () => {
-      this.selectedBookKey = book.bookKey;
+      this.selectedBookKey = book.bookKey || null;
+      this.selectedBookPath = book.path;
       this.pendingBookPath = null;
       this.bookDetailExcerptSearch = "";
       this.mode = "book-detail";
@@ -881,7 +890,7 @@ export class ZhaiZhaiView extends ItemView {
   // ============ 视图二：书籍详情 ============
 
   private renderBookDetail(stage: HTMLElement, book: Book): void {
-    const allBookExcerpts = this.plugin.excerpts.listExcerptsForBook(book.bookKey);
+    const allBookExcerpts = this.plugin.excerpts.listExcerptsForBookRecord(book);
     const filtered = filterBookExcerpts(allBookExcerpts, this.bookDetailExcerptSearch);
     this.reconcileExcerptEditState({
       activeDetailPath: null,
@@ -1381,7 +1390,7 @@ export class ZhaiZhaiView extends ItemView {
   private renderExploreDrilldown(stage: HTMLElement): void {
     const excerpts = this.plugin.excerpts.listExcerpts();
     const books = this.plugin.books.listBooks();
-    const bookByKey = new Map(books.map((book) => [book.bookKey, book]));
+    const bookByKey = new Map(books.filter((book) => book.bookKey.trim()).map((book) => [book.bookKey, book]));
     const selection = this.exploreSelection();
     const isMoodMode = selection.view === "mood";
     const base = exploreBaseExcerpts(excerpts, selection);
@@ -1803,7 +1812,7 @@ export class ZhaiZhaiView extends ItemView {
   private renderAllExcerpts(stage: HTMLElement): void {
     const excerpts = this.plugin.excerpts.listExcerpts();
     const books = this.plugin.books.listBooks();
-    const bookByKey = new Map(books.map((book) => [book.bookKey, book]));
+    const bookByKey = new Map(books.filter((book) => book.bookKey.trim()).map((book) => [book.bookKey, book]));
     const moodOptions = collectMoodOptions(this.plugin.settings.moods, excerpts);
     this.excerptMoodFilter = resolveExcerptMoodFilter(this.excerptMoodFilter, this.plugin.settings.moods, excerpts);
     if (this.excerptBookFilter !== "all" && !books.some((book) => book.bookKey === this.excerptBookFilter)) {
@@ -1842,6 +1851,7 @@ export class ZhaiZhaiView extends ItemView {
     const bookSelect = filterbar.createEl("select", { cls: "zz-select", attr: { "aria-label": "按书籍筛选" } });
     bookSelect.add(new Option("全部书籍", "all"));
     for (const book of books) {
+      if (!book.bookKey.trim()) continue;
       bookSelect.add(new Option(book.name, book.bookKey));
     }
     bookSelect.value = this.excerptBookFilter;
@@ -2028,7 +2038,8 @@ export class ZhaiZhaiView extends ItemView {
       return;
     }
     if (sourceBook) {
-      this.selectedBookKey = sourceBook.bookKey;
+      this.selectedBookKey = sourceBook.bookKey || null;
+      this.selectedBookPath = sourceBook.path;
       this.mode = "book-detail";
       this.render();
       return;
@@ -2036,7 +2047,8 @@ export class ZhaiZhaiView extends ItemView {
     if (excerpt.bookKey) {
       const book = this.plugin.books.getBookByKey(excerpt.bookKey);
       if (book) {
-        this.selectedBookKey = book.bookKey;
+        this.selectedBookKey = book.bookKey || null;
+        this.selectedBookPath = book.path;
         this.mode = "book-detail";
         this.render();
         return;
@@ -2601,7 +2613,8 @@ export class ZhaiZhaiView extends ItemView {
       setIcon(linkIcon, "book-open");
       link.createSpan({ text: sourceBook.name });
       link.addEventListener("click", () => {
-        this.selectedBookKey = sourceBook.bookKey;
+        this.selectedBookKey = sourceBook.bookKey || null;
+        this.selectedBookPath = sourceBook.path;
         this.pendingBookPath = null;
         this.mode = "book-detail";
         this.resetDetailState();
@@ -3386,7 +3399,7 @@ export class ZhaiZhaiView extends ItemView {
     stage.classList.remove("is-locked-scroll");
     const books = this.plugin.books.listBooks();
     const excerpts = this.plugin.excerpts.listExcerpts();
-    const bookByKey = new Map(books.map((book) => [book.bookKey, book]));
+    const bookByKey = new Map(books.filter((book) => book.bookKey.trim()).map((book) => [book.bookKey, book]));
     const today = resolveToday();
     const yearOptions = collectHeatmapYearOptions(excerpts, today);
     if (this.statsHeatmapRange !== "rolling12m" && !yearOptions.includes(this.statsHeatmapRange)) {
