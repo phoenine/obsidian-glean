@@ -10016,6 +10016,118 @@
   padding: 0 4px;
 }
 
+/* ===== 导入视图英文长文案窄屏换行适配（仅 .zz-imp-shell 作用域，无 !important） ===== */
+@container zz (max-width: 939px) {
+  .zz-imp-shell .zz-imp-headbar,
+  .zz-imp-shell .zz-imp-headbar-left,
+  .zz-imp-shell .zz-imp-headbar-right,
+  .zz-imp-shell .zz-imp-title-group,
+  .zz-imp-shell .zz-imp-footer-bar,
+  .zz-imp-shell .zz-imp-footer-actions {
+    flex-wrap: wrap;
+  }
+
+  .zz-imp-shell .zz-imp-stepper {
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+
+  .zz-imp-shell .zz-imp-step {
+    max-width: 100%;
+  }
+
+  .zz-imp-shell .zz-imp-step > span:last-child,
+  .zz-imp-shell .zz-imp-source-title,
+  .zz-imp-shell .zz-imp-source-sub,
+  .zz-imp-shell .zz-imp-source-bullets li,
+  .zz-imp-shell .zz-imp-group-title,
+  .zz-imp-shell .zz-imp-group-meta,
+  .zz-imp-shell .zz-imp-brow-title,
+  .zz-imp-shell .zz-imp-brow-author,
+  .zz-imp-shell .zz-imp-tag-pill,
+  .zz-imp-shell .zz-imp-notice-bar,
+  .zz-imp-shell .zz-imp-validation-line-text,
+  .zz-imp-shell .zz-imp-diff-box-label,
+  .zz-imp-shell .zz-imp-diff-path,
+  .zz-imp-shell .zz-imp-merge-preview-head,
+  .zz-imp-shell .zz-imp-choice-btn,
+  .zz-imp-shell .zz-imp-diff-col-title {
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+
+  .zz-imp-shell .zz-imp-overlap-head,
+  .zz-imp-shell .zz-imp-overlap-batch,
+  .zz-imp-shell .zz-imp-overlap-btn-row,
+  .zz-imp-shell .zz-imp-apple-actions,
+  .zz-imp-shell .zz-imp-dropzone-actions,
+  .zz-imp-shell .zz-imp-tv-detect-top,
+  .zz-imp-shell .zz-imp-tv-detect-actions {
+    flex-wrap: wrap;
+  }
+
+  .zz-imp-shell .zz-imp-brow-controls,
+  .zz-imp-shell .zz-imp-brow,
+  .zz-imp-shell .zz-imp-brow-main {
+    flex-wrap: wrap;
+  }
+
+  .zz-imp-shell .zz-imp-compact-select {
+    max-width: 100%;
+  }
+}
+
+@container zz (max-width: 619px) {
+  .zz-imp-shell .zz-btn {
+    height: auto;
+    line-height: 1.35;
+    min-height: 30px;
+    text-align: left;
+    white-space: normal;
+  }
+
+  .zz-imp-shell .zz-imp-source-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .zz-imp-shell .zz-imp-headbar-right,
+  .zz-imp-shell .zz-imp-footer-actions,
+  .zz-imp-shell .zz-imp-actions,
+  .zz-imp-shell .zz-imp-summary-main {
+    max-width: 100%;
+    width: 100%;
+  }
+
+  .zz-imp-shell .zz-imp-diff-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .zz-imp-shell .zz-imp-result-table,
+  .zz-imp-shell .zz-imp-result-table thead,
+  .zz-imp-shell .zz-imp-result-table tbody,
+  .zz-imp-shell .zz-imp-result-table tr,
+  .zz-imp-shell .zz-imp-result-table th,
+  .zz-imp-shell .zz-imp-result-table td {
+    display: block;
+    max-width: 100%;
+    width: 100%;
+  }
+
+  .zz-imp-shell .zz-imp-result-table thead tr {
+    display: none;
+  }
+
+  .zz-imp-shell .zz-imp-result-table tr {
+    border-bottom: 1px solid var(--background-modifier-border);
+    padding: 6px 0;
+  }
+
+  .zz-imp-shell .zz-imp-result-table td {
+    border: 0;
+    padding: 3px 0;
+  }
+}
+
 /* ===== 工作台英文长文案窄屏换行适配（仅 .zhaizhai-view 作用域，无 !important） ===== */
 @container zz (max-width: 619px) {
   .zhaizhai-view .zz-workspace .zz-topbar-left {

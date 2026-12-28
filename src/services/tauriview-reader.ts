@@ -7,6 +7,7 @@
 import type { ImportParseResult } from "../utils/import-types";
 import { buildTauriViewErrorResult, parseTauriViewDataset } from "../utils/tauriview-import";
 import { loadNodeModule } from "./apple-books-reader";
+import { t } from "../i18n";
 
 export interface TauriViewAccessFs {
   exists(targetPath: string): Promise<boolean>;
@@ -139,7 +140,7 @@ export async function inspectTauriViewStatus(options: {
       resolvedDir: options.candidateDirs[0] ?? "",
       libraryExists: false,
       annotationFileCount: 0,
-      detail: "当前平台不支持自动探测本机路径，请使用「手动选择目录 / JSON 文件」导入。"
+      detail: t("import.tauriviewReader.unsupported")
     };
   }
   const dirs = options.candidateDirs.filter(Boolean);
@@ -159,7 +160,7 @@ export async function inspectTauriViewStatus(options: {
           libraryExists: true,
           annotationFileCount: annFiles.length,
           lastModifiedText: formatMtimeLocal(mtime),
-          detail: `已检测到 library.json 与 ${annFiles.length} 个标注文件`
+          detail: t("import.tauriviewReader.detected", { count: annFiles.length })
         };
       }
     } catch {
@@ -174,8 +175,8 @@ export async function inspectTauriViewStatus(options: {
     libraryExists: false,
     annotationFileCount: 0,
     detail: primary
-      ? `未在默认路径（${primary}）找到 library.json，可手动选择 TauriView 的 books 目录或 JSON 文件。`
-      : "未检测到本机 TauriView 书库目录，请手动选择目录或 JSON 文件。"
+      ? t("import.tauriviewReader.notInDefault", { dir: primary })
+      : t("import.tauriviewReader.noDefaultDir")
   };
 }
 
@@ -190,8 +191,12 @@ export async function readTauriViewDirectory(options: {
   if (!dir) {
     return buildTauriViewErrorResult({
       fileName: "TauriView",
-      checks: [{ status: "error", title: "目录路径为空", desc: "请指定有效的 TauriView books 目录。" }],
-      validationError: "未指定 TauriView 书库目录"
+      checks: [{
+        status: "error",
+        title: t("import.tauriviewReader.emptyDirTitle"),
+        desc: t("import.tauriviewReader.emptyDirDesc")
+      }],
+      validationError: t("import.tauriviewReader.emptyDirValidation")
     });
   }
   try {
@@ -202,11 +207,11 @@ export async function readTauriViewDirectory(options: {
         checks: [
           {
             status: "error",
-            title: "TauriView 书库目录不存在",
-            desc: `路径 ${dir} 不存在，请确认已安装并运行过 TauriView，或改用「手动选择目录 / JSON 文件」。`
+            title: t("import.tauriviewReader.notFoundTitle"),
+            desc: t("import.tauriviewReader.notFoundDesc", { dir })
           }
         ],
-        validationError: `目录不存在：${dir}`
+        validationError: t("import.tauriviewReader.notFoundValidation", { dir })
       });
     }
     const entries = await options.fs.readdir(dir);
@@ -251,11 +256,11 @@ export async function readTauriViewDirectory(options: {
       checks: [
         {
           status: "error",
-          title: "读取 TauriView 目录失败",
+          title: t("import.tauriviewReader.readDirFailTitle"),
           desc: message
         }
       ],
-      validationError: `无法读取目录 ${dir}：${message}`
+      validationError: t("import.tauriviewReader.readDirFailValidation", { dir, error: message })
     });
   }
 }
@@ -268,8 +273,12 @@ export async function readTauriViewSelectedFiles(
   if (files.length === 0) {
     return buildTauriViewErrorResult({
       fileName: "TauriView",
-      checks: [{ status: "error", title: "未选择任何文件", desc: "请选择 TauriView 的 books 目录，或同时选中 library.json 与 *.annotations.json。" }],
-      validationError: "未选择文件"
+      checks: [{
+        status: "error",
+        title: t("import.tauriviewReader.noFileTitle"),
+        desc: t("import.tauriviewReader.noFileDesc")
+      }],
+      validationError: t("import.tauriviewReader.noFileValidation")
     });
   }
   let libraryJsonText: string | null = null;
@@ -300,8 +309,8 @@ export async function readTauriViewSelectedFiles(
   const annCount = Object.keys(annotationFiles).length;
   return parseTauriViewDataset(
     {
-      fileName: `TauriView 手动选择（${annCount} 个标注文件）`,
-      fileMeta: `已选 ${files.length} 个文件 · 含 ${annCount} 个标注文件`,
+      fileName: t("import.tauriviewReader.manualFileName", { count: annCount }),
+      fileMeta: t("import.tauriviewReader.manualFileMeta", { files: files.length, count: annCount }),
       libraryJsonText,
       annotationFiles,
       bookmarkCount

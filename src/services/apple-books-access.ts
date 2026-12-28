@@ -27,6 +27,7 @@ import {
   readAppleBooksCopy,
   type AppleBooksSqliteReader
 } from "./apple-books-reader";
+import { t } from "../i18n";
 
 export interface AppleAccessFs {
   readdir(dir: string): Promise<string[]>;
@@ -157,7 +158,7 @@ export async function openApplePrivacySettings(options: OpenApplePrivacyOptions 
       // 尝试下一个回退
     }
   }
-  throw new Error("无法打开系统设置。请手动打开「系统设置 → 隐私与安全性 → 完全磁盘访问权限」授权 Obsidian。");
+  throw new Error(t("import.appleAccess.preferencesFailed"));
 }
 
 /* ============================ 错误结果 ============================ */
@@ -166,29 +167,28 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-const PERMISSION_GUIDE =
-  "1）点击「打开系统设置配置权限」：macOS 27.3+ 优先在系统设置中仅授权 Apple Books 受保护文件夹 / App；若系统未对 Obsidian 提供该选项，请在「隐私与安全性 → 完全磁盘访问权限」中开启/添加 Obsidian。2）授权后可能需要重启 Obsidian。3）回来后点击「重新检测/刷新权限」再读取。也可切换到「手动读取（/tmp）」，点击「复制命令」在 Terminal 手动复制到 /tmp/zhaizhai-apple-books 后读取。";
-
 export function buildApplePermissionErrorResult(detail?: string, booksRunning = false): ImportParseResult {
+  const permissionGuide = t("import.appleAccess.permissionGuide");
   const checks: ImportCheck[] = [
     {
       status: "error",
-      title: "权限未授予：无法读取 Apple Books 数据",
-      desc: `${detail ? `系统拒绝访问：${detail}。` : "系统拒绝访问 Apple Books 受保护目录。"}${PERMISSION_GUIDE}`
+      title: t("import.appleAccess.permissionTitle"),
+      desc: `${detail
+        ? t("import.appleAccess.permDetailWithDetail", { detail })
+        : t("import.appleAccess.permDetailNoDetail")}${permissionGuide}`
     },
     {
       status: "warn",
-      title: "自动结束进程：关闭（不会自动杀进程）",
+      title: t("import.appleAccess.autoQuitTitle"),
       desc: booksRunning
-        ? "检测到 Apple Books 正在运行：建议先按 ⌘Q 完全退出后再读取或重试；插件不会自动结束 Apple Books 进程。"
-        : "若授权时 Apple Books 正在运行，请先按 ⌘Q 完全退出后再重试（插件不会自动结束进程）。"
+        ? t("import.appleAccess.autoQuitDescRunning")
+        : t("import.appleAccess.autoQuitDescIdle")
     }
   ];
   const result = buildAppleErrorResult({
-    fileName: "Apple Books 原库（自动读取）",
+    fileName: t("import.appleAccess.source.autoOriginal"),
     checks,
-    validationError:
-      "权限未授予：请在系统设置中允许 Obsidian 读取 Apple Books 数据（Apple Books 受保护文件夹 / App 授权，或「完全磁盘访问权限」中的 Obsidian），重启 Obsidian 后点击「重新检测/刷新权限」并重试。"
+    validationError: t("import.appleAccess.permissionValidation")
   });
   result.appleAccessError = "permission";
   return result;
@@ -202,43 +202,49 @@ export function buildAppleMissingErrorResult(
   const checks: ImportCheck[] = [
     {
       status: "error",
-      title: "未找到 Apple Books 数据",
+      title: t("import.appleAccess.missingTitle"),
       desc: detail
-        || `已检查 ${annotationDir ?? `~/${APPLE_DOCUMENTS_RELATIVE}/${APPLE_ANNOTATION_SUBDIR}`} 与 ${libraryDir ?? `~/${APPLE_DOCUMENTS_RELATIVE}/${APPLE_LIBRARY_SUBDIR}`}，未发现 AEAnnotation*.sqlite 与 BKLibrary*.sqlite。请确认本机 Apple Books 已打开过书籍并有本地划线/笔记，或改用「手动读取（/tmp）」复制副本后读取。`
+        || t("import.appleAccess.missingDesc", {
+          annotationDir: annotationDir ?? `~/${APPLE_DOCUMENTS_RELATIVE}/${APPLE_ANNOTATION_SUBDIR}`,
+          libraryDir: libraryDir ?? `~/${APPLE_DOCUMENTS_RELATIVE}/${APPLE_LIBRARY_SUBDIR}`
+        })
     },
     {
       status: "warn",
-      title: "替代读取方式",
-      desc: "可切换到「手动读取（/tmp）」，点击「复制命令」在 Terminal 把数据库复制到 /tmp/zhaizhai-apple-books 后点击「读取 /tmp 中的数据库副本」。"
+      title: t("import.appleAccess.alternativeTitle"),
+      desc: t("import.appleAccess.alternativeDesc")
     }
   ];
   const result = buildAppleErrorResult({
-    fileName: "Apple Books 原库（自动读取）",
+    fileName: t("import.appleAccess.source.autoOriginal"),
     checks,
-    validationError:
-      "未找到 Apple Books 数据：请确认本机 Apple Books 有本地划线/笔记，或改用「手动读取（/tmp）」复制副本读取。"
+    validationError: t("import.appleAccess.missingValidation")
   });
   result.appleAccessError = "missing";
   return result;
 }
 
 function buildAppleTmpMissingResult(tmpCopyDir: string, missingNames?: string[], detail?: string): ImportParseResult {
-  const missingText = missingNames && missingNames.length > 0 ? `缺少 ${missingNames.join(" 与 ")}` : "";
+  const missingText = missingNames && missingNames.length > 0
+    ? t("import.appleAccess.missingNames", { names: missingNames.join(t("import.common.and")) })
+    : "";
   const desc = detail
     || (missingText
-      ? `已检查 ${tmpCopyDir}/，找到的副本不完整：${missingText}。请先按 ⌘Q 退出 Apple Books，运行上方复制命令（含 -wal/-shm）后重试。`
-      : `未找到 ${tmpCopyDir}/ 目录或其中没有 AEAnnotation*.sqlite / BKLibrary*.sqlite。请先按 ⌘Q 退出 Apple Books，复制并运行上方命令后重试。`);
+      ? t("import.appleAccess.tmpMissingDetailNames", { dir: tmpCopyDir, missing: missingText })
+      : t("import.appleAccess.tmpMissingDetailPlain", { dir: tmpCopyDir }));
   const result = buildAppleErrorResult({
     fileName: `${tmpCopyDir}/`,
     checks: [
-      { status: "error", title: "未找到 /tmp 中的数据库副本", desc },
+      { status: "error", title: t("import.appleAccess.tmpMissingTitle"), desc },
       {
         status: "warn",
-        title: "手动复制命令提示",
-        desc: "先按 ⌘Q 完全退出 Apple Books，点击上方「复制命令」并在 Terminal 运行；若 Terminal 无权限，请在系统设置授权 Terminal，或改用自动读取。"
+        title: t("import.appleAccess.tmpTipTitle"),
+        desc: t("import.appleAccess.tmpTipDesc")
       }
     ],
-    validationError: `未找到 ${tmpCopyDir}/ 中的有效数据库副本${missingNames && missingNames.length > 0 ? `（${missingText}）` : ""}，请先退出 Apple Books 并运行手动复制命令后重试。`
+    validationError: missingNames && missingNames.length > 0
+      ? t("import.appleAccess.tmpMissingValidationNames", { dir: tmpCopyDir, missing: missingText })
+      : t("import.appleAccess.tmpMissingValidationPlain", { dir: tmpCopyDir })
   });
   result.appleAccessError = "missing";
   return result;
@@ -334,9 +340,10 @@ export async function stageAppleDbCopyWithFs(input: {
 
 function isQuickCheckFailureCheck(check: ImportCheck): boolean {
   if (check.status !== "error") return false;
-  return check.title.includes("副本校验")
-    || check.title.includes("读取标注库失败")
-    || check.title.includes("读取书目库失败");
+  return check.title.startsWith(t("import.apple.check.annotationCopyPrefix"))
+    || check.title.startsWith(t("import.apple.check.libraryCopyPrefix"))
+    || check.title.startsWith(t("import.apple.check.readAnnotationFailPrefix"))
+    || check.title.startsWith(t("import.apple.check.readLibraryFailPrefix"));
 }
 
 function finalizeReadResult(
@@ -368,12 +375,12 @@ function finalizeReadResult(
     if (context.booksRunning && quickFailed) {
       return {
         ...result,
-        validationError: `检测到 Apple Books 仍在运行：请先按 ⌘Q 完全退出 Apple Books 后重试（已复制 -wal/-shm 到临时副本，但 quick_check 失败）。${result.validationError}`,
+        validationError: t("import.appleAccess.booksRunningQuickFail", { error: result.validationError }),
         checks: [
           {
             status: "error",
-            title: "检测到 Apple Books 正在运行",
-            desc: "临时副本已包含 -wal/-shm，但 quick_check 失败。请先按 ⌘Q 完全退出 Apple Books，再点击重试；不会自动结束进程。"
+            title: t("import.appleAccess.booksRunningTitle"),
+            desc: t("import.appleAccess.booksRunningQuickFailDesc")
           },
           ...result.checks
         ],
@@ -383,12 +390,12 @@ function finalizeReadResult(
     if (quickFailed) {
       return {
         ...result,
-        validationError: `${result.validationError}（若 Apple Books 仍在运行，请先按 ⌘Q 完全退出 Apple Books 后重试。）`,
+        validationError: t("import.appleAccess.quickFailSuffix", { error: result.validationError }),
         checks: [
           {
             status: "warn",
-            title: "quick_check 失败：请退出 Apple Books 后重试",
-            desc: "请先按 ⌘Q 完全退出 Apple Books，重新复制数据库（含 -wal/-shm）后再读取。"
+            title: t("import.appleAccess.quickFailWarnTitle"),
+            desc: t("import.appleAccess.quickFailWarnDesc")
           },
           ...result.checks
         ],
@@ -404,14 +411,20 @@ function finalizeReadResult(
   const successCheck: ImportCheck = {
     status: "ok",
     title: context.successTitle,
-    desc: `已将 ${context.annotationName} 与 ${context.libraryName}${copiedWal.length > 0 ? ` 及 ${copiedWal.join("、")}` : ""} 复制到系统临时目录只读校验并解析；原库未写入，临时副本用后清理。`
+    desc: t("import.appleAccess.successDesc", {
+      annotationName: context.annotationName,
+      libraryName: context.libraryName,
+      walSuffix: copiedWal.length > 0
+        ? t("import.appleAccess.copiedWalSuffix", { files: copiedWal.join(t("common.listSeparator")) })
+        : ""
+    })
   };
   const checks: ImportCheck[] = [successCheck];
   if (context.booksRunning) {
     checks.push({
       status: "warn",
-      title: "检测到 Apple Books 正在运行",
-      desc: "已将 -wal/-shm 一并复制到临时副本并只读校验；仍建议先按 ⌘Q 完全退出 Apple Books 后重新读取，确保包含最近写入的划线（不会自动结束进程）。"
+      title: t("import.appleAccess.booksRunningTitle"),
+      desc: t("import.appleAccess.booksRunningCopiedDesc")
     });
   }
   checks.push(...result.checks);
@@ -446,7 +459,7 @@ export async function readAppleBooksAutomatically(input: AutoReadAppleInput): Pr
   if (annotationRead.errorKind || libraryRead.errorKind) {
     const isMissing = annotationRead.errorKind === "missing" || libraryRead.errorKind === "missing";
     if (isMissing) {
-      const detail = `未找到 Apple Books 数据目录：已检查 ${annotationDir} 与 ${libraryDir}。请确认本机安装并打开过 Apple Books，或改用「手动读取（/tmp）」复制副本。`;
+      const detail = t("import.appleAccess.dirMissingDetail", { annotationDir, libraryDir });
       return buildAppleMissingErrorResult(detail, annotationDir, libraryDir);
     }
     const detail = [annotationRead, libraryRead]
@@ -454,12 +467,16 @@ export async function readAppleBooksAutomatically(input: AutoReadAppleInput): Pr
       .map((entry) => `${entry.errorKind}: ${entry.message ?? ""}`)
       .join("；");
     const errorResult = buildAppleErrorResult({
-      fileName: "Apple Books 原库（自动读取）",
+      fileName: t("import.appleAccess.source.autoOriginal"),
       checks: [
-        { status: "error", title: "读取 Apple Books 数据目录失败", desc: detail },
-        { status: "warn", title: "排查建议", desc: "请先退出 Apple Books 后重试；若仍失败，可改用「手动读取（/tmp）」复制副本。" }
+        { status: "error", title: t("import.appleAccess.dirReadFailTitle"), desc: detail },
+        {
+          status: "warn",
+          title: t("import.appleAccess.troubleshootTitle"),
+          desc: t("import.appleAccess.troubleshootDesc")
+        }
       ],
-      validationError: `读取 Apple Books 数据目录失败：${detail}`
+      validationError: t("import.appleAccess.dirReadFailValidation", { detail })
     });
     errorResult.appleAccessError = "other";
     return errorResult;
@@ -473,7 +490,11 @@ export async function readAppleBooksAutomatically(input: AutoReadAppleInput): Pr
   );
   if (!inspection.complete || !inspection.annotationPath || !inspection.libraryPath || !inspection.annotationName || !inspection.libraryName) {
     return buildAppleMissingErrorResult(
-      `未发现完整的 Apple Books 数据库：已检查 ${annotationDir} 与 ${libraryDir}，缺少 ${inspection.missing.join(" 与 ") || "AEAnnotation*.sqlite / BKLibrary*.sqlite"}。请确认 Apple Books 有本地书籍与划线后再试，或改用「手动读取（/tmp）」复制副本。`,
+      t("import.appleAccess.incompleteDbDetail", {
+        annotationDir,
+        libraryDir,
+        missing: inspection.missing.join(t("import.common.and")) || "AEAnnotation*.sqlite / BKLibrary*.sqlite"
+      }),
       annotationDir,
       libraryDir
     );
@@ -505,7 +526,7 @@ export async function readAppleBooksAutomatically(input: AutoReadAppleInput): Pr
       libraryName: staged.libraryName,
       hasAnnotationWal: staged.hasAnnotationWal,
       hasLibraryWal: staged.hasLibraryWal,
-      successTitle: "已自动读取 Apple Books 数据（只读临时副本）"
+      successTitle: t("import.appleAccess.autoSuccessTitle")
     });
   } catch (error) {
     const message = errorMessage(error);
@@ -513,25 +534,28 @@ export async function readAppleBooksAutomatically(input: AutoReadAppleInput): Pr
     if (kind === "permission") return buildApplePermissionErrorResult(message, booksRunning);
     if (kind === "missing") {
       return buildAppleMissingErrorResult(
-        `读取 Apple Books 数据失败：${message}。请确认 Apple Books 数据存在且已退出 Apple Books 后重试。`,
+        t("import.appleAccess.autoReadMissingFail", { error: message }),
         annotationDir,
         libraryDir
       );
     }
     const checks: ImportCheck[] = [
-      { status: "error", title: "自动读取 Apple Books 数据失败", desc: message },
+      { status: "error", title: t("import.appleAccess.autoReadFailTitle"), desc: message },
       {
         status: "warn",
-        title: booksRunning ? "检测到 Apple Books 正在运行" : "排查建议",
+        title: booksRunning ? t("import.appleAccess.booksRunningTitle") : t("import.appleAccess.troubleshootTitle"),
         desc: booksRunning
-          ? "请先按 ⌘Q 完全退出 Apple Books 后重试（不会自动结束进程）；也可改用「手动读取（/tmp）」复制副本。"
-          : "可先退出 Apple Books 后重试，或改用「手动读取（/tmp）」复制副本。"
+          ? t("import.appleAccess.autoReadFailRunningDesc")
+          : t("import.appleAccess.autoReadFailIdleDesc")
       }
     ];
     const result = buildAppleErrorResult({
-      fileName: "Apple Books 原库（自动读取）",
+      fileName: t("import.appleAccess.source.autoOriginal"),
       checks,
-      validationError: `自动读取 Apple Books 数据失败：${message}${booksRunning ? "（检测到 Apple Books 正在运行，建议 ⌘Q 退出后重试）" : ""}`
+      validationError: t("import.appleAccess.autoReadValidation", {
+        error: message,
+        suffix: booksRunning ? t("import.appleAccess.runningSuffix") : ""
+      })
     });
     result.appleAccessError = booksRunning ? "books-running" : kind;
     return result;
@@ -563,10 +587,18 @@ export async function readAppleTmpCopy(input: ReadAppleTmpCopyInput): Promise<Im
     const result = buildAppleErrorResult({
       fileName: `${input.tmpCopyDir}/`,
       checks: [
-        { status: "error", title: "读取 /tmp 副本目录失败", desc: dirRead.message || dirRead.errorKind },
-        { status: "warn", title: "排查建议", desc: "请确认 /tmp/zhaizhai-apple-books 可读，或改用自动读取。" }
+        {
+          status: "error",
+          title: t("import.appleAccess.tmpDirReadFailTitle"),
+          desc: dirRead.message || dirRead.errorKind
+        },
+        {
+          status: "warn",
+          title: t("import.appleAccess.troubleshootTitle"),
+          desc: t("import.appleAccess.tmpDirTroubleshootDesc")
+        }
       ],
-      validationError: `读取 /tmp 副本目录失败：${dirRead.message || dirRead.errorKind}`
+      validationError: t("import.appleAccess.tmpDirReadFailValidation", { error: dirRead.message || dirRead.errorKind })
     });
     result.appleAccessError = "other";
     return result;
@@ -601,27 +633,30 @@ export async function readAppleTmpCopy(input: ReadAppleTmpCopyInput): Promise<Im
       libraryName: staged.libraryName,
       hasAnnotationWal: staged.hasAnnotationWal,
       hasLibraryWal: staged.hasLibraryWal,
-      successTitle: "已读取 /tmp 中的手动副本（只读）"
+      successTitle: t("import.appleAccess.tmpSuccessTitle")
     });
   } catch (error) {
     const message = errorMessage(error);
     const kind = classifyAppleAccessError(message);
     if (kind === "permission") return buildApplePermissionErrorResult(message, booksRunning);
-    if (kind === "missing") return buildAppleTmpMissingResult(input.tmpCopyDir, undefined, `读取 /tmp 副本失败：${message}`);
+    if (kind === "missing") return buildAppleTmpMissingResult(input.tmpCopyDir, undefined, t("import.appleAccess.tmpReadFailPrefix", { error: message }));
     const checks: ImportCheck[] = [
-      { status: "error", title: "读取 /tmp 副本失败", desc: message },
+      { status: "error", title: t("import.appleAccess.tmpReadFailTitle"), desc: message },
       {
         status: "warn",
-        title: booksRunning ? "检测到 Apple Books 正在运行" : "排查建议",
+        title: booksRunning ? t("import.appleAccess.booksRunningTitle") : t("import.appleAccess.troubleshootTitle"),
         desc: booksRunning
-          ? "请先按 ⌘Q 完全退出 Apple Books，重新运行复制命令后再读取（不会自动结束进程）。"
-          : "请退出 Apple Books 后重新运行复制命令，或改用自动读取。"
+          ? t("import.appleAccess.tmpReadFailRunningDesc")
+          : t("import.appleAccess.tmpReadFailIdleDesc")
       }
     ];
     const result = buildAppleErrorResult({
       fileName: `${input.tmpCopyDir}/`,
       checks,
-      validationError: `读取 /tmp 副本失败：${message}${booksRunning ? "（检测到 Apple Books 正在运行，建议 ⌘Q 退出后重试）" : ""}`
+      validationError: t("import.appleAccess.tmpReadValidation", {
+        error: message,
+        suffix: booksRunning ? t("import.appleAccess.runningSuffix") : ""
+      })
     });
     result.appleAccessError = booksRunning ? "books-running" : kind;
     return result;
@@ -650,12 +685,12 @@ export async function inspectAppleAccessStatus(input: AppleAccessStatusInput): P
   let sourceInspection: AppleOriginalInspection | null = null;
   if (annotationRead.errorKind === "permission" || libraryRead.errorKind === "permission") {
     sourceStatus = "permission";
-    sourceDetail = "权限未授予：系统拒绝读取 Apple Books 数据目录，请打开系统设置配置权限后重启 Obsidian 并刷新检测。";
+    sourceDetail = t("import.appleAccess.statusPermission");
   } else if (annotationRead.errorKind || libraryRead.errorKind) {
     const onlyMissing = [annotationRead.errorKind, libraryRead.errorKind].every((kind) => !kind || kind === "missing");
     if (onlyMissing) {
       sourceStatus = "missing";
-      sourceDetail = `未找到 Apple Books 数据（已检查 ${annotationDir} 与 ${libraryDir}）；请确认本机 Apple Books 有本地划线/笔记，或改用 /tmp 手动副本。`;
+      sourceDetail = t("import.appleAccess.statusMissing", { annotationDir, libraryDir });
     } else {
       sourceStatus = "error";
       sourceDetail = [annotationRead, libraryRead]
@@ -671,10 +706,21 @@ export async function inspectAppleAccessStatus(input: AppleAccessStatusInput): P
       const walParts: string[] = [];
       if (inspection.hasAnnotationWal) walParts.push(`${inspection.annotationName}-wal`);
       if (inspection.hasLibraryWal) walParts.push(`${inspection.libraryName}-wal`);
-      sourceDetail = `已发现 ${inspection.annotationName} 与 ${inspection.libraryName}${walParts.length > 0 ? `（含 ${walParts.join("、")}）` : "（未检测到 -wal/-shm，建议先退出 Apple Books 后重新读取）"}。`;
+      sourceDetail = walParts.length > 0
+        ? t("import.appleAccess.statusFoundWal", {
+          annotationName: inspection.annotationName ?? "",
+          libraryName: inspection.libraryName ?? "",
+          walFiles: walParts.join(t("common.listSeparator"))
+        })
+        : t("import.appleAccess.statusFoundNoWal", {
+          annotationName: inspection.annotationName ?? "",
+          libraryName: inspection.libraryName ?? ""
+        });
     } else {
       sourceStatus = "missing";
-      sourceDetail = `未发现完整数据库：缺少 ${inspection.missing.join(" 与 ") || "AEAnnotation*.sqlite / BKLibrary*.sqlite"}；请确认 Apple Books 数据存在，或改用 /tmp 手动副本。`;
+      sourceDetail = t("import.appleAccess.statusIncompleteDb", {
+        missing: inspection.missing.join(t("import.common.and")) || "AEAnnotation*.sqlite / BKLibrary*.sqlite"
+      });
     }
   }
 
@@ -683,19 +729,28 @@ export async function inspectAppleAccessStatus(input: AppleAccessStatusInput): P
   let tmpInspection: AppleCopyDirInspection | null = null;
   const tmpRead = await readDirResult(input.fs, input.tmpCopyDir);
   if (tmpRead.errorKind === "permission") {
-    tmpCopyDetail = "无法读取 /tmp 副本目录（权限被拒）。";
+    tmpCopyDetail = t("import.appleAccess.tmpPermissionDetail");
   } else if (tmpRead.errorKind === "missing") {
-    tmpCopyDetail = `尚未在 ${input.tmpCopyDir}/ 发现副本；请先退出 Apple Books 并运行手动复制命令。`;
+    tmpCopyDetail = t("import.appleAccess.tmpMissingDetail", { dir: input.tmpCopyDir });
   } else if (tmpRead.errorKind) {
-    tmpCopyDetail = `检测 /tmp 副本目录失败：${tmpRead.message || tmpRead.errorKind}`;
+    tmpCopyDetail = t("import.appleAccess.tmpCheckFail", { error: tmpRead.message || tmpRead.errorKind });
   } else {
     const tmpInspectionResult = inspectAppleCopyDirectory(input.tmpCopyDir, tmpRead.names);
     if (tmpInspectionResult.complete) {
       tmpInspection = tmpInspectionResult;
       tmpCopyReady = true;
-      tmpCopyDetail = `已发现 ${tmpInspectionResult.annotationName} 与 ${tmpInspectionResult.libraryName}${tmpInspectionResult.hasAnnotationWal || tmpInspectionResult.hasLibraryWal ? "（含 -wal/-shm）" : ""}，可直接点击「读取 /tmp 中的数据库副本」。`;
+      tmpCopyDetail = t("import.appleAccess.tmpReady", {
+        annotationName: tmpInspectionResult.annotationName ?? "",
+        libraryName: tmpInspectionResult.libraryName ?? "",
+        suffix: tmpInspectionResult.hasAnnotationWal || tmpInspectionResult.hasLibraryWal
+          ? t("import.appleAccess.tmpReadyWalSuffix")
+          : ""
+      });
     } else {
-      tmpCopyDetail = `未在 ${input.tmpCopyDir}/ 发现完整副本：缺少 ${tmpInspectionResult.missing.join(" 与 ")}。`;
+      tmpCopyDetail = t("import.appleAccess.tmpIncomplete", {
+        dir: input.tmpCopyDir,
+        missing: tmpInspectionResult.missing.join(t("import.common.and"))
+      });
     }
   }
 

@@ -41,6 +41,7 @@ import {
   quoteSimilarity,
   stripBookBrackets
 } from "./import-normalize";
+import { t } from "../i18n";
 
 export interface ExistingExcerptLike {
   path: string;
@@ -294,7 +295,7 @@ function classifyWithOverlap(
       item,
       group,
       bucket: "imported",
-      label: "跨源重叠 · 已选择跳过并保留现有卡片",
+      label: t("import.preview.label.overlapSkip"),
       baselinePath: overlap.cardPath,
       baselineBookKey: overlap.bookKey,
       baselineNew: true,
@@ -307,7 +308,7 @@ function classifyWithOverlap(
       item,
       group,
       bucket: "new",
-      label: "跨源重叠 · 已选择另建独立卡片",
+      label: t("import.preview.label.overlapNew"),
       overlap,
       mergeDecision: decision
     };
@@ -315,13 +316,13 @@ function classifyWithOverlap(
   if (decision.action === "merge") {
     const label = overlap.kind === "fuzzy-quote" && decision.updateQuote
       ? decision.replaceQuote
-        ? "跨源合并 · 整段替换原文并合入批注（已确认）"
-        : "跨源合并 · 扩展原文并合入批注"
+        ? t("import.preview.label.mergeReplace")
+        : t("import.preview.label.mergeExtend")
       : !overlap.existingInsight
-        ? "跨源合并 · 填入批注到现有卡片"
+        ? t("import.preview.label.mergeFill")
         : overlap.kind === "fuzzy-quote"
-          ? "跨源合并 · 追加批注到现有卡片（保留现有原文）"
-          : "跨源合并 · 追加批注到现有卡片";
+          ? t("import.preview.label.mergeFuzzyKeep")
+          : t("import.preview.label.mergeAppend");
     return {
       item,
       group,
@@ -335,7 +336,7 @@ function classifyWithOverlap(
     item,
     group,
     bucket: "merge",
-    label: "跨源重叠 · 待确认是否合并",
+    label: t("import.preview.label.overlapUndecided"),
     overlap,
     mergeDecision: decision
   };
@@ -408,7 +409,7 @@ function classifyCandidate(
       item,
       group,
       bucket: "imported",
-      label: "已导入 · 保留本地修改"
+      label: t("import.preview.label.importedKeep")
     };
   }
   const ignored = context.ledger.ignored.find((entry) => entry.sourceId === item.sourceId);
@@ -417,18 +418,18 @@ function classifyCandidate(
       item,
       group,
       bucket: "ignored",
-      label: `已删除忽略（${ignoredReasonLabel(ignored.reason)}）`,
+      label: t("import.preview.label.ignored", { reason: ignoredReasonLabel(ignored.reason) }),
       ignored
     };
   }
   if (!group) {
-    return { item, bucket: "skipped", label: "书目未识别（已跳过）" };
+    return { item, bucket: "skipped", label: t("import.preview.label.groupUnknown") };
   }
   if (group.action === "skip") {
-    let label = "所属书目已设为跳过";
-    if (group.isOrphan) label = "孤儿标注未匹配书目（不建 Unknown 书）";
-    else if (group.isUnknownMeta) label = "缺失书名已跳过（不建 Unknown 书）";
-    else if (group.matchOrigin === "remembered-skip") label = "已记住跳过此书";
+    let label = t("import.preview.label.groupSkip");
+    if (group.isOrphan) label = t("import.preview.label.orphanSkip");
+    else if (group.isUnknownMeta) label = t("import.preview.label.missingTitleSkip");
+    else if (group.matchOrigin === "remembered-skip") label = t("import.preview.label.rememberedSkip");
     return { item, group, bucket: "skipped", label };
   }
   if (group.action === "existing" && group.targetBookKey) {
@@ -446,7 +447,7 @@ function classifyCandidate(
         item,
         group,
         bucket: "imported",
-        label: "已有卡片 · 基线匹配跳过",
+        label: t("import.preview.label.baselineSkip"),
         baselinePath: matchedCard.path,
         baselineBookKey: matchedCard.bookKey,
         baselineNew: true
@@ -457,7 +458,7 @@ function classifyCandidate(
         item,
         group,
         bucket: "skipped",
-        label: `已有 ${matches.length} 张相似卡片，基线匹配不唯一（已跳过，未修改现有卡片）`
+        label: t("import.preview.label.baselineAmbiguous", { count: matches.length })
       };
     }
     const fuzzy = findFuzzyOverlapMatches(item, group.targetBookKey, targetName, context.existingExcerpts);
@@ -465,7 +466,7 @@ function classifyCandidate(
       const overlap = buildOverlapCandidate("fuzzy-quote", fuzzy[0].similarity, fuzzy[0].card, item, context.ledger);
       return classifyWithOverlap(item, group, overlap, context);
     }
-    return { item, group, bucket: "new", label: "将新建摘抄卡片" };
+    return { item, group, bucket: "new", label: t("import.preview.label.newCard") };
   }
   if (group.action === "new") {
     const draftName = group.newBookDraft.name.trim();
@@ -482,7 +483,7 @@ function classifyCandidate(
           item,
           group,
           bucket: "imported",
-          label: "已有卡片 · 基线匹配跳过（书名/链接辅助）",
+          label: t("import.preview.label.baselineSkipTitle"),
           baselinePath: matchedCard.path,
           baselineBookKey: matchedCard.bookKey,
           baselineNew: true
@@ -493,13 +494,13 @@ function classifyCandidate(
           item,
           group,
           bucket: "skipped",
-          label: `已有 ${matches.length} 张相似卡片，基线匹配不唯一（已跳过，未修改现有卡片）`
+          label: t("import.preview.label.baselineAmbiguous", { count: matches.length })
         };
       }
     }
-    return { item, group, bucket: "new", label: "将新建摘抄卡片" };
+    return { item, group, bucket: "new", label: t("import.preview.label.newCard") };
   }
-  return { item, group, bucket: "new", label: "待确认书目归属后新增" };
+  return { item, group, bucket: "new", label: t("import.preview.label.pendingConfirm") };
 }
 
 /** 计算统计摘要；待确认书目按「书目」计数，其余桶按条目计数。 */
@@ -689,18 +690,18 @@ export function evaluateMatchingNextGate(input: {
     countPendingBooks(input.groups, input.books),
     missingTargets.length
   );
-  const label = "下一步：数据预览与确认";
+  const label = t("import.preview.gate.nextLabel");
   if (missingTargets.length > 0) {
-    return { allowed: false, pendingBooks, label, reason: "目标书籍已不存在，请重新选择归属" };
+    return { allowed: false, pendingBooks, label, reason: t("import.preview.gate.targetMissing") };
   }
   if (pendingBooks > 0) {
-    return { allowed: false, pendingBooks, label, reason: `还有 ${pendingBooks} 本书需要确认` };
+    return { allowed: false, pendingBooks, label, reason: t("import.preview.gate.pending", { count: pendingBooks }) };
   }
   if (input.previewError) {
     return { allowed: false, pendingBooks, label, reason: input.previewError };
   }
   if (input.busy) {
-    return { allowed: false, pendingBooks, label, reason: "正在处理中" };
+    return { allowed: false, pendingBooks, label, reason: t("import.preview.gate.busy") };
   }
   return { allowed: true, pendingBooks, label };
 }
@@ -769,7 +770,7 @@ export function buildPreviewBookSections(
     sections.push({
       group,
       bucket,
-      label: bucket === "matched" ? "匹配现有书" : "将新建书籍",
+      label: bucket === "matched" ? t("import.preview.section.matched") : t("import.preview.section.new"),
       items,
       nonNewCount: groupEntries.filter((entry) => entry.bucket !== "new").length
     });
@@ -867,12 +868,12 @@ export function evaluateImportConfirmation(input: ImportConfirmationGateInput): 
   const ledgerWorkCount = baselineCount + mappingChangeCount + skipChangeCount;
   const pendingBooks = Math.max(input.summary.pendingBooks, countPendingBooks(input.groups, input.books));
   const actionLabel = mergeItemCount > 0 && newItemCount > 0
-    ? `确认导入（新增 ${newItemCount} · 合并 ${mergeItemCount}）`
+    ? t("import.preview.confirm.importMerge", { newItems: newItemCount, mergeItems: mergeItemCount })
     : mergeItemCount > 0
-      ? `确认合并更新（${mergeItemCount} 条）`
+      ? t("import.preview.confirm.mergeOnly", { mergeItems: mergeItemCount })
       : newItemCount > 0
-        ? `确认并开始导入（${newItemCount} 条）`
-        : "确认并写入账本";
+        ? t("import.preview.confirm.importOnly", { newItems: newItemCount })
+        : t("import.preview.confirm.ledgerOnly");
   const liveBookKeys = input.books ? new Set(input.books.map((book) => book.bookKey)) : null;
   const missingTargets = liveBookKeys
     ? input.groups.filter((group) => group.action === "existing" && group.targetBookKey && !liveBookKeys.has(group.targetBookKey))
@@ -883,7 +884,7 @@ export function evaluateImportConfirmation(input: ImportConfirmationGateInput): 
       allowed: false,
       action: "blocked",
       label: actionLabel,
-      reason: `还有 ${pendingBooks} 本书目待确认匹配`,
+      reason: t("import.preview.confirm.pending", { count: pendingBooks }),
       newItemCount,
       mergeItemCount,
       undecidedMergeCount,
@@ -898,7 +899,7 @@ export function evaluateImportConfirmation(input: ImportConfirmationGateInput): 
       allowed: false,
       action: "blocked",
       label: actionLabel,
-      reason: `目标书籍已不存在（${missingTargets.length} 本），请返回上一步重新选择`,
+      reason: t("import.preview.confirm.targetGone", { count: missingTargets.length }),
       newItemCount,
       mergeItemCount,
       undecidedMergeCount,
@@ -913,7 +914,7 @@ export function evaluateImportConfirmation(input: ImportConfirmationGateInput): 
       allowed: false,
       action: "blocked",
       label: actionLabel,
-      reason: `还有 ${undecidedMergeCount} 条跨源重叠未确认是否合并`,
+      reason: t("import.preview.confirm.undecided", { count: undecidedMergeCount }),
       newItemCount,
       mergeItemCount,
       undecidedMergeCount,
@@ -943,7 +944,7 @@ export function evaluateImportConfirmation(input: ImportConfirmationGateInput): 
       allowed: false,
       action: "blocked",
       label: actionLabel,
-      reason: "正在处理中",
+      reason: t("import.preview.gate.busy"),
       newItemCount,
       mergeItemCount,
       undecidedMergeCount,
@@ -971,7 +972,7 @@ export function evaluateImportConfirmation(input: ImportConfirmationGateInput): 
     return {
       allowed: true,
       action: "ledger-only",
-      label: "确认并写入账本",
+      label: t("import.preview.confirm.ledgerOnly"),
       newItemCount: 0,
       mergeItemCount: 0,
       undecidedMergeCount: 0,
@@ -984,8 +985,8 @@ export function evaluateImportConfirmation(input: ImportConfirmationGateInput): 
   return {
     allowed: false,
     action: "noop",
-    label: "没有可导入的变更",
-    reason: "当前没有需要新建的摘抄或需要写入账本的确认结果",
+    label: t("import.preview.confirm.noop"),
+    reason: t("import.preview.confirm.noopReason"),
     newItemCount: 0,
     mergeItemCount: 0,
     undecidedMergeCount: 0,
@@ -1001,8 +1002,8 @@ export function describeImportLedgerWork(
   gate: Pick<ImportConfirmationGate, "baselineCount" | "mappingChangeCount" | "skipChangeCount">
 ): string {
   const parts: string[] = [];
-  if (gate.baselineCount > 0) parts.push(`基线匹配 ${gate.baselineCount} 条`);
-  if (gate.mappingChangeCount > 0) parts.push(`书目映射 ${gate.mappingChangeCount} 本`);
-  if (gate.skipChangeCount > 0) parts.push(`跳过设置 ${gate.skipChangeCount} 本`);
-  return parts.join("、");
+  if (gate.baselineCount > 0) parts.push(t("import.preview.ledgerWork.baseline", { count: gate.baselineCount }));
+  if (gate.mappingChangeCount > 0) parts.push(t("import.preview.ledgerWork.mappings", { count: gate.mappingChangeCount }));
+  if (gate.skipChangeCount > 0) parts.push(t("import.preview.ledgerWork.skips", { count: gate.skipChangeCount }));
+  return parts.join(t("common.listSeparator"));
 }

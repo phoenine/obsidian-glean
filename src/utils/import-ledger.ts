@@ -15,6 +15,7 @@ import type {
   ImportState
 } from "./import-types";
 import { canRememberSkipBook } from "./book-match";
+import { t } from "../i18n";
 
 export const IMPORT_STATE_VERSION = 1 as const;
 export const IMPORT_STATE_FILE_NAME = "import-state.json";
@@ -36,14 +37,14 @@ export function cloneImportState(state: ImportState): ImportState {
 }
 
 export function ignoredReasonLabel(reason: ImportIgnoredReason | string): string {
-  if (reason === "glean-delete") return "拾墨内删除";
-  if (reason === "vault-delete") return "Vault 外部删除";
-  if (reason === "manual-skip") return "导入时手动跳过";
-  return "已忽略";
+  if (reason === "glean-delete") return t("import.ledger.reason.gleanDelete");
+  if (reason === "vault-delete") return t("import.ledger.reason.vaultDelete");
+  if (reason === "manual-skip") return t("import.ledger.reason.manualSkip");
+  return t("import.ledger.reason.ignored");
 }
 
 function fail(message: string): never {
-  throw new Error(`导入账本文件格式无效：${message}`);
+  throw new Error(t("import.ledger.invalidPrefix", { message }));
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -51,33 +52,33 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 function requireString(value: unknown, field: string): string {
-  if (typeof value !== "string") fail(`${field} 必须是字符串`);
+  if (typeof value !== "string") fail(t("import.ledger.field.string", { field }));
   return value;
 }
 
 function optionalString(value: unknown, field: string): string | undefined {
   if (value === undefined || value === null) return undefined;
-  if (typeof value !== "string") fail(`${field} 必须是字符串`);
+  if (typeof value !== "string") fail(t("import.ledger.field.string", { field }));
   return value;
 }
 
 function requireSource(value: unknown, field: string): ImportSource {
   if (value !== "kindle" && value !== "apple" && value !== "tauriview") {
-    fail(`${field} 必须是 kindle、apple 或 tauriview`);
+    fail(t("import.ledger.field.source", { field }));
   }
   return value;
 }
 
 function sanitizeExtra(value: unknown, field: string): ImportItemRecord["extra"] | undefined {
   if (value === undefined || value === null) return undefined;
-  if (!isPlainObject(value)) fail(`${field} 必须是对象`);
+  if (!isPlainObject(value)) fail(t("import.ledger.field.object", { field }));
   const extra: Record<string, string | number | boolean | undefined> = {};
   for (const [key, item] of Object.entries(value)) {
     if (item === undefined || item === null) continue;
     if (typeof item === "string" || typeof item === "number" || typeof item === "boolean") {
       extra[key] = item;
     } else {
-      fail(`${field}.${key} 必须是基础类型值`);
+      fail(t("import.ledger.field.primitive", { field: `${field}.${key}` }));
     }
   }
   return extra;
@@ -85,16 +86,16 @@ function sanitizeExtra(value: unknown, field: string): ImportItemRecord["extra"]
 
 /** 校验并归一化已保存的账本 JSON；任何结构错误都抛出可读错误（不静默建半套状态）。 */
 export function normalizeImportState(raw: unknown): ImportState {
-  if (!isPlainObject(raw)) fail("顶层必须是 JSON 对象");
+  if (!isPlainObject(raw)) fail(t("import.ledger.topObject"));
   if (raw.version !== IMPORT_STATE_VERSION) {
-    fail(`版本不受支持：${String(raw.version)}（当前仅支持版本 ${IMPORT_STATE_VERSION}）`);
+    fail(t("import.ledger.unsupportedVersion", { version: String(raw.version), current: IMPORT_STATE_VERSION }));
   }
   const base = emptyImportState();
   const updatedAt = typeof raw.updatedAt === "string" ? raw.updatedAt : "";
 
-  if (!Array.isArray(raw.bookMappings)) fail("bookMappings 必须是数组");
+  if (!Array.isArray(raw.bookMappings)) fail(t("import.ledger.field.array", { field: "bookMappings" }));
   const bookMappings: ImportBookMapping[] = raw.bookMappings.map((entry, index) => {
-    if (!isPlainObject(entry)) fail(`bookMappings[${index}] 必须是对象`);
+    if (!isPlainObject(entry)) fail(t("import.ledger.field.object", { field: `bookMappings[${index}]` }));
     return {
       source: requireSource(entry.source, `bookMappings[${index}].source`),
       sourceBookId: requireString(entry.sourceBookId, `bookMappings[${index}].sourceBookId`),
@@ -106,12 +107,12 @@ export function normalizeImportState(raw: unknown): ImportState {
     };
   });
 
-  if (!isPlainObject(raw.items)) fail("items 必须是以 sourceId 为键的对象");
+  if (!isPlainObject(raw.items)) fail(t("import.ledger.itemsObject"));
   const items: Record<string, ImportItemRecord> = {};
   for (const [key, entry] of Object.entries(raw.items)) {
-    if (!isPlainObject(entry)) fail(`items[${key}] 必须是对象`);
+    if (!isPlainObject(entry)) fail(t("import.ledger.field.object", { field: `items[${key}]` }));
     const status = entry.status ?? "active";
-    if (status !== "active") fail(`items[${key}].status 必须是 active`);
+    if (status !== "active") fail(t("import.ledger.itemStatus", { field: `items[${key}].status` }));
     const record: ImportItemRecord = {
       sourceId: requireString(entry.sourceId, `items[${key}].sourceId`),
       sourceHash: optionalString(entry.sourceHash, `items[${key}].sourceHash`) ?? "",
@@ -132,13 +133,13 @@ export function normalizeImportState(raw: unknown): ImportState {
     items[key] = record;
   }
 
-  if (!Array.isArray(raw.ignored)) fail("ignored 必须是数组");
+  if (!Array.isArray(raw.ignored)) fail(t("import.ledger.field.array", { field: "ignored" }));
   const allowedReasons: ImportIgnoredReason[] = ["glean-delete", "vault-delete", "manual-skip"];
   const ignored: ImportIgnoredRecord[] = raw.ignored.map((entry, index) => {
-    if (!isPlainObject(entry)) fail(`ignored[${index}] 必须是对象`);
+    if (!isPlainObject(entry)) fail(t("import.ledger.field.object", { field: `ignored[${index}]` }));
     const reason = requireString(entry.reason, `ignored[${index}].reason`);
     if (!allowedReasons.includes(reason as ImportIgnoredReason)) {
-      fail(`ignored[${index}].reason 不受支持：${reason}`);
+      fail(t("import.ledger.ignoredReasonUnsupported", { field: `ignored[${index}].reason`, reason }));
     }
     return {
       sourceId: requireString(entry.sourceId, `ignored[${index}].sourceId`),
@@ -154,9 +155,9 @@ export function normalizeImportState(raw: unknown): ImportState {
     };
   });
 
-  if (!Array.isArray(raw.skippedBooks)) fail("skippedBooks 必须是数组");
+  if (!Array.isArray(raw.skippedBooks)) fail(t("import.ledger.field.array", { field: "skippedBooks" }));
   const skippedBooks: ImportSkippedBookRecord[] = raw.skippedBooks.map((entry, index) => {
-    if (!isPlainObject(entry)) fail(`skippedBooks[${index}] 必须是对象`);
+    if (!isPlainObject(entry)) fail(t("import.ledger.field.object", { field: `skippedBooks[${index}]` }));
     return {
       source: requireSource(entry.source, `skippedBooks[${index}].source`),
       sourceBookId: requireString(entry.sourceBookId, `skippedBooks[${index}].sourceBookId`),
@@ -166,9 +167,9 @@ export function normalizeImportState(raw: unknown): ImportState {
     };
   });
 
-  if (!Array.isArray(raw.runs)) fail("runs 必须是数组");
+  if (!Array.isArray(raw.runs)) fail(t("import.ledger.field.array", { field: "runs" }));
   const runs: ImportRunRecord[] = raw.runs.map((entry, index) => {
-    if (!isPlainObject(entry)) fail(`runs[${index}] 必须是对象`);
+    if (!isPlainObject(entry)) fail(t("import.ledger.field.object", { field: `runs[${index}]` }));
     const numeric = (field: string): number => {
       const value = entry[field];
       return typeof value === "number" && Number.isFinite(value) ? value : 0;

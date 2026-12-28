@@ -5,6 +5,7 @@
  * - 列表卡片（renderInsightCompact）：在单块容器内保留加粗/斜体/代码/删除线等行内格式，
  *   同时兼容 CSS `-webkit-line-clamp: 3` 保持卡片高度整洁
  */
+import { t } from "../i18n";
 
 /** 纯文本预览（剥离 Markdown 修饰符号，用于测试/无 DOM 摘要场景）。 */
 export function formatInsightPreviewText(source: string): string {
@@ -172,7 +173,7 @@ export function renderInsightRich(
     if (sourceTagMatch) {
       resetBlocks();
       const badge = wrapper.createDiv({ cls: "zz-insight-source-tag" });
-      badge.textContent = `来自 ${sourceTagMatch[1]}`;
+      badge.textContent = `${t("import.insight.sourcePrefix")}${sourceTagMatch[1]}`;
       firstBlock = false;
       continue;
     }

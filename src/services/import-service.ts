@@ -119,6 +119,7 @@ import {
   normalizeBookKey,
   readBookKeyFromContent
 } from "../utils/book-key";
+import { t } from "../i18n";
 
 export interface ImportServiceOptions {
   pluginDir?: string;
@@ -350,18 +351,18 @@ export class ImportService {
   /** 读取用户选择的 Apple Books 副本文件（只读副本，不改原库）。 */
   async loadAppleSelection(files: readonly SelectedLocalFile[]): Promise<ImportParseResult> {
     await this.ensureInitialized();
-    const label = files.map((file) => file.name).filter(Boolean).slice(0, 3).join(" + ") || "Apple Books 副本";
+    const label = files.map((file) => file.name).filter(Boolean).slice(0, 3).join(" + ") || t("import.service.appleCopyLabel");
     if (!this.isAppleImportSupported()) {
       return buildAppleErrorResult({
         fileName: label,
         checks: [
           {
             status: "error",
-            title: "当前平台不支持 Apple Books 副本导入",
-            desc: "Apple Books 导入仅支持 macOS 桌面端 Obsidian；当前平台不可用。桌面端可使用「授权自动读取」或「手动副本 / 复制命令（无需授权）」。"
+            title: t("import.service.appleUnsupportedTitle"),
+            desc: t("import.service.appleUnsupportedDesc")
           }
         ],
-        validationError: "Apple Books 导入仅支持 macOS 桌面端；请改用 Kindle My Clippings.txt 或切换到 macOS 桌面端。"
+        validationError: t("import.service.appleUnsupportedValidation")
       });
     }
     let staged: Awaited<ReturnType<typeof stageAppleBooksCopy>> | null = null;
@@ -384,14 +385,18 @@ export class ImportService {
         return buildApplePermissionErrorResult(message);
       }
       const checks = [
-        { status: "error" as const, title: "Apple Books 副本读取失败", desc: message },
+        { status: "error" as const, title: t("import.service.appleCopyReadFailTitle"), desc: message },
         {
           status: "warn" as const,
-          title: "只读保护与排查提示",
-          desc: "请先 ⌘Q 完全退出 Apple Books，再将 AEAnnotation/AEAnnotation*.sqlite 与 BKLibrary/BKLibrary*.sqlite 及伴随 -wal/-shm 复制到临时文件夹后重新选择；插件仅读取所选副本，不修改原库内容。"
+          title: t("import.service.readOnlyTipTitle"),
+          desc: t("import.service.readOnlyTipDesc")
         }
       ];
-      return buildAppleErrorResult({ fileName: label, checks, validationError: `无法读取所选副本：${message}` });
+      return buildAppleErrorResult({
+        fileName: label,
+        checks,
+        validationError: t("import.service.appleCopyReadFailValidation", { error: message })
+      });
     } finally {
       if (staged) await staged.cleanup();
     }
@@ -411,11 +416,11 @@ export class ImportService {
       checks: [
         {
           status: "error",
-          title: `当前平台不支持 Apple Books ${action}`,
-          desc: "Apple Books 自动读取与 /tmp 副本读取仅支持 macOS 桌面端 Obsidian；当前平台不可用，插件不会读取系统原库；手动副本 / 复制命令（无需授权）亦需在桌面端操作。"
+          title: t("import.service.platformUnsupportedTitle", { action }),
+          desc: t("import.service.platformUnsupportedDesc")
         }
       ],
-      validationError: "Apple Books 导入仅支持 macOS 桌面端；请改用 Kindle My Clippings.txt 或切换到 macOS 桌面端。"
+      validationError: t("import.service.appleUnsupportedValidation")
     });
     return result;
   }
@@ -423,7 +428,7 @@ export class ImportService {
   /** 自动授权读取 Apple Books 原库（复制含 -wal/-shm 临时副本后只读校验，用后清理）。 */
   async loadAppleAuto(): Promise<ImportParseResult> {
     await this.ensureInitialized();
-    if (!this.isAppleImportSupported()) return this.buildApplePlatformErrorResult("自动读取");
+    if (!this.isAppleImportSupported()) return this.buildApplePlatformErrorResult(t("import.service.platformAutoAction"));
     return readAppleBooksAutomatically({
       fs: this.appleFs,
       reader: this.reader,
@@ -437,7 +442,7 @@ export class ImportService {
   /** 读取默认 /tmp/zhaizhai-apple-books/ 中的手动副本（扫描后复用只读校验流程）。 */
   async loadAppleTmpCopy(): Promise<ImportParseResult> {
     await this.ensureInitialized();
-    if (!this.isAppleImportSupported()) return this.buildApplePlatformErrorResult("/tmp 副本读取");
+    if (!this.isAppleImportSupported()) return this.buildApplePlatformErrorResult(t("import.service.platformTmpAction"));
     return readAppleTmpCopy({
       fs: this.appleFs,
       reader: this.reader,
@@ -456,10 +461,10 @@ export class ImportService {
         supported: false,
         booksRunning: false,
         sourceStatus: "missing",
-        sourceDetail: "Apple Books 自动读取仅支持 macOS 桌面端 Obsidian；当前平台不可用。",
+        sourceDetail: t("import.service.appleSyncUnsupportedDetail"),
         tmpCopyDir: this.appleTmpCopyDir,
         tmpCopyReady: false,
-        tmpCopyDetail: "仅支持 macOS 桌面端"
+        tmpCopyDetail: t("import.service.appleSyncUnsupportedTmp")
       };
     }
     return inspectAppleAccessStatusWith({
@@ -473,7 +478,7 @@ export class ImportService {
   /** 打开 macOS 系统设置对应隐私页（失败时回退 open 命令/打开系统设置）。 */
   async openApplePrivacySettings(): Promise<void> {
     if (!this.isAppleImportSupported()) {
-      throw new Error("打开系统设置配置 Apple Books 权限仅支持 macOS 桌面端 Obsidian。");
+      throw new Error(t("import.service.appleSettingsUnsupported"));
     }
     await this.openSettingsFn();
   }
@@ -553,7 +558,7 @@ export class ImportService {
       }
       if (!book || normalizeBookKey(book.bookKey)) continue;
       if (!book.file) {
-        throw new Error(`无法为旧书籍《${book.name}》补齐 book_key：找不到书籍文件`);
+        throw new Error(t("import.service.backfillNoFile", { name: book.name }));
       }
       const oldMatchKey = matchKeyForBook(book);
       let ensuredKey = "";
@@ -561,10 +566,10 @@ export class ImportService {
         ensuredKey = (await this.books.ensureBookKey(book.file)).bookKey;
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        throw new Error(`为旧书籍《${book.name}》补齐 book_key 失败：${message}`);
+        throw new Error(t("import.service.backfillFailed", { name: book.name, error: message }));
       }
       if (!ensuredKey || isLegacyMatchKey(ensuredKey)) {
-        throw new Error(`为旧书籍《${book.name}》补齐 book_key 失败：生成结果无效`);
+        throw new Error(t("import.service.backfillInvalid", { name: book.name }));
       }
       book.bookKey = ensuredKey;
       book.bookKeyMissing = false;
@@ -647,7 +652,7 @@ export class ImportService {
             existingSources: [],
             appendSourceTag: false,
             candidates: freshCandidates,
-            conflictReason: "原匹配书籍已不存在，请重新选择归属",
+            conflictReason: t("import.service.targetBookRemoved"),
             authorHint: undefined
           };
         }
@@ -730,10 +735,10 @@ export class ImportService {
       const confirmedPreview = this.resolveConfirmedPreview(params.parseResult, params.confirmedPreview);
       const pending = countPendingBooks(params.groups, match);
       if (pending > 0) {
-        throw new Error(`还有 ${pending} 本书目待确认匹配，请先在「书目匹配确认」完成归属后再开始导入。`);
+        throw new Error(t("import.service.pendingGroups", { count: pending }));
       }
       if (preview.summary.undecidedMergeCount > 0) {
-        throw new Error(`还有 ${preview.summary.undecidedMergeCount} 条跨源重叠未确认是否合并，请先在数据预览完成确认。`);
+        throw new Error(t("import.service.undecidedMerges", { count: preview.summary.undecidedMergeCount }));
       }
       this.validateGroupsForExecution(params.groups, full);
       const {
@@ -910,7 +915,7 @@ export class ImportService {
         item,
         group,
         bucket: "merge",
-        label: "跨源合并 · 按确认预览基线重放",
+        label: t("import.service.label.replayMerge"),
         overlap: baselineOverlap,
         mergeDecision: resolvedDecision
       });
@@ -922,8 +927,8 @@ export class ImportService {
       if (!sameTarget) {
         const targetFile = this.app.vault.getAbstractFileByPath(baselineOverlap.cardPath);
         const reason = targetFile instanceof TFile
-          ? `目标摘抄卡片已变更或不再是同一合并目标，已停止合并（不覆盖本地编辑、不另建卡片）；请返回数据预览重新确认：${baselineOverlap.cardPath}`
-          : `目标摘抄卡片不存在，已停止合并（不新建替代卡片、不覆盖本地编辑）；请返回数据预览重新确认：${baselineOverlap.cardPath}`;
+          ? t("import.service.mergeTargetChanged", { path: baselineOverlap.cardPath })
+          : t("import.service.mergeTargetMissing", { path: baselineOverlap.cardPath });
         mergePreflightErrors.set(sourceId, reason);
       }
     }
@@ -949,7 +954,7 @@ export class ImportService {
         item: entry.item,
         group: entry.group,
         bucket: "merge",
-        label: "重试合并",
+        label: t("import.service.label.retryMerge"),
         overlap: entry.merge!.overlap,
         mergeDecision: entry.merge!.decision
       }));
@@ -1025,20 +1030,20 @@ export class ImportService {
     const booksByKey = new Map(fullBooks.map((book) => [matchKeyForBook(book), book]));
     for (const group of groups) {
       if (group.action === "pending") {
-        throw new Error(`书目《${group.sourceTitle}》尚未确认归属。`);
+        throw new Error(t("import.service.groupPending", { title: group.sourceTitle }));
       }
       if (group.action === "existing") {
         if (!group.targetBookKey || !booksByKey.has(group.targetBookKey)) {
-          throw new Error(`书目《${group.sourceTitle}》匹配的现有书籍不存在，请重新选择。`);
+          throw new Error(t("import.service.groupTargetMissing", { title: group.sourceTitle }));
         }
       }
       if (group.action === "new") {
         if (group.isUnknownMeta) {
-          throw new Error("元数据缺失或未匹配书目禁止新建 Unknown 书，请匹配现有书或跳过。");
+          throw new Error(t("import.service.unknownNewBook"));
         }
         const nameError = newBookNameError(group, fullBooks, groups);
         if (nameError) {
-          throw new Error(`新书书名校验失败：${nameError}`);
+          throw new Error(t("import.service.newBookNameInvalid", { error: nameError }));
         }
       }
     }
@@ -1141,13 +1146,13 @@ export class ImportService {
       const group = entry.group ?? groupByBookId.get(item.sourceBookId);
       const row = input.perBook.find((r) => r.sourceBookId === item.sourceBookId);
       const bookName = row?.title ?? group?.sourceTitle ?? item.sourceBookTitle;
-      emit(`正在合并《${bookName}》· ${overlap.cardPath}`);
+      emit(t("import.service.log.merging", { name: bookName, path: overlap.cardPath }));
       try {
         const preflightError = input.mergePreflightErrors?.get(item.sourceId);
         if (preflightError) throw new Error(preflightError);
         const cardFile = this.app.vault.getAbstractFileByPath(overlap.cardPath);
         if (!(cardFile instanceof TFile)) {
-          throw new Error(`目标摘抄卡片不存在：${overlap.cardPath}`);
+          throw new Error(t("import.service.error.mergeCardMissing", { path: overlap.cardPath }));
         }
         const cardPath = normalizePath(cardFile.path);
         const resolvedDecision = resolveOverlapDecision(overlap, entry.mergeDecision);
@@ -1167,7 +1172,7 @@ export class ImportService {
         };
         if (liveQuote !== expectedBaseline.quote || liveInsight !== expectedBaseline.insight) {
           throw new Error(
-            `目标摘抄卡片自预览后已被修改，已阻止合并以避免覆盖本地编辑；请返回数据预览重新确认：${overlap.cardPath}`
+            t("import.service.error.mergeCardModified", { path: overlap.cardPath })
           );
         }
         const parsed = parseFrontmatterEntries(await this.app.vault.read(cardFile));
@@ -1182,7 +1187,7 @@ export class ImportService {
           || (expectedBookKey === "" && targetBookKeyForCheck !== "" && liveBookKey === targetBookKeyForCheck);
         if (!parsed.ok || !bookKeyMatches) {
           throw new Error(
-            `目标摘抄卡片的书目归属已变更，已阻止合并；请返回数据预览重新确认：${overlap.cardPath}`
+            t("import.service.error.mergeCardRebound", { path: overlap.cardPath })
           );
         }
         const nextInsight = mergeInsightText(liveSnapshot.insight, item.insight, item.source, item.createdText);
@@ -1213,7 +1218,7 @@ export class ImportService {
         }
         const targetBookKey = normalizeBookKey(overlap.bookKey) || normalizeBookKey(group?.targetBookKey);
         if (!targetBookKey) {
-          throw new Error("目标书籍缺少有效 book_key，无法记录合并绑定");
+          throw new Error(t("import.service.error.mergeNoBookKey"));
         }
         let cardKeyBackfilled = false;
         try {
@@ -1257,10 +1262,10 @@ export class ImportService {
           updatedQuote,
           updatedInsight
         });
-        recentLogs.push({ ok: true, text: `已合并《${bookName}》· ${cardFile.path}` });
+        recentLogs.push({ ok: true, text: t("import.service.log.merged", { name: bookName, path: cardFile.path }) });
         if (recentLogs.length > 3) recentLogs.shift();
         cursor += 1;
-        emit(`已合并《${bookName}》· ${cardFile.path}`);
+        emit(t("import.service.log.merged", { name: bookName, path: cardFile.path }));
       } catch (error) {
         const message = errorMessage(error);
         if (group) {
@@ -1281,10 +1286,10 @@ export class ImportService {
           });
         }
         if (row) row.failed += 1;
-        recentLogs.push({ ok: false, text: `合并失败《${bookName}》· ${message}` });
+        recentLogs.push({ ok: false, text: t("import.service.log.mergeFailed", { name: bookName, error: message }) });
         if (recentLogs.length > 3) recentLogs.shift();
         cursor += 1;
-        emit(`合并失败《${bookName}》· ${message}`);
+        emit(t("import.service.log.mergeFailed", { name: bookName, error: message }));
       }
       if (input.onProgress) await delayTick();
     }
@@ -1317,13 +1322,16 @@ export class ImportService {
             newBookDraft: { name: "", author: "", source: sourceTagFor(item.source), status: settings.defaultStatus }
           },
           fileHint: `${excerptsFolder}/${DEFAULT_EXCERPT_FILE_PREFIX}_${item.filenameStamp}.md`,
-          error: "未找到对应书目分组"
+          error: t("import.service.error.groupMissing")
         });
         cursor += 1;
         continue;
       }
       const row = input.perBook.find((entry) => entry.sourceBookId === item.sourceBookId);
-      const pendingLabel = `正在写入《${row?.title ?? group?.sourceTitle ?? item.sourceBookTitle}》· ${DEFAULT_EXCERPT_FILE_PREFIX}_${item.filenameStamp}.md`;
+      const pendingLabel = t("import.service.log.writing", {
+        name: row?.title ?? group?.sourceTitle ?? item.sourceBookTitle,
+        file: `${DEFAULT_EXCERPT_FILE_PREFIX}_${item.filenameStamp}.md`
+      });
       emit(pendingLabel);
 
       let plannedPath = previewPaths[item.sourceId] ?? "";
@@ -1379,19 +1387,22 @@ export class ImportService {
           unstableId: item.unstableId
         };
         draft = recordActiveItem(draft, record);
-        recentLogs.push({ ok: true, text: `已写入《${target.name}》· ${file.path}` });
+        recentLogs.push({ ok: true, text: t("import.service.log.written", { name: target.name, path: file.path }) });
         if (recentLogs.length > 3) recentLogs.shift();
         cursor += 1;
-        emit(`已写入《${target.name}》· ${file.path}`);
+        emit(t("import.service.log.written", { name: target.name, path: file.path }));
       } catch (error) {
         const message = errorMessage(error);
         const fileHint = plannedPath || `${excerptsFolder}/${DEFAULT_EXCERPT_FILE_PREFIX}_${item.filenameStamp}.md`;
         failedItems.push({ item, group, fileHint, error: message });
         if (row) row.failed += 1;
-        recentLogs.push({ ok: false, text: `写入失败：${message}` });
+        recentLogs.push({ ok: false, text: t("import.service.log.writeFailedShort", { error: message }) });
         if (recentLogs.length > 3) recentLogs.shift();
         cursor += 1;
-        emit(`写入失败《${row?.title ?? group?.sourceTitle ?? item.sourceBookTitle}》· ${message}`);
+        emit(t("import.service.log.writeFailed", {
+          name: row?.title ?? group?.sourceTitle ?? item.sourceBookTitle,
+          error: message
+        }));
       }
       if (input.onProgress) await delayTick();
     }
@@ -1494,14 +1505,14 @@ export class ImportService {
           );
         }
       }
-      if (!book) throw new Error(`目标书籍不存在：${group.targetBookKey || "（空）"}`);
+      if (!book) throw new Error(t("import.service.error.targetBookMissing", { key: group.targetBookKey || t("import.service.emptyKey") }));
       return book;
     }
     if (group.action !== "new") {
-      throw new Error(`书目《${group.sourceTitle}》未确认匹配方式`);
+      throw new Error(t("import.service.error.groupActionMissing", { title: group.sourceTitle }));
     }
     if (group.isUnknownMeta) {
-      throw new Error("元数据缺失或未匹配书目禁止新建 Unknown 书");
+      throw new Error(t("import.service.error.unknownBookForbidden"));
     }
     const draftName = group.newBookDraft.name.trim();
     const booksForValidation = this.books.listBooks().map((book) => ({
@@ -1512,7 +1523,7 @@ export class ImportService {
     }));
     const nameError = newBookNameError(group, booksForValidation, input.groupsForValidation ?? [group]);
     if (nameError) {
-      throw new Error(`新书书名校验失败：${nameError}`);
+      throw new Error(t("import.service.newBookNameInvalid", { error: nameError }));
     }
 
     // 1. 仅复用「本轮已成功创建且与当前决定一致」的 book key（改名/改选后旧记录失效）
@@ -1562,13 +1573,13 @@ export class ImportService {
     });
     const bookFile: TFile | null = created;
     if (!bookFile) {
-      throw new Error(`创建书籍失败：《${draftName}》同名文件冲突，请修改书名或选择匹配现有书`);
+      throw new Error(t("import.service.error.createBookConflict", { name: draftName }));
     }
 
     const content = await this.app.vault.read(bookFile);
     const bookKey = extractBookKeyFromContent(content);
     if (!bookKey) {
-      throw new Error(`创建书籍失败：未能读取《${draftName}》的 book_key`);
+      throw new Error(t("import.service.error.createBookNoKey", { name: draftName }));
     }
     const resolved: ResolvedBook = {
       bookKey,

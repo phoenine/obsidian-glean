@@ -24,6 +24,7 @@ import {
   stableHash,
   summarizeQuote
 } from "./import-normalize";
+import { t } from "../i18n";
 
 export interface AppleAnnotationRow {
   pk?: number | string | null;
@@ -98,39 +99,39 @@ export function validateAppleBooksSchema(input: {
   const warnings: string[] = [];
 
   if (!input.hasAnnotationTable) {
-    errors.push("标注库缺少数据表 ZAEANNOTATION（请确认选择的是 AEAnnotation*.sqlite 副本）");
+    errors.push(t("import.apple.schema.missingAnnotationTable"));
   } else {
     const missing = APPLE_REQUIRED_ANNOTATION_COLUMNS.filter((column) => !annotationSet.has(column));
     if (missing.length > 0) {
-      errors.push(`标注库结构不兼容：ZAEANNOTATION 缺少必需列 ${missing.join("、")}`);
+      errors.push(t("import.apple.schema.annotationMissingColumns", { columns: missing.join(t("common.listSeparator")) }));
     }
   }
   if (!input.hasLibraryTable) {
-    errors.push("书目库缺少数据表 ZBKLIBRARYASSET（请确认选择的是 BKLibrary*.sqlite 副本）");
+    errors.push(t("import.apple.schema.missingLibraryTable"));
   } else {
     const missing = APPLE_REQUIRED_LIBRARY_COLUMNS.filter((column) => !librarySet.has(column));
     if (missing.length > 0) {
-      errors.push(`书目库结构不兼容：ZBKLIBRARYASSET 缺少必需列 ${missing.join("、")}`);
+      errors.push(t("import.apple.schema.libraryMissingColumns", { columns: missing.join(t("common.listSeparator")) }));
     }
   }
 
   if (input.hasAnnotationTable && annotationSet.size > 0) {
     if (!annotationSet.has("ZANNOTATIONUUID")) {
-      warnings.push("缺少 ZANNOTATIONUUID 列：将回退本机主键生成不稳定 ID 并在账本标记");
+      warnings.push(t("import.apple.schema.warnUuid"));
     }
     if (!annotationSet.has("ZANNOTATIONDELETED")) {
-      warnings.push("缺少 ZANNOTATIONDELETED 列：按未删除处理（可能包含已删除标注）");
+      warnings.push(t("import.apple.schema.warnDeleted"));
     }
     if (!annotationSet.has("ZANNOTATIONLOCATION")) {
-      warnings.push("缺少 ZANNOTATIONLOCATION 列：CFI/定位元数据将无法写入账本");
+      warnings.push(t("import.apple.schema.warnLocation"));
     }
   }
   if (input.hasLibraryTable && librarySet.size > 0) {
     if (!librarySet.has("ZCONTENTTYPE")) {
-      warnings.push("缺少 ZCONTENTTYPE 列：无法区分 PDF/有声书，将按 EPUB 兼容读取");
+      warnings.push(t("import.apple.schema.warnContentType"));
     }
     if (!librarySet.has("ZSTATE")) {
-      warnings.push("缺少 ZSTATE 列：无法检测 iCloud 未下载书籍");
+      warnings.push(t("import.apple.schema.warnState"));
     }
   }
 
@@ -250,14 +251,14 @@ function createAppleSkippedCounter(): SkippedCounter {
       const existing = records.find((record) => record.category === category);
       if (existing) {
         existing.count += count;
-        existing.label = `${label}（共 ${existing.count} 条已跳过）`;
+        existing.label = t("import.apple.skipCounted", { label, count: existing.count });
         return;
       }
       records.push({
         key: `apple:skip:${category}`,
         source: "apple",
         category,
-        label: `${label}（共 ${count} 条已跳过）`,
+        label: t("import.apple.skipCounted", { label, count }),
         count,
         quotePreview: meta.quotePreview,
         bookTitle: meta.bookTitle
@@ -326,7 +327,7 @@ export function mapAppleBooksSqlite(params: MapAppleBooksParams): ImportParseRes
   for (const { row } of sortedRows) {
     // 1. 已删除标注
     if (isDeletedRow(row)) {
-      skipped.add("deleted", "Apple Books 内已删除标注不在导入范围", 1, {
+      skipped.add("deleted", t("import.apple.skipLabel.deleted"), 1, {
         quotePreview: summarizeQuote(row.selected_text || row.representative_text || row.note || "")
       });
       continue;
@@ -336,11 +337,11 @@ export function mapAppleBooksSqlite(params: MapAppleBooksParams): ImportParseRes
     const type = toNumber(row.type);
     if (type !== 2) {
       if (type === 1) {
-        skipped.add("bookmark", "书签不在导入范围", 1);
+        skipped.add("bookmark", t("import.apple.skipLabel.bookmark"), 1);
       } else if (type === 3) {
-        skipped.add("reading-position", "当前阅读位置不读取", 1);
+        skipped.add("reading-position", t("import.apple.skipLabel.readingPosition"), 1);
       } else {
-        skipped.add("other-type", "非划线/笔记类型标注不在导入范围", 1);
+        skipped.add("other-type", t("import.apple.skipLabel.otherType"), 1);
       }
       continue;
     }
@@ -351,7 +352,7 @@ export function mapAppleBooksSqlite(params: MapAppleBooksParams): ImportParseRes
     const note = cleanRawText(row.note);
     const quote = selectedText || representativeText;
     if (!quote && !note) {
-      skipped.add("empty", "无划线正文与笔记内容", 1);
+      skipped.add("empty", t("import.apple.skipLabel.empty"), 1);
       continue;
     }
     const representativeFallback = !selectedText && representativeText.length > 0;
@@ -365,11 +366,11 @@ export function mapAppleBooksSqlite(params: MapAppleBooksParams): ImportParseRes
       const assetPath = cleanRawText(assetRow.path);
       const isPdf = contentType === 3 || /\.pdf$/i.test(assetPath);
       if (isPdf) {
-        skipped.add("pdf", "PDF 高亮不在导入范围", 1);
+        skipped.add("pdf", t("import.apple.skipLabel.pdf"), 1);
         continue;
       }
       if (contentType !== undefined && contentType !== 1) {
-        skipped.add("non-epub", "非 EPUB 书籍标注（如有声书）不在导入范围", 1);
+        skipped.add("non-epub", t("import.apple.skipLabel.nonEpub"), 1);
         continue;
       }
     }
@@ -385,11 +386,11 @@ export function mapAppleBooksSqlite(params: MapAppleBooksParams): ImportParseRes
       sourceId = `apple:annotation:pk:${pk}`;
       unstableId = true;
     } else {
-      skipped.add("malformed-id", "缺少稳定标识（UUID 与主键均缺失）", 1);
+      skipped.add("malformed-id", t("import.apple.skipLabel.malformedId"), 1);
       continue;
     }
     if (seenIds.has(sourceId)) {
-      skipped.add("duplicate", "重复注解 ID（已跳过）", 1);
+      skipped.add("duplicate", t("import.apple.skipLabel.duplicate"), 1);
       continue;
     }
     seenIds.add(sourceId);
@@ -405,11 +406,13 @@ export function mapAppleBooksSqlite(params: MapAppleBooksParams): ImportParseRes
     if (isOrphan) {
       const short = shortAsset(assetId);
       sourceBookId = `apple:asset:${assetId || "missing"}`;
-      sourceTitle = short ? `（未匹配书目 · ${short}）` : "（未匹配书目）";
+      sourceTitle = short ? t("import.apple.orphanTitle", { asset: short }) : t("import.apple.orphanTitleNoAsset");
       orphanCount += 1;
     } else {
       sourceBookId = `apple:asset:${assetId || `unknown-${pk}`}`;
-      sourceTitle = isUnknownMeta ? `（元数据缺失${assetId ? ` · ${shortAsset(assetId)}` : ""}）` : title;
+      sourceTitle = isUnknownMeta
+        ? t("import.apple.missingMetaTitle", { extra: assetId ? t("import.apple.missingMetaExtra", { asset: shortAsset(assetId) }) : "" })
+        : title;
     }
     if (isUnknownMeta) unknownMetaCount += 1;
     if (assetRow && toNumber(assetRow.state) === 5) cloudOnlyAssets.add(assetId);
@@ -436,7 +439,7 @@ export function mapAppleBooksSqlite(params: MapAppleBooksParams): ImportParseRes
 
     const extra: ImportParsedItem["extra"] = {
       kind: "apple-annotation",
-      locationLabel: "EPUB · 页码/章节留空（CFI 仅存账本）",
+      locationLabel: t("import.apple.locationLabel"),
       representativeFallback,
       uuidPresent: Boolean(uuid),
       sourceDate: createdText
@@ -484,59 +487,64 @@ export function mapAppleBooksSqlite(params: MapAppleBooksParams): ImportParseRes
 
   const checks: ImportCheck[] = [...(params.extraChecks ?? [])];
   const skippedParts: string[] = [];
-  if (skipped.counts.pdf) skippedParts.push(`${skipped.counts.pdf} 条 PDF 高亮`);
-  if (skipped.counts.bookmark) skippedParts.push(`${skipped.counts.bookmark} 条书签`);
-  if (skipped.counts["reading-position"]) skippedParts.push(`${skipped.counts["reading-position"]} 条阅读位置`);
-  if (skipped.counts.deleted) skippedParts.push(`${skipped.counts.deleted} 条已删除标注`);
-  if (skipped.counts["non-epub"]) skippedParts.push(`${skipped.counts["non-epub"]} 条非 EPUB 标注`);
-  if (skipped.counts.empty) skippedParts.push(`${skipped.counts.empty} 条空内容标注`);
-  if (skipped.counts.duplicate) skippedParts.push(`${skipped.counts.duplicate} 条重复 ID`);
-  if (skipped.counts["malformed-id"]) skippedParts.push(`${skipped.counts["malformed-id"]} 条缺少标识`);
+  if (skipped.counts.pdf) skippedParts.push(t("import.apple.check.skippedPart.pdf", { count: skipped.counts.pdf }));
+  if (skipped.counts.bookmark) skippedParts.push(t("import.apple.check.skippedPart.bookmark", { count: skipped.counts.bookmark }));
+  if (skipped.counts["reading-position"]) skippedParts.push(t("import.apple.check.skippedPart.readingPosition", { count: skipped.counts["reading-position"] }));
+  if (skipped.counts.deleted) skippedParts.push(t("import.apple.check.skippedPart.deleted", { count: skipped.counts.deleted }));
+  if (skipped.counts["non-epub"]) skippedParts.push(t("import.apple.check.skippedPart.nonEpub", { count: skipped.counts["non-epub"] }));
+  if (skipped.counts.empty) skippedParts.push(t("import.apple.check.skippedPart.empty", { count: skipped.counts.empty }));
+  if (skipped.counts.duplicate) skippedParts.push(t("import.apple.check.skippedPart.duplicate", { count: skipped.counts.duplicate }));
+  if (skipped.counts["malformed-id"]) skippedParts.push(t("import.apple.check.skippedPart.malformedId", { count: skipped.counts["malformed-id"] }));
 
   checks.push({
     status: "ok",
-    title: "EPUB 范围筛选完成（只读校验通过；原库不会被修改）",
-    desc: `筛选出 ${items.length} 条有效 EPUB 划线/笔记${skippedCount > 0 ? `；已自动跳过 ${skippedParts.join("、")}` : ""}；未读取当前阅读位置。`
+    title: t("import.apple.check.scopeTitle"),
+    desc: t("import.apple.check.scopeDesc", {
+      items: items.length,
+      skipped: skippedCount > 0
+        ? t("import.apple.check.scopeSkippedSuffix", { parts: skippedParts.join(t("common.listSeparator")) })
+        : ""
+    })
   });
   if (orphanCount > 0) {
     checks.push({
       status: "warn",
-      title: `发现 ${orphanCount} 条孤儿标注（BKLibrary 无对应书目）`,
-      desc: "已列入未匹配书目并默认跳过；绝不创建 Unknown 书，也不会静默合并或删除。"
+      title: t("import.apple.check.orphanTitle", { count: orphanCount }),
+      desc: t("import.apple.check.orphanDesc")
     });
   }
   if (unstableIdCount > 0) {
     checks.push({
       status: "warn",
-      title: `发现 ${unstableIdCount} 条缺少 ZANNOTATIONUUID 的标注`,
-      desc: "已回退本机主键生成不稳定 ID 并在账本标记，跨设备/重建副本后可能影响去重。"
+      title: t("import.apple.check.unstableTitle", { count: unstableIdCount }),
+      desc: t("import.apple.check.unstableDesc")
     });
   }
   if (cloudOnlyAssets.size > 0) {
     checks.push({
       status: "warn",
-      title: `检测到 ${cloudOnlyAssets.size} 本 iCloud 未下载书籍的标注`,
-      desc: "本插件只读本地副本、不触发 iCloud 下载；云端未下载书籍的标注可能不完整，请以 Apple Books 内实际内容为准。"
+      title: t("import.apple.check.cloudTitle", { count: cloudOnlyAssets.size }),
+      desc: t("import.apple.check.cloudDesc")
     });
   }
   checks.push({
     status: "warn",
-    title: "范围与完整性说明",
-    desc: "仅支持 EPUB 划线与笔记：PDF 高亮、书签、当前阅读位置与已删除标注不导入；DRM 保护内容无法解析，且不读取 iCloud 未下载内容，因此不保证与 Apple Books 云端数据完全一致。"
+    title: t("import.apple.check.scopeInfoTitle"),
+    desc: t("import.apple.check.scopeInfoDesc")
   });
 
   const fileNameParts = [params.annotationFileName, params.libraryFileName].filter(Boolean);
   return {
     source: "apple",
-    fileName: fileNameParts.length > 0 ? fileNameParts.join(" + ") : "Apple Books 副本（AEAnnotation + BKLibrary）",
-    fileMeta: `2 个 SQLite 副本 · ${items.length} 条有效标注 · ${rawBooks.size} 本书目`,
+    fileName: fileNameParts.length > 0 ? fileNameParts.join(" + ") : t("import.apple.fileName.default"),
+    fileMeta: t("import.apple.fileMeta", { items: items.length, books: rawBooks.size }),
     checks,
     books: [...rawBooks.values()],
     items,
     skippedRecords: skipped.records,
     summary,
     validationError: params.annotationRows.length === 0
-      ? "副本中未读取到任何标注记录（AEAnnotation 为空）；请确认复制的是包含划线的本地副本。"
+      ? t("import.apple.error.noAnnotations")
       : null
   };
 }
@@ -555,43 +563,49 @@ export function buildAppleValidationChecks(input: {
   const okQuick = /^ok$/i.test(input.annotationQuickCheck.trim());
   checks.push({
     status: okQuick ? "ok" : "error",
-    title: `标注库副本校验：${input.annotationFileName}`,
+    title: t("import.apple.check.annotationCopyTitle", { name: input.annotationFileName }),
     desc: okQuick
-      ? `PRAGMA quick_check: ok${input.hasAnnotationWal ? "；已检测到伴随 -wal 文件" : "；未检测到同名 -wal 文件，若复制前未退出 Apple Books 可能遗漏最近新增划线"}.`
-      : `PRAGMA quick_check 返回异常：${input.annotationQuickCheck || "未知错误"}。常见原因：复制时 Apple Books 未完全退出（⌘Q），或漏拷了同名 -wal/-shm 文件。`
+      ? t("import.apple.check.annotationOkDesc", {
+        walNote: input.hasAnnotationWal
+          ? t("import.apple.check.annotationWalPresent")
+          : t("import.apple.check.annotationWalMissing")
+      })
+      : t("import.apple.check.annotationFailDesc", {
+        detail: input.annotationQuickCheck || t("import.apple.unknownError")
+      })
   });
   const okLibrary = /^ok$/i.test(input.libraryQuickCheck.trim());
   checks.push({
     status: okLibrary ? "ok" : "error",
-    title: `书目库副本校验：${input.libraryFileName}`,
+    title: t("import.apple.check.libraryCopyTitle", { name: input.libraryFileName }),
     desc: okLibrary
-      ? "PRAGMA quick_check: ok，只读打开成功。"
-      : `PRAGMA quick_check 返回异常：${input.libraryQuickCheck || "未知错误"}。`
+      ? t("import.apple.check.libraryOkDesc")
+      : t("import.apple.check.libraryFailDesc", { detail: input.libraryQuickCheck || t("import.apple.unknownError") })
   });
   for (const error of input.schema.errors) {
-    checks.push({ status: "error", title: "必需数据表与列结构校验失败", desc: error });
+    checks.push({ status: "error", title: t("import.apple.check.schemaFailTitle"), desc: error });
   }
   if (input.schema.ok) {
     checks.push({
       status: "ok",
-      title: "必需数据表与列结构兼容",
-      desc: "ZAEANNOTATION（稳定 ID / 类型 / 选中与上下文正文 / 笔记 / 创建时间）与 ZBKLIBRARYASSET（资产 ID / 书名 / 作者 / 内容类型）核心列均存在且可读。"
+      title: t("import.apple.check.schemaOkTitle"),
+      desc: t("import.apple.check.schemaOkDesc")
     });
   }
   for (const warning of input.schema.warnings) {
-    checks.push({ status: "warn", title: "Schema 兼容提示", desc: warning });
+    checks.push({ status: "warn", title: t("import.apple.check.schemaWarningTitle"), desc: warning });
   }
   if (!input.hasAnnotationWal || !input.libraryWal) {
     checks.push({
       status: "warn",
-      title: "未检测到完整的 -wal 伴随文件",
-      desc: "若复制前未退出 Apple Books，最近几分钟的新划线可能只存在于 -wal 中。副本仍可只读校验；请按指引 ⏎ ⌘Q 退出后重新复制 .sqlite 与 -wal/-shm。"
+      title: t("import.apple.check.walWarningTitle"),
+      desc: t("import.apple.check.walWarningDesc")
     });
   }
   checks.push({
     status: "ok",
-    title: "只读保护生效",
-    desc: "插件只读取授权范围内的数据库或手动副本，不修改原库或副本内容、不触发下载或 DRM。"
+    title: t("import.apple.check.readOnlyTitle"),
+    desc: t("import.apple.check.readOnlyDesc")
   });
   return checks;
 }
@@ -605,7 +619,7 @@ export function buildAppleErrorResult(input: {
   return {
     source: "apple",
     fileName: input.fileName,
-    fileMeta: "校验未通过",
+    fileMeta: t("import.apple.fileMeta.failed"),
     checks: input.checks,
     books: [],
     items: [],

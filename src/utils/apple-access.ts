@@ -5,6 +5,7 @@
  * - 目录副本发现/完整性检查（可注入文件名用于测试）
  */
 import { selectAppleDbFiles } from "./apple-import";
+import { t } from "../i18n";
 
 export const APPLE_TMP_COPY_DIR = "/tmp/zhaizhai-apple-books";
 export const APPLE_PRIVACY_SETTINGS_URL = "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles";
@@ -71,19 +72,19 @@ export function buildAppleManualCopyCommand(destination: string = APPLE_TMP_COPY
     `ANN="$HOME/${APPLE_DOCUMENTS_RELATIVE}/${APPLE_ANNOTATION_SUBDIR}";`,
     `LIB="$HOME/${APPLE_DOCUMENTS_RELATIVE}/${APPLE_LIBRARY_SUBDIR}";`,
     'if ! ls "$ANN" >/dev/null 2>&1 || ! ls "$LIB" >/dev/null 2>&1; then',
-    "echo '无法读取 Apple Books 数据库：当前终端（Terminal/iTerm 等）没有访问权限。可改用拾墨上方「自动读取」（授权 Obsidian 访问 Apple Books 数据），或在 系统设置 → 隐私与安全性 → 完全磁盘访问权限 / 受保护文件夹 中授权你正在使用的终端后重试。' >&2;",
+    `echo '${t("import.appleAccess.cmd.permission")}' >&2;`,
     "exit 1;",
     "fi;",
     `ANN_FOUND="$(find "$ANN" -maxdepth 1 -type f -name 'AEAnnotation*.sqlite*' -print)";`,
     `LIB_FOUND="$(find "$LIB" -maxdepth 1 -type f -name 'BKLibrary*.sqlite*' -print)";`,
     'if [ -z "$ANN_FOUND" ] || [ -z "$LIB_FOUND" ]; then',
-    "echo '未找到完整的 Apple Books 数据库文件（AEAnnotation*.sqlite* 与 BKLibrary*.sqlite*）：请确认本机 Apple Books 已有本地数据并已按 ⌘Q 退出应用后重试。' >&2;",
+    `echo '${t("import.appleAccess.cmd.missing")}' >&2;`,
     "exit 1;",
     "fi;",
     `mkdir -p "$DST";`,
-    `find "$ANN" -maxdepth 1 -type f -name 'AEAnnotation*.sqlite*' -print | while IFS= read -r f; do cp -v "$f" "$DST/" || { echo "复制失败：$f" >&2; exit 1; }; done;`,
-    `find "$LIB" -maxdepth 1 -type f -name 'BKLibrary*.sqlite*' -print | while IFS= read -r f; do cp -v "$f" "$DST/" || { echo "复制失败：$f" >&2; exit 1; }; done;`,
-    `echo "复制完成：Apple Books 数据库副本（含 -wal/-shm）已复制到 $DST/；请回到拾墨点击「读取 /tmp 中的数据库副本」。"`
+    `find "$ANN" -maxdepth 1 -type f -name 'AEAnnotation*.sqlite*' -print | while IFS= read -r f; do cp -v "$f" "$DST/" || { echo "${t("import.appleAccess.cmd.copyFailed", { file: "$f" })}" >&2; exit 1; }; done;`,
+    `find "$LIB" -maxdepth 1 -type f -name 'BKLibrary*.sqlite*' -print | while IFS= read -r f; do cp -v "$f" "$DST/" || { echo "${t("import.appleAccess.cmd.copyFailed", { file: "$f" })}" >&2; exit 1; }; done;`,
+    `echo "${t("import.appleAccess.cmd.done", { dir: "$DST" })}"`
   ].join(" ");
 }
 

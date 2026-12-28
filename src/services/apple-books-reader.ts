@@ -17,6 +17,7 @@ import {
   type AppleLibraryRow
 } from "../utils/apple-import";
 import type { ImportCheck, ImportParseResult } from "../utils/import-types";
+import { t } from "../i18n";
 
 export const APPLE_SQLITE_BINARY = "/usr/bin/sqlite3";
 
@@ -26,7 +27,7 @@ export const APPLE_SQLITE_BINARY = "/usr/bin/sqlite3";
  */
 export function loadNodeModule<T>(moduleName: string): T {
   if (typeof require !== "function") {
-    throw new Error(`当前环境不支持本地文件 / SQLite 读取（缺少 Node 运行时模块：${moduleName}）`);
+    throw new Error(t("import.appleReader.noNode", { module: moduleName }));
   }
   return require(moduleName) as T;
 }
@@ -51,7 +52,7 @@ function runSqlite(binary: string, dbPath: string, sql: string): Promise<string>
         if (error) {
           const detail = String(stderr || "").trim() || error.message;
           if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-            reject(new Error(`未找到系统 sqlite3（${binary}）`));
+            reject(new Error(t("import.appleReader.noSqlite", { binary })));
             return;
           }
           reject(new Error(detail));
@@ -71,14 +72,14 @@ export class SystemSqliteReader implements AppleBooksSqliteReader {
     const output = await runSqlite(this.binary, dbPath, "PRAGMA quick_check;");
     const rows = parseJsonRows(output);
     const first = rows[0];
-    if (!first) return "未知错误（quick_check 无返回）";
+    if (!first) return t("import.appleReader.quickCheckEmpty");
     const values = Object.values(first);
-    return values.length > 0 ? String(values[0] ?? "") : "未知错误（quick_check 无返回）";
+    return values.length > 0 ? String(values[0] ?? "") : t("import.appleReader.quickCheckEmpty");
   }
 
   async tableColumns(dbPath: string, table: AppleTableName): Promise<string[]> {
     if (table !== "ZAEANNOTATION" && table !== "ZBKLIBRARYASSET") {
-      throw new Error(`不支持的校验表名：${String(table)}`);
+      throw new Error(t("import.appleReader.unsupportedTable", { table: String(table) }));
     }
     const output = await runSqlite(this.binary, dbPath, `PRAGMA table_info("${table}");`);
     const rows = parseJsonRows(output);
@@ -100,7 +101,7 @@ function parseJsonRows(output: string): Record<string, unknown>[] {
   try {
     parsed = JSON.parse(trimmed);
   } catch (error) {
-    throw new Error(`SQLite 输出不是有效 JSON：${error instanceof Error ? error.message : String(error)}`);
+    throw new Error(t("import.appleReader.invalidJson", { error: error instanceof Error ? error.message : String(error) }));
   }
   if (!Array.isArray(parsed)) return [];
   return parsed.filter((row): row is Record<string, unknown> => Boolean(row) && typeof row === "object");
@@ -143,14 +144,14 @@ export async function stageAppleBooksCopy(files: readonly SelectedLocalFile[]): 
   const path = loadNodeModule<typeof import("path")>("path");
   const filtered = files.filter((file) => isRelevantDbFile(file.name));
   if (filtered.length === 0) {
-    throw new Error("未选择到 AEAnnotation*.sqlite 或 BKLibrary*.sqlite 副本文件，请按指引复制后重新选择。");
+    throw new Error(t("import.appleReader.stageNoFiles"));
   }
   for (const file of filtered) {
     if (!file.path) {
-      throw new Error(`无法获取所选文件「${file.name}」的本地路径：请在 macOS 桌面端使用自动读取或 /tmp 读取路径，或通过桌面选择器重新选择副本。`);
+      throw new Error(t("import.appleReader.stageNoPath", { name: file.name }));
     }
     if (isAppleOriginalLibraryPath(file.path)) {
-      throw new Error("检测到选中了 Apple Books 系统原库路径：请先按指引复制副本到临时文件夹，再只读选择副本；自动读取请使用上方「读取 Apple Books 数据」授权路径。");
+      throw new Error(t("import.appleReader.stageOriginalLibrary"));
     }
   }
   // 同名文件去重（文件夹选择可能重复列出）
@@ -163,7 +164,7 @@ export async function stageAppleBooksCopy(files: readonly SelectedLocalFile[]): 
     const missing: string[] = [];
     if (!selected.annotation) missing.push("AEAnnotation*.sqlite");
     if (!selected.library) missing.push("BKLibrary*.sqlite");
-    throw new Error(`副本不完整：缺少 ${missing.join(" 与 ")}。请先按 ⌘Q 退出 Apple Books，重新完整复制 AEAnnotation 与 BKLibrary 目录下的 .sqlite 及伴随 -wal/-shm 文件。`);
+    throw new Error(t("import.appleReader.stageIncomplete", { missing: missing.join(t("import.common.and")) }));
   }
 
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "zhaizhai-apple-"));
@@ -217,7 +218,7 @@ export async function stageAppleBooksCopy(files: readonly SelectedLocalFile[]): 
     };
   } catch (error) {
     await cleanup();
-    throw new Error(`复制副本到临时目录失败：${error instanceof Error ? error.message : String(error)}`);
+    throw new Error(t("import.appleReader.stageCopyFailed", { error: error instanceof Error ? error.message : String(error) }));
   }
 }
 
@@ -246,13 +247,13 @@ export async function readAppleBooksCopy(options: ReadAppleCopyOptions): Promise
     annotationQuick = await reader.quickCheck(options.annotationPath);
   } catch (error) {
     annotationError = error instanceof Error ? error.message : String(error);
-    annotationQuick = `读取失败：${annotationError}`;
+    annotationQuick = t("import.appleReader.quickCheckReadFailed", { error: annotationError });
   }
   try {
     libraryQuick = await reader.quickCheck(options.libraryPath);
   } catch (error) {
     libraryError = error instanceof Error ? error.message : String(error);
-    libraryQuick = `读取失败：${libraryError}`;
+    libraryQuick = t("import.appleReader.quickCheckReadFailed", { error: libraryError });
   }
 
   let annotationColumns: string[] = [];
@@ -289,10 +290,18 @@ export async function readAppleBooksCopy(options: ReadAppleCopyOptions): Promise
     libraryWal: options.hasLibraryWal
   });
   if (annotationError) {
-    checks.unshift({ status: "error", title: `读取标注库失败：${options.annotationName}`, desc: annotationError });
+    checks.unshift({
+      status: "error",
+      title: t("import.apple.check.readAnnotationFailTitle", { name: options.annotationName }),
+      desc: annotationError
+    });
   }
   if (libraryError) {
-    checks.unshift({ status: "error", title: `读取书目库失败：${options.libraryName}`, desc: libraryError });
+    checks.unshift({
+      status: "error",
+      title: t("import.apple.check.readLibraryFailTitle", { name: options.libraryName }),
+      desc: libraryError
+    });
   }
 
   const quickOk = /^ok$/i.test(annotationQuick.trim()) && /^ok$/i.test(libraryQuick.trim());
@@ -300,21 +309,25 @@ export async function readAppleBooksCopy(options: ReadAppleCopyOptions): Promise
     return buildAppleErrorResult({
       fileName,
       checks,
-      validationError: `副本读取失败：${annotationError ? `标注库：${annotationError}` : `书目库：${libraryError}`}。请确认文件为有效的 SQLite 副本并重新复制。`
+      validationError: t("import.appleReader.copyReadFailed", {
+        detail: annotationError
+          ? t("import.appleReader.whichAnnotation", { error: annotationError })
+          : t("import.appleReader.whichLibrary", { error: libraryError ?? "" })
+      })
     });
   }
   if (!quickOk) {
     return buildAppleErrorResult({
       fileName,
       checks,
-      validationError: "副本完整性校验未通过：请先按 ⌘Q 完全退出 Apple Books，重新完整复制 AEAnnotation 与 BKLibrary 目录下的 .sqlite 及伴随 -wal/-shm 文件后重试。"
+      validationError: t("import.appleReader.integrityFailed")
     });
   }
   if (!schema.ok) {
     return buildAppleErrorResult({
       fileName,
       checks,
-      validationError: `副本数据库结构不兼容：${schema.errors.join("；")}。请确认复制的是 Apple Books 的 AEAnnotation 与 BKLibrary 数据库副本。`
+      validationError: t("import.appleReader.schemaFailed", { errors: schema.errors.join(t("import.common.semicolon")) })
     });
   }
 
@@ -331,11 +344,11 @@ export async function readAppleBooksCopy(options: ReadAppleCopyOptions): Promise
     )) as unknown as AppleLibraryRow[];
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    checks.push({ status: "error", title: "读取标注/书目数据失败", desc: message });
+    checks.push({ status: "error", title: t("import.appleReader.queryFailedTitle"), desc: message });
     return buildAppleErrorResult({
       fileName,
       checks,
-      validationError: `读取副本数据失败：${message}。请重新退出 Apple Books 并完整复制副本后重试。`
+      validationError: t("import.appleReader.queryFailedValidation", { error: message })
     });
   }
 
@@ -348,6 +361,10 @@ export async function readAppleBooksCopy(options: ReadAppleCopyOptions): Promise
     extraChecks: checks
   });
   // 规范化可选列存在性提示已在 schema 校验中给出；此处仅补齐文件级元信息
-  mapped.fileMeta = `${checks.filter((check) => check.status !== "error").length} 项校验通过 · ${mapped.summary.rawCount} 条原始标注 · ${mapped.summary.validCount} 条有效 EPUB`;
+  mapped.fileMeta = t("import.appleReader.fileMeta", {
+    passed: checks.filter((check) => check.status !== "error").length,
+    raw: mapped.summary.rawCount,
+    valid: mapped.summary.validCount
+  });
   return mapped;
 }

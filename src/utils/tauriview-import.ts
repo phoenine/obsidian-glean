@@ -26,6 +26,7 @@ import {
   stableHash,
   summarizeQuote
 } from "./import-normalize";
+import { t } from "../i18n";
 
 export interface TauriViewBookRecord {
   id?: unknown;
@@ -81,7 +82,7 @@ export function buildTauriViewErrorResult(input: {
   return {
     source: "tauriview",
     fileName: input.fileName,
-    fileMeta: input.fileMeta ?? "TauriView 本地书库",
+    fileMeta: input.fileMeta ?? t("import.tauriview.defaultName"),
     checks: input.checks,
     books: [],
     items: [],
@@ -156,7 +157,7 @@ export function parseTauriViewDataset(
 ): ImportParseResult {
   const now = options.now ?? new Date();
   const checks: ImportCheck[] = [];
-  const fileName = dataset.fileName || "TauriView 本地书库";
+  const fileName = dataset.fileName || t("import.tauriview.defaultName");
 
   if (!dataset.libraryJsonText || !dataset.libraryJsonText.trim()) {
     return buildTauriViewErrorResult({
@@ -165,11 +166,11 @@ export function parseTauriViewDataset(
       checks: [
         {
           status: "error",
-          title: "未找到 library.json",
-          desc: "请确认选择了 TauriView 的 books 目录（包含 library.json 与 *.annotations.json），或在选择文件时同时选中 library.json。"
+          title: t("import.tauriview.error.missingLibraryTitle"),
+          desc: t("import.tauriview.error.missingLibraryDesc")
         }
       ],
-      validationError: "缺少 TauriView 书库索引文件 library.json"
+      validationError: t("import.tauriview.error.missingLibraryValidation")
     });
   }
 
@@ -184,11 +185,11 @@ export function parseTauriViewDataset(
       checks: [
         {
           status: "error",
-          title: "library.json 格式无效",
-          desc: `无法解析 JSON：${msg}`
+          title: t("import.tauriview.error.invalidJsonTitle"),
+          desc: t("import.tauriview.error.invalidJsonDesc", { error: msg })
         }
       ],
-      validationError: `library.json 不是有效 JSON：${msg}`
+      validationError: t("import.tauriview.error.invalidJsonValidation", { error: msg })
     });
   }
 
@@ -199,11 +200,11 @@ export function parseTauriViewDataset(
       checks: [
         {
           status: "error",
-          title: "library.json 结构不兼容",
-          desc: "library.json 顶层缺少 books 数组，请确认文件来自 TauriView 的 books 目录。"
+          title: t("import.tauriview.error.badStructureTitle"),
+          desc: t("import.tauriview.error.badStructureDesc")
         }
       ],
-      validationError: "library.json 缺少有效的 books 数组"
+      validationError: t("import.tauriview.error.badStructureValidation")
     });
   }
 
@@ -225,7 +226,7 @@ export function parseTauriViewDataset(
   const annotationEntries = Object.entries(dataset.annotationFiles ?? {});
   const skipped = createSkippedCollector();
   if ((dataset.bookmarkCount ?? 0) > 0) {
-    skipped.add("bookmark", "书签（*.bookmarks.json，不导入）", dataset.bookmarkCount ?? 0);
+    skipped.add("bookmark", t("import.tauriview.skip.bookmark"), dataset.bookmarkCount ?? 0);
   }
 
   const rawBookMap = new Map<string, ImportRawBook>();
@@ -246,12 +247,12 @@ export function parseTauriViewDataset(
       parsedList = JSON.parse(jsonText.replace(/^\uFEFF/, ""));
     } catch {
       malformedFiles += 1;
-      skipped.add("corrupt-file", `标注文件 JSON 损坏（${bookId}.annotations.json）`, 1);
+      skipped.add("corrupt-file", t("import.tauriview.skip.corruptFile", { name: bookId }), 1);
       continue;
     }
     if (!Array.isArray(parsedList)) {
       malformedFiles += 1;
-      skipped.add("corrupt-file", `标注文件不是数组（${bookId}.annotations.json）`, 1);
+      skipped.add("corrupt-file", t("import.tauriview.skip.notArray", { name: bookId }), 1);
       continue;
     }
 
@@ -261,7 +262,9 @@ export function parseTauriViewDataset(
     const sourceAuthor = meta ? meta.author : "";
     const isUnknownMeta = isOrphan || isUnknownTitle(sourceTitle);
     const sourceBookId = `tauriview:book:${bookId}`;
-    const displayTitle = sourceTitle || (isOrphan ? `未匹配书目（${bookId.slice(0, 8)}）` : "未知书目");
+    const displayTitle = sourceTitle || (isOrphan
+      ? t("import.tauriview.orphanTitle", { id: bookId.slice(0, 8) })
+      : t("import.tauriview.unknownBook"));
 
     let validForBook = 0;
 
@@ -269,14 +272,14 @@ export function parseTauriViewDataset(
       const entry = parsedList[index] as TauriViewHighlightRecord | null | undefined;
       rawCount += 1;
       if (!entry || typeof entry !== "object") {
-        skipped.add("malformed-item", "格式异常的标注记录", 1, { bookTitle: displayTitle });
+        skipped.add("malformed-item", t("import.tauriview.skip.malformedItem"), 1, { bookTitle: displayTitle });
         continue;
       }
 
       const quote = cleanRawText(entry.text);
       const insight = cleanRawText(entry.note);
       if (!quote && !insight) {
-        skipped.add("empty", "空文本标注（原文与批注均为空）", 1, { bookTitle: displayTitle });
+        skipped.add("empty", t("import.tauriview.skip.emptyItem"), 1, { bookTitle: displayTitle });
         continue;
       }
 
@@ -297,7 +300,7 @@ export function parseTauriViewDataset(
       }
 
       if (seenItemIds.has(sourceId)) {
-        skipped.add("duplicate-in-source", "同一标注文件内的重复 ID", 1, {
+        skipped.add("duplicate-in-source", t("import.tauriview.skip.duplicateId"), 1, {
           quote: quote || insight,
           bookTitle: displayTitle
         });
@@ -368,40 +371,45 @@ export function parseTauriViewDataset(
 
   checks.push({
     status: "ok",
-    title: `library.json 校验通过（共 ${bookById.size} 本书目）`,
-    desc: `扫描到 ${annotationEntries.length} 个标注文件，其中 ${booksWithNotesCount} 本书有有效高亮/批注，共 ${items.length} 条。${pdfCount > 0 ? `（含 ${pdfCount} 本 PDF，无标注时自动忽略）` : ""}`
+    title: t("import.tauriview.check.passedTitle", { count: bookById.size }),
+    desc: t("import.tauriview.check.passedDesc", {
+      files: annotationEntries.length,
+      books: booksWithNotesCount,
+      items: items.length,
+      pdf: pdfCount > 0 ? t("import.tauriview.check.pdfNote", { count: pdfCount }) : ""
+    })
   });
 
   if (items.length === 0) {
     checks.push({
       status: "warn",
-      title: "未发现可导入的高亮或批注",
-      desc: "当前目录的 *.annotations.json 中没有有效划线或批注；若刚在 TauriView 中划线，请确认选择了正确的 books 目录。"
+      title: t("import.tauriview.check.emptyTitle"),
+      desc: t("import.tauriview.check.emptyDesc")
     });
   }
   if (skipped.total() > 0) {
     const parts = Object.entries(skipped.byCategory()).map(([cat, count]) => {
       const rec = skipped.records().find((entry) => entry.category === cat);
-      return `${rec?.label ?? cat} ${count} 条`;
+      return t("import.tauriview.check.skippedPart", { label: rec?.label ?? cat, count });
     });
     checks.push({
       status: malformedFiles > 0 ? "warn" : "ok",
-      title: `已透明跳过非范围条目 ${skipped.total()} 条`,
+      title: t("import.tauriview.check.skippedTitle", { count: skipped.total() }),
       desc: parts.join(" · ")
     });
   }
   if (orphanCount > 0) {
     checks.push({
       status: "warn",
-      title: `检测到 ${orphanCount} 条孤儿标注（library.json 无对应书目）`,
-      desc: "默认归入未匹配跳过，不创建 Unknown 书；如需导入，可在下一步手动关联到书架已有书籍。"
+      title: t("import.tauriview.check.orphanTitle", { count: orphanCount }),
+      desc: t("import.tauriview.check.orphanDesc")
     });
   }
   if (dateFallbackCount > 0) {
     checks.push({
       status: "warn",
-      title: `${dateFallbackCount} 条标注缺少有效创建时间`,
-      desc: "已按导入当天时间回退生成 created 与文件名时间戳。"
+      title: t("import.tauriview.check.dateFallbackTitle", { count: dateFallbackCount }),
+      desc: t("import.tauriview.check.dateFallbackDesc")
     });
   }
 
@@ -423,13 +431,13 @@ export function parseTauriViewDataset(
   return {
     source: "tauriview",
     fileName,
-    fileMeta: dataset.fileMeta ?? `${booksWithNotesCount} 本书 · ${items.length} 条高亮/批注`,
+    fileMeta: dataset.fileMeta ?? t("import.tauriview.fileMeta.default", { books: booksWithNotesCount, items: items.length }),
     encoding: "UTF-8 JSON",
     checks,
     books,
     items,
     skippedRecords: skipped.records(),
     summary,
-    validationError: items.length === 0 && malformedFiles > 0 ? "所有标注文件均无法解析，请检查文件完整性" : null
+    validationError: items.length === 0 && malformedFiles > 0 ? t("import.tauriview.error.allCorrupt") : null
   };
 }

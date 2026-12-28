@@ -343,6 +343,37 @@ export class MockElement extends MockEventTarget {
     this.ownText = "";
   }
 
+  /** Obsidian HTMLElement.appendText：以文本节点形式追加，保持与子元素一致的顺序。 */
+  appendText(text: string): void {
+    const node = new MockElement("#text", this.ownerDocument);
+    node.ownText = String(text ?? "");
+    this.appendChild(node);
+  }
+
+  /** 以文本节点形式插入到当前位置前后，供步骤提示等内联文案使用。 */
+  insertAdjacentText(position: "beforebegin" | "afterbegin" | "beforeend" | "afterend", text: string): void {
+    const node = new MockElement("#text", this.ownerDocument);
+    node.ownText = String(text ?? "");
+    if (position === "afterbegin") {
+      if (this.children.length === 0) this.appendChild(node);
+      else {
+        node.parentElement = this;
+        this.children.unshift(node);
+      }
+      return;
+    }
+    if (position === "beforeend") {
+      this.appendChild(node);
+      return;
+    }
+    const parent = this.parentElement;
+    if (!parent) return;
+    const index = parent.children.indexOf(this);
+    const insertAt = position === "beforebegin" ? index : index + 1;
+    node.parentElement = parent;
+    parent.children.splice(insertAt, 0, node);
+  }
+
   contains(node: unknown): boolean {
     let current = node as MockElement | null;
     while (current) {

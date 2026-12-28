@@ -22,6 +22,7 @@ import {
   matchTitleStrength,
   normalizeTitleBase
 } from "./import-normalize";
+import { t } from "../i18n";
 
 export interface BookCandidateMatch {
   candidates: MatchBook[];
@@ -135,7 +136,10 @@ export function buildAuthorHintFor(
   if (compareAuthors(sourceAuthorRaw, bookAuthors) === "compatible") return undefined;
   const source = typeof sourceAuthorRaw === "string" ? sourceAuthorRaw.trim() : "";
   const book = bookAuthors.map((author) => String(author ?? "").trim()).filter(Boolean).join(" / ");
-  return `来源作者：${source || "未提供"} ｜ 书架作者：${book || "未填"}`;
+  return t("import.match.authorHint", {
+    source: source || t("import.match.authorMissing"),
+    book: book || t("import.match.bookAuthorMissing")
+  });
 }
 
 export type ImportBookDisplayBucket = "matched" | "new" | "skipped";
@@ -240,9 +244,9 @@ export function buildImportBookGroups(params: BuildBookGroupsParams): ImportBook
         targetBookKey: "",
         conflictReason: rawBook.isOrphan
           ? (source === "tauriview"
-            ? "library.json 无对应书目（孤儿标注），不创建 Unknown 书"
-            : "BKLibrary 无对应书目（孤儿标注），不创建 Unknown 书")
-          : "来源缺少有效书名（元数据缺失），不创建 Unknown 书"
+            ? t("import.match.conflict.orphanTauri")
+            : t("import.match.conflict.orphanApple"))
+          : t("import.match.conflict.missingMeta")
       });
       continue;
     }
@@ -271,8 +275,8 @@ export function buildImportBookGroups(params: BuildBookGroupsParams): ImportBook
         action: "pending",
         targetBookKey: "",
         conflictReason: candidates.length >= 2
-          ? `命中书架 ${candidates.length} 本同名/相近书目，请人工确认归属`
-          : "书名仅弱匹配（前缀续字/卷号/副标题差异），请确认归属"
+          ? t("import.match.conflict.multi", { count: candidates.length })
+          : t("import.match.conflict.weak")
       });
       continue;
     }
@@ -304,13 +308,13 @@ export function toCandidate(book: MatchBook): ImportBookGroup["candidates"][numb
 /** 新书书名校验（UI 与服务层共用，前置阻断空书名 / Unknown 占位 / 书架同名冲突）。 */
 export function forbiddenNewBookNameReason(name: string): string | null {
   const trimmed = name.trim();
-  if (!trimmed) return "书名不能为空";
+  if (!trimmed) return t("import.match.name.empty");
   if (/^[(（\[]?(?:unknown|未知|未识别书名|未匹配书目|元数据缺失)/i.test(trimmed)) {
-    return "书名不能使用 Unknown / 未知等占位名称，请填写真实书名";
+    return t("import.match.name.placeholder");
   }
   const key = normalizeTitleBase(trimmed);
   if (!key || key === "unknown" || key === "未知" || key === "未识别书名元数据缺失") {
-    return "书名无效，请填写真实书名（绝不创建 Unknown 书）";
+    return t("import.match.name.invalid");
   }
   return null;
 }
@@ -342,7 +346,7 @@ export function newBookNameError(
     (book) => book.bookKey !== reusableKey && normalizeTitleBase(book.name) === normalized
   );
   if (sameName) {
-    return `书架已存在同名书籍《${sameName.name}》：请修改书名或选择匹配现有书（不自动复用）`;
+    return t("import.match.name.exists", { name: sameName.name });
   }
   const batchDuplicate = groups.find(
     (other) => other !== group
@@ -353,7 +357,7 @@ export function newBookNameError(
   );
   if (batchDuplicate) {
     const otherName = batchDuplicate.newBookDraft.name.trim() || batchDuplicate.sourceTitle;
-    return `与本次另一本新书《${otherName}》同名：请修改书名或选择匹配现有书`;
+    return t("import.match.name.batchDuplicate", { name: otherName });
   }
   return null;
 }
@@ -394,7 +398,8 @@ function presentCandidates(candidates: readonly ImportBookCandidate[]): QuickCan
   const titleAuthorCount = new Map<string, number>();
   const rows = candidates.map((candidate) => {
     const normalizedTitle = normalizeTitleBase(candidate.name);
-    const authorText = candidate.author.map((author) => String(author).trim()).filter(Boolean).join(" / ") || "未填作者";
+    const authorText = candidate.author.map((author) => String(author).trim()).filter(Boolean).join(" / ")
+      || t("import.match.authorUnset");
     const titleAuthorKey = `${normalizedTitle}::${authorText}`;
     titleCount.set(normalizedTitle, (titleCount.get(normalizedTitle) ?? 0) + 1);
     titleAuthorCount.set(titleAuthorKey, (titleAuthorCount.get(titleAuthorKey) ?? 0) + 1);
@@ -406,10 +411,12 @@ function presentCandidates(candidates: readonly ImportBookCandidate[]): QuickCan
     const detailParts: string[] = [];
     if (duplicatedTitle) detailParts.push(authorText);
     if (duplicatedTitleAuthor) {
-      detailParts.push(candidate.path ? candidate.path : `版本 ${index + 1}`);
+      detailParts.push(candidate.path ? candidate.path : t("import.match.version", { index: index + 1 }));
     }
-    const label = `《${candidate.name}》${detailParts.length > 0 ? `（${detailParts.join(" · ")}）` : ""}`;
-    const accessible = `匹配到${label}`;
+    const label = detailParts.length > 0
+      ? t("import.match.candidateWithDetail", { name: candidate.name, detail: detailParts.join(" · ") })
+      : t("import.match.candidate", { name: candidate.name });
+    const accessible = t("import.match.candidateAria", { label });
     return {
       bookKey: candidate.bookKey,
       label,

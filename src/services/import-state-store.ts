@@ -11,6 +11,7 @@ import {
   serializeImportState
 } from "../utils/import-ledger";
 import type { ImportState } from "../utils/import-types";
+import { t } from "../i18n";
 
 export interface ImportStateStorageAdapter {
   exists(path: string): Promise<boolean>;
@@ -38,7 +39,7 @@ export class ImportStateStore {
     try {
       exists = await this.adapter.exists(this.filePath);
     } catch (error) {
-      throw new Error(`读取导入账本失败（${this.filePath}）：无法检查文件是否存在（${errorMessage(error)}）`);
+      throw new Error(t("import.store.loadCheckExists", { path: this.filePath, error: errorMessage(error) }));
     }
     if (!exists) return emptyImportState();
 
@@ -46,18 +47,18 @@ export class ImportStateStore {
     try {
       raw = await this.adapter.read(this.filePath);
     } catch (error) {
-      throw new Error(`读取导入账本失败（${this.filePath}）：${errorMessage(error)}`);
+      throw new Error(t("import.store.load", { path: this.filePath, error: errorMessage(error) }));
     }
     let parsed: unknown;
     try {
       parsed = JSON.parse(raw);
     } catch (error) {
-      throw new Error(`读取导入账本失败（${this.filePath}）：内容不是有效 JSON（${errorMessage(error)}）`);
+      throw new Error(t("import.store.loadJson", { path: this.filePath, error: errorMessage(error) }));
     }
     try {
       return normalizeImportState(parsed);
     } catch (error) {
-      throw new Error(`读取导入账本失败（${this.filePath}）：${errorMessage(error)}`);
+      throw new Error(t("import.store.load", { path: this.filePath, error: errorMessage(error) }));
     }
   }
 
@@ -67,7 +68,7 @@ export class ImportStateStore {
     try {
       json = serializeImportState(state);
     } catch (error) {
-      throw new Error(`写入导入账本失败（${this.filePath}）：${errorMessage(error)}`);
+      throw new Error(t("import.store.save", { path: this.filePath, error: errorMessage(error) }));
     }
 
     try {
@@ -76,7 +77,7 @@ export class ImportStateStore {
         if (!exists) await this.adapter.mkdir(this.folderPath);
       }
     } catch (error) {
-      throw new Error(`写入导入账本失败（${this.filePath}）：无法创建插件配置目录（${errorMessage(error)}）`);
+      throw new Error(t("import.store.saveMkdir", { path: this.filePath, error: errorMessage(error) }));
     }
 
     const tmpPath = `${this.filePath}.tmp`;
@@ -101,7 +102,7 @@ export class ImportStateStore {
       } catch {
         // ignore cleanup failure
       }
-      throw new Error(`写入导入账本失败（${this.filePath}）：${errorMessage(error)}`);
+      throw new Error(t("import.store.save", { path: this.filePath, error: errorMessage(error) }));
     }
   }
 }

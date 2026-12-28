@@ -29,6 +29,7 @@ import {
   stableHash,
   summarizeQuote
 } from "./import-normalize";
+import { t } from "../i18n";
 
 export interface DecodedText {
   text: string;
@@ -42,23 +43,23 @@ const KINDLE_META_HINT = /标注|笔记|书签|Highlight|Note|Bookmark|添加于
 /** 从字节流解码 Kindle 文本（BOM / UTF-16 容错）。 */
 export function decodeTextBytes(input: Uint8Array | ArrayBuffer): DecodedText {
   const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
-  if (bytes.length === 0) return { text: "", encoding: "空文件" };
+  if (bytes.length === 0) return { text: "", encoding: t("import.kindle.encoding.empty") };
   if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
     return {
       text: new TextDecoder("utf-8").decode(bytes.subarray(3)),
-      encoding: "UTF-8（含 BOM）"
+      encoding: t("import.kindle.encoding.utf8Bom")
     };
   }
   if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
     return {
       text: new TextDecoder("utf-16le").decode(bytes.subarray(2)),
-      encoding: "UTF-16LE（含 BOM）"
+      encoding: t("import.kindle.encoding.utf16leBom")
     };
   }
   if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
     return {
       text: new TextDecoder("utf-16be").decode(bytes.subarray(2)),
-      encoding: "UTF-16BE（含 BOM）"
+      encoding: t("import.kindle.encoding.utf16beBom")
     };
   }
   // 无 BOM 的 UTF-16 启发式：ASCII 字符在 UTF-16 中会出现大量 NUL 字节
@@ -71,10 +72,10 @@ export function decodeTextBytes(input: Uint8Array | ArrayBuffer): DecodedText {
   }
   const pairs = Math.max(1, sampleLength / 2);
   if (zeroOdd / pairs > 0.25 && zeroEven / pairs < 0.1) {
-    return { text: new TextDecoder("utf-16le").decode(bytes), encoding: "UTF-16LE（无 BOM 容错）" };
+    return { text: new TextDecoder("utf-16le").decode(bytes), encoding: t("import.kindle.encoding.utf16leNoBom") };
   }
   if (zeroEven / pairs > 0.25 && zeroOdd / pairs < 0.1) {
-    return { text: new TextDecoder("utf-16be").decode(bytes), encoding: "UTF-16BE（无 BOM 容错）" };
+    return { text: new TextDecoder("utf-16be").decode(bytes), encoding: t("import.kindle.encoding.utf16beNoBom") };
   }
   try {
     const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
@@ -82,7 +83,7 @@ export function decodeTextBytes(input: Uint8Array | ArrayBuffer): DecodedText {
   } catch {
     return {
       text: new TextDecoder("utf-8").decode(bytes),
-      encoding: "UTF-8（含非法字节，已容错替换）",
+      encoding: t("import.kindle.encoding.utf8Lossy"),
       lossy: true
     };
   }
@@ -306,7 +307,7 @@ export function parseKindleClippings(
   let lossy = false;
   if (typeof input === "string") {
     text = input;
-    encoding = "文本（已解码）";
+    encoding = t("import.kindle.encoding.text");
   } else {
     const decoded = decodeTextBytes(input);
     text = decoded.text;
@@ -350,20 +351,20 @@ export function parseKindleClippings(
   if (blocks.length === 0) {
     const looksLikeHtml = /<html|<body|<span|<\?xml/i.test(text);
     const desc = looksLikeHtml
-      ? "文件中未找到标准的 ========== 分隔块；检测到疑似 HTML/XML 标记，请确认选择的是 Kindle/documents/My Clippings.txt 而非 HTML 导出。"
-      : "文件中未找到标准的 ========== 分隔块，请确认选择的是 Kindle/documents/My Clippings.txt 且文件不为空。";
-    checks.push({ status: "error", title: "未识别到有效的 Kindle 剪贴分隔符", desc });
+      ? t("import.kindle.error.delimiterHtml")
+      : t("import.kindle.error.delimiterPlain");
+    checks.push({ status: "error", title: t("import.kindle.error.delimiterTitle"), desc });
     return {
       source: "kindle",
       fileName,
-      fileMeta: `${formatBytes(byteLengthOf(input))} · 解析失败`,
+      fileMeta: t("import.kindle.fileMeta.failed", { size: formatBytes(byteLengthOf(input)) }),
       encoding,
       checks,
       books: [],
       items: [],
       skippedRecords: [],
       summary: emptySummary,
-      validationError: "文件格式不兼容或内容为空，请重新选择有效的 My Clippings.txt 文件。"
+      validationError: t("import.kindle.error.invalidFile")
     };
   }
 
@@ -374,7 +375,7 @@ export function parseKindleClippings(
   for (const blockLines of blocks) {
     entryIndex += 1;
     if (blockLines.length < 2) {
-      skipped.add("malformed", "异常条目：缺少书名或元数据行（已跳过）", {
+      skipped.add("malformed", t("import.kindle.skip.malformedMissing"), {
         quotePreview: summarizeQuote(blockLines.join(" "))
       });
       continue;
@@ -399,7 +400,7 @@ export function parseKindleClippings(
 
     const body = bodyLines.join("\n").trim();
     if (!KINDLE_META_HINT.test(metaLine)) {
-      skipped.add("malformed", "异常条目：元数据行格式无法识别（已跳过）", {
+      skipped.add("malformed", t("import.kindle.skip.malformedMeta"), {
         quotePreview: summarizeQuote(body || titleLine),
         bookTitle: parseHeaderTitle(titleLine)
       });
@@ -410,7 +411,7 @@ export function parseKindleClippings(
       ? { title: "", author: "" }
       : parseKindleHeader(titleLine);
     const isUnknownMeta = !title.trim();
-    const rawTitle = isUnknownMeta ? "（未识别书名 / 元数据缺失）" : title.trim();
+    const rawTitle = isUnknownMeta ? t("import.kindle.unknownTitle") : title.trim();
     const sourceBookId = isUnknownMeta ? "kindle:unknown" : kindleBookId(title, author);
     const dateInfo = parseKindleDate(metaLine, now);
     const range = parseKindleLocation(metaLine);
@@ -418,15 +419,15 @@ export function parseKindleClippings(
     const createdText = formatSlashDateLocal(dateInfo.date);
 
     if (/书签|\bBookmark\b/i.test(metaLine)) {
-      skipped.add("bookmark", "书签条目自动跳过", {
-        quotePreview: body ? summarizeQuote(body) : "（书签条目）",
+      skipped.add("bookmark", t("import.kindle.skip.bookmarkLabel"), {
+        quotePreview: body ? summarizeQuote(body) : t("import.kindle.skip.bookmarkQuote"),
         bookTitle: rawTitle,
         sourceDate: createdText
       });
       continue;
     }
     if (/剪贴上限|clipping limit/i.test(body)) {
-      skipped.add("clipped-limit", "Kindle 剪贴上限截断条目（已跳过）", {
+      skipped.add("clipped-limit", t("import.kindle.skip.clipped"), {
         quotePreview: summarizeQuote(body),
         bookTitle: rawTitle,
         sourceDate: createdText
@@ -434,7 +435,7 @@ export function parseKindleClippings(
       continue;
     }
     if (!body) {
-      skipped.add("empty", "空片段已跳过", { bookTitle: rawTitle, sourceDate: createdText });
+      skipped.add("empty", t("import.kindle.skip.empty"), { bookTitle: rawTitle, sourceDate: createdText });
       continue;
     }
     if (/笔记|\bNote\b/i.test(metaLine)) {
@@ -512,7 +513,7 @@ export function parseKindleClippings(
       matched = overlapping[0] ?? null;
     }
     if (!matched) {
-      skipped.add("orphan-note", "关联笔记未找到对应高亮（已跳过）", {
+      skipped.add("orphan-note", t("import.kindle.skip.orphanNote"), {
         quotePreview: summarizeQuote(note.text),
         bookTitle: note.sourceTitle,
         sourceDate: formatSlashDateLocal(note.date)
@@ -566,11 +567,12 @@ export function parseKindleClippings(
     const createdText = formatSlashDateLocal(primary.date);
     const filenameStamp = formatFilenameTimestampLocal(primary.date);
     const range = primary.range;
+    const loc = range ? `${range.start}${range.end !== range.start ? `-${range.end}` : ""}` : "";
     const locationLabel = range
-      ? `${primary.page !== undefined ? `第 ${primary.page} 页 · ` : ""}位置 #${range.start}${range.end !== range.start ? `-${range.end}` : ""}`
+      ? `${primary.page !== undefined ? t("import.kindle.location.pagePrefix", { page: primary.page }) : ""}${t("import.kindle.location.range", { loc })}`
       : primary.page !== undefined
-        ? `第 ${primary.page} 页`
-        : "位置信息仅存账本";
+        ? t("import.kindle.location.pageOnly", { page: primary.page })
+        : t("import.kindle.location.ledgerOnly");
 
     const extra: ImportParsedItem["extra"] = {
       kind: "kindle-highlight",
@@ -631,45 +633,50 @@ export function parseKindleClippings(
   };
 
   const skippedParts: string[] = [];
-  if (skipped.counts.bookmark) skippedParts.push(`书签 ${skipped.counts.bookmark} 条`);
-  if (skipped.counts["clipped-limit"]) skippedParts.push(`剪贴上限截断 ${skipped.counts["clipped-limit"]} 条`);
-  if (skipped.counts["orphan-note"]) skippedParts.push(`无对应高亮的笔记 ${skipped.counts["orphan-note"]} 条`);
+  if (skipped.counts.bookmark) skippedParts.push(t("import.kindle.check.skippedPart.bookmark", { count: skipped.counts.bookmark }));
+  if (skipped.counts["clipped-limit"]) skippedParts.push(t("import.kindle.check.skippedPart.clipped", { count: skipped.counts["clipped-limit"] }));
+  if (skipped.counts["orphan-note"]) skippedParts.push(t("import.kindle.check.skippedPart.orphanNote", { count: skipped.counts["orphan-note"] }));
   const abnormal = (skipped.counts.malformed ?? 0) + (skipped.counts.empty ?? 0);
-  if (abnormal > 0) skippedParts.push(`格式异常/空片段 ${abnormal} 条`);
+  if (abnormal > 0) skippedParts.push(t("import.kindle.check.skippedPart.abnormal", { count: abnormal }));
 
   checks.push({
     status: "ok",
-    title: "文件编码与分隔符校验通过",
-    desc: `检测到 ${encoding} 文本与 ${blocks.length} 组 ========== 标准分隔块（中英混排）。`
+    title: t("import.kindle.check.delimiterTitle"),
+    desc: t("import.kindle.check.delimiterDesc", { encoding, blocks: blocks.length })
   });
   checks.push({
     status: "ok",
-    title: "关联笔记与重叠位置归一化完成",
-    desc: `已将 ${mergedNotes} 条关联笔记合并写入对应高亮 insight；合并 ${mergedOverlaps} 组位置重叠高亮。`
+    title: t("import.kindle.check.mergeTitle"),
+    desc: t("import.kindle.check.mergeDesc", { notes: mergedNotes, overlaps: mergedOverlaps })
   });
   if (skippedCount > 0) {
     checks.push({
       status: "warn",
-      title: `发现 ${skippedCount} 条非有效高亮已自动过滤`,
-      desc: `${skippedParts.join("、")}；将在预览「异常 / 非范围跳过」中透明列出。`
+      title: t("import.kindle.check.skippedTitle", { count: skippedCount }),
+      desc: t("import.kindle.check.skippedDesc", { parts: skippedParts.join(t("common.listSeparator")) })
     });
   }
   if (unknownMetaCount > 0) {
     checks.push({
       status: "warn",
-      title: `发现 ${unknownMetaCount} 条缺失书名的片段`,
-      desc: "已归入未匹配书目并默认跳过，绝不创建 Unknown 书。"
+      title: t("import.kindle.check.unknownTitle", { count: unknownMetaCount }),
+      desc: t("import.kindle.check.unknownDesc")
     });
   }
   if (lossy) {
     checks.push({
       status: "warn",
-      title: "文本编码包含无法识别的字节",
-      desc: "已按 UTF-8 容错替换；如出现乱码，请确认文件为 UTF-8 或 UTF-16 编码。"
+      title: t("import.kindle.check.lossyTitle"),
+      desc: t("import.kindle.check.lossyDesc")
     });
   }
 
-  const fileMeta = `${formatBytes(byteLengthOf(input))} · ${encoding} · 识别 ${blocks.length} 条原始片段 · ${rawBooksMap.size} 本书目`;
+  const fileMeta = t("import.kindle.fileMeta", {
+    size: formatBytes(byteLengthOf(input)),
+    encoding,
+    blocks: blocks.length,
+    books: rawBooksMap.size
+  });
 
   return {
     source: "kindle",
