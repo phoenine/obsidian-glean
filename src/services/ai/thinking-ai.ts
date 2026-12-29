@@ -3,7 +3,13 @@ import type { CoachReview } from "../../utils/coach-review";
 import { clampReviewScore } from "../../utils/coach-review";
 import { THINKING_FIELDS, type ThinkingCard } from "../../utils/thinking-card";
 import { t } from "../../i18n";
-import { AiTransport } from "./ai-transport";
+import { AiTransport, assertModelConfig } from "./ai-transport";
+import {
+  buildThinkingGuidanceContext, guidancePrompt, parseGuidance,
+  type GuidanceTask, type GuidanceStep, type GuidanceItem, type ThinkingGuidanceInput
+} from "./thinking-guidance";
+
+export type { GuidanceStep, GuidanceItem, ThinkingGuidanceInput } from "./thinking-guidance";
 
 interface AnalogyResponse {
   analogies: unknown[];
@@ -18,13 +24,43 @@ interface ReviewResponse {
 
 /**
  * 思考卡片的 AI 教练：苏格拉底式引导，不代写。
- * - recommendAnalogies：给候选类比（唯一允许「给答案」的环节，因为类比最难凭空想，用户从中选）。
+ * - 显式触发时传入已有索引快照，例如 await ai.guide(config, { excerpt, card, books, excerpts }, "kid")。
+ * - recommendTopics / recommendAnalogies 返回可选短语或类比，guide / selfCheck 只引导思考。
  * - review：教练式点评，用提问指出盲区，不替读者改。
  */
 export class ThinkingAi {
   private transport = new AiTransport();
 
-  async recommendAnalogies(config: AiModelConfig, bookTitle: string, quote: string, card: ThinkingCard): Promise<string[]> {
+  // Snapshot synchronously before awaiting transport. Views own request IDs and stale-result checks.
+  private requestGuidance(config: AiModelConfig, input: ThinkingGuidanceInput, task: GuidanceTask): Promise<string> {
+    assertModelConfig(config);
+    return this.transport.requestText(config, [
+      { role: "system", content: guidancePrompt(task) },
+      { role: "user", content: JSON.stringify(buildThinkingGuidanceContext(input)) }
+    ], true, { omitErrorBody: true });
+  }
+
+  async recommendTopics(config: AiModelConfig, input: ThinkingGuidanceInput): Promise<string[]> {
+    return parseGuidance("topics", await this.requestGuidance(config, input, "topics"));
+  }
+
+  async guide(config: AiModelConfig, input: ThinkingGuidanceInput, step: GuidanceStep): Promise<GuidanceItem[]> {
+    return parseGuidance(step, await this.requestGuidance(config, input, step));
+  }
+
+  async selfCheck(config: AiModelConfig, input: ThinkingGuidanceInput): Promise<string[]> {
+    return parseGuidance("checks", await this.requestGuidance(config, input, "checks"));
+  }
+
+  recommendAnalogies(config: AiModelConfig, input: ThinkingGuidanceInput): Promise<string[]>;
+  recommendAnalogies(config: AiModelConfig, bookTitle: string, quote: string, card: ThinkingCard): Promise<string[]>;
+  async recommendAnalogies(config: AiModelConfig, source: string | ThinkingGuidanceInput, quote = "", card?: ThinkingCard): Promise<string[]> {
+    if (typeof source !== "string") {
+      return parseGuidance("analogies", await this.requestGuidance(config, source, "analogies"));
+    }
+    // Preserve the original wire format and data scope for callers using the legacy signature.
+    const bookTitle = source;
+    if (!card) throw new Error(t("ai.transport.emptyContent"));
     const payload = await this.transport.requestJson<AnalogyResponse>(config, [
       {
         role: "system",

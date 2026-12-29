@@ -28,6 +28,8 @@ export interface AiConnectionTestOptions {
 }
 
 export interface AiRequestOptions {
+  /** Some providers echo submitted reading material in error bodies. */
+  omitErrorBody?: boolean;
   /** 覆盖默认请求超时（测试使用）。 */
   timeoutMs?: number;
 }
@@ -106,7 +108,7 @@ export class AiTransport {
     if (response.status < 200 || response.status >= 300) {
       // 先对足够长的响应体前缀脱敏再截断，避免 Key 跨越 220 字符截断边界时只泄露半截，
       // 同时限制扫描长度，避免超大错误响应拖慢脱敏。
-      const rawDetail = (response.text ?? "").slice(0, MAX_ERROR_BODY_SCAN_CHARS);
+      const rawDetail = options.omitErrorBody ? "" : (response.text ?? "").slice(0, MAX_ERROR_BODY_SCAN_CHARS);
       const redactedDetail = redactSensitiveText(rawDetail, config.apiKey);
       const detail = redactedDetail.slice(0, 220).trim() || `HTTP ${response.status}`;
       throw new Error(t("ai.transport.httpFailed", { detail }));
