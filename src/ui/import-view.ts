@@ -39,6 +39,7 @@ import {
   presentCandidateButtons
 } from "../utils/book-match";
 import { renderInsightRich } from "../utils/insight-markdown";
+import { hasActiveTextSelection } from "../utils/text-selection";
 import {
   importSourceBookTag,
   importSourceLabel,
@@ -540,6 +541,7 @@ export class ImportWorkspace {
 
     const pick = () => this.pickSource(source);
     card.addEventListener("click", (event) => {
+      if (hasActiveTextSelection()) return;
       if (event.target instanceof HTMLElement && (event.target.closest("button") || event.target.closest("input"))) return;
       pick();
     });

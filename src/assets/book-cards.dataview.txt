@@ -28,8 +28,25 @@ if (!currentBookKey) {
         attr: mood ? { "data-zz-mood": mood } : {}
       });
 
-      // 点击整张卡片跳转
-      card.addEventListener("click", () => {
+      // 点击整张卡片跳转；拖选文本或直接点选 / 双击文本时不误触跳转
+      card.addEventListener("click", (event) => {
+        const selection = typeof window !== "undefined" && typeof window.getSelection === "function"
+          ? window.getSelection()
+          : null;
+        if (selection && !selection.isCollapsed && String(selection).trim()) return;
+        const target = event && event.target;
+        const nonText = target && typeof target.closest === "function"
+          ? target.closest("button, .x-tag")
+          : null;
+        if (!nonText && target && typeof target === "object") {
+          const childNodes = target.childNodes;
+          if (childNodes) {
+            for (let i = 0; i < childNodes.length; i += 1) {
+              const node = childNodes[i];
+              if (node && node.nodeType === 3 && String(node.textContent || "").trim()) return;
+            }
+          }
+        }
         app.workspace.openLinkText(p.file.path, "", false);
       });
 

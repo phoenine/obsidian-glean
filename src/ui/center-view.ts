@@ -5,6 +5,7 @@ import { ZHAIZHAI_VIEW_TYPE, type Book, type Excerpt, type ZhaiZhaiViewMode } fr
 import { iconButton, iconTextButton, inlineIconSpan, section, text } from "../utils/dom";
 import { applyClassTokens } from "../utils/class-names";
 import { renderInsightCompact, renderInsightRich } from "../utils/insight-markdown";
+import { shouldIgnoreCardClick } from "../utils/text-selection";
 import { getCurrentLocale, t, type TranslationKey, type TranslationVars } from "../i18n";
 import { statusLabel, thinkingFieldHint, thinkingFieldLabel } from "../i18n/labels";
 import {
@@ -904,7 +905,8 @@ export class ZhaiZhaiView extends ItemView {
 
   private renderBookCard(parent: HTMLElement, book: Book): void {
     const card = parent.createEl("article", { cls: "zz-book-card" });
-    card.addEventListener("click", () => {
+    card.addEventListener("click", (event) => {
+      if (shouldIgnoreCardClick(event)) return;
       this.selectedBookKey = book.bookKey || null;
       this.selectedBookPath = book.path;
       this.pendingBookPath = null;
@@ -2295,7 +2297,8 @@ export class ZhaiZhaiView extends ItemView {
       cls: `zz-excerpt-card${excerptPalette ? " zz-mood-themed" : ""}${options.selected ? " is-selected" : ""}${editing ? " is-editing" : ""}`
     });
     if (excerptPalette) applyMoodPalettePair(card, excerptPalette);
-    card.addEventListener("click", () => {
+    card.addEventListener("click", (event) => {
+      if (shouldIgnoreCardClick(event)) return;
       if (this.inlineEditExcerptPath === excerpt.path) return;
       if (this.inlineEditExcerptPath) {
         this.excerptEditSessions.discard(this.inlineEditExcerptPath);

@@ -233,6 +233,14 @@ export class MockElement extends MockEventTarget {
     return this.ownText + this.children.map((child) => child.textContent).join("");
   }
 
+  /** 供文本节点点击判定测试使用：把 ownText 作为 3 号文本节点暴露出来。 */
+  get childNodes(): Array<{ nodeType: number; textContent: string | null } | MockElement> {
+    const nodes: Array<{ nodeType: number; textContent: string | null } | MockElement> = [];
+    if (this.ownText.length > 0) nodes.push({ nodeType: 3, textContent: this.ownText });
+    for (const child of this.children) nodes.push(child);
+    return nodes;
+  }
+
   set textContent(value: string) {
     this.ownText = value === undefined || value === null ? "" : String(value);
     for (const child of this.children) child.parentElement = null;
@@ -549,10 +557,20 @@ export class MockWindow extends MockEventTarget {
   innerWidth = 1024;
   innerHeight = 768;
   document: MockDocument;
+  selection: { isCollapsed: boolean; text: string } = { isCollapsed: true, text: "" };
 
   constructor(document: MockDocument) {
     super();
     this.document = document;
+  }
+
+  getSelection(): { isCollapsed: boolean; rangeCount: number; toString(): string } {
+    const state = this.selection;
+    return {
+      isCollapsed: state.isCollapsed,
+      rangeCount: state.isCollapsed ? 0 : 1,
+      toString: () => state.text
+    };
   }
 
   setTimeout(handler: (...args: unknown[]) => void, timeout?: number, ...args: unknown[]): unknown {
@@ -595,6 +613,10 @@ export class MockDocument extends MockEventTarget {
     const node = new MockElement("#text", this);
     node.textContent = text;
     return node;
+  }
+
+  getSelection(): { isCollapsed: boolean; rangeCount: number; toString(): string } {
+    return this.defaultView.getSelection();
   }
 
   querySelectorAll(selector: string): MockElement[] {
