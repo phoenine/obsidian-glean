@@ -6,6 +6,7 @@
  * 不依赖 Obsidian DOM / 运行时，可在 Node 下直接测试。
  */
 import { BOOK_EMBED_LANGUAGE } from "./book-embed-logic";
+import { splitFrontmatter } from "./frontmatter";
 
 export const LEGACY_DATAVIEW_LANGUAGE = "dataviewjs";
 
@@ -102,7 +103,12 @@ function isClosingFence(text: string, char: "`" | "~", minLength: number): boole
 function parseFencedBlocks(content: string): FencedBlock[] {
   const lines = splitMarkdownLines(content);
   const blocks: FencedBlock[] = [];
-  let lineIndex = 0;
+  // YAML block scalars may contain indented Markdown fence examples. They
+  // are metadata, not executable card walls; keep all header bytes untouched.
+  // Use the line index rather than slicing so replacement offsets stay exact.
+  const frontmatter = splitFrontmatter(content.startsWith("\uFEFF") ? content.slice(1) : content);
+  if (frontmatter.hasOpeningDelimiter && !frontmatter.ok) return [];
+  let lineIndex = frontmatter.ok ? frontmatter.closingIndex + 1 : 0;
   while (lineIndex < lines.length) {
     const openingLine = lines[lineIndex];
     const opening = parseOpeningFence(openingLine.text);

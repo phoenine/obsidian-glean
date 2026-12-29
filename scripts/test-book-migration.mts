@@ -308,6 +308,60 @@ console.log("普通 / 自定义 dataviewjs 跳过与多块处理");
   );
 }
 
+/* Frontmatter literal blocks can contain examples using Markdown fences. */
+console.log("Frontmatter 保护");
+{
+  const literalHeader = [
+    "---", "name: 示例书", "book_key: KEY-FM", "example: |",
+    "  ```dataviewjs", "  const pages = dv.pages();",
+    '  dv.el("div", pages.length, { cls: "x-card" });',
+    "  ```", "---", ""
+  ].join("\n");
+  const headerOnly = literalHeader + "# 正文\n";
+  check(
+    "frontmatter YAML 块标量中的示例 dataviewjs 不算正文卡片墙",
+    !detectLegacyCardBlock(headerOnly)
+      && convertLegacyCardBlock(headerOnly).status === "no-legacy-block"
+      && convertLegacyCardBlock(headerOnly).content === headerOnly
+  );
+  const noteWithWall = bookMarkdown(legacyCardWallBody(), literalHeader + "## 读书卡片\n\n", SUFFIX);
+  const expected = literalHeader + "## 读书卡片\n\n" + EMBED_BLOCK + SUFFIX;
+  check(
+    "有正文旧卡片墙时原样保留 frontmatter 的示例代码",
+    convertLegacyCardBlock(noteWithWall).content === expected
+      && convertLegacyCardBlock(noteWithWall).convertedCount === 1
+  );
+  const exampleEmbedHeader = [
+    "---", "name: 示例书", "example: |",
+    "  ```zhaizhai-book", "  sort: random", "  ```", "---", ""
+  ].join("\n");
+  const withActualWall = bookMarkdown(legacyCardWallBody(), exampleEmbedHeader + "## 读书卡片\n\n", SUFFIX);
+  check(
+    "frontmatter 内的示例新块不会跳过正文旧块转换并保留 CRLF",
+    !isAlreadyConverted(withActualWall)
+      && convertLegacyCardBlock(toCrlf(withActualWall)).content === toCrlf(exampleEmbedHeader + "## 读书卡片\n\n" + EMBED_BLOCK + SUFFIX)
+  );
+
+  const app = new App({
+    "Books/示例.md": headerOnly,
+    "Books/正文卡片墙.md": noteWithWall
+  });
+  const plan = await scanBookCardMigration(app, settingsWith());
+  check(
+    "实际迁移预览只列出正文有卡片墙的书籍",
+    plan.convertible.length === 1 && plan.convertible[0].path === "Books/正文卡片墙.md"
+  );
+  const result = await executeBookCardMigration(app, plan);
+  const headerFile = app.vault.getAbstractFileByPath("Books/示例.md");
+  const actualFile = app.vault.getAbstractFileByPath("Books/正文卡片墙.md");
+  check(
+    "实际迁移仅转换正文，不破坏用户 frontmatter",
+    result.converted === 1
+      && headerFile instanceof TFile && await app.vault.read(headerFile) === headerOnly
+      && actualFile instanceof TFile && await app.vault.read(actualFile) === expected
+  );
+}
+
 /* =====================================================================
    4. 扫描目录过滤与预览计划
    ===================================================================== */
