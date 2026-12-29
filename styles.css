@@ -3854,6 +3854,11 @@
   margin-top: 4px;
 }
 
+.zhaizhai-settings .zz-ai-disabled-hint[hidden],
+.zhaizhai-settings .zz-book-cards-hint[hidden] {
+  display: none;
+}
+
 .zhaizhai-settings .zz-ai-field-error {
   color: var(--zz-danger);
   display: none;

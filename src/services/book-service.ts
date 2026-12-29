@@ -36,7 +36,6 @@ export class BookService {
 
   /** 扫描书籍目录下的所有书籍，附带每本书的摘抄数量。 */
   listBooks(): Book[] {
-    const settings = this.getSettings();
     const folderPath = this.booksFolderPath();
     const books: Book[] = [];
     for (const file of this.app.vault.getFiles()) {

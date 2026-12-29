@@ -2,6 +2,22 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses semantic versioning.
 
+## 1.2.1 - 2026-12-29
+
+### Fixed
+
+- Automated review blockers: `onunload` no longer detaches Glean leaves, so Obsidian keeps the workspace layout across reloads.
+- Declared `minAppVersion` `1.7.2` and mapped version `1.2.1` to it in `versions.json`, matching the Obsidian APIs used (`removeCommand`, `Leaf.isDeferred`, `Leaf.loadIfDeferred`).
+- Settings hints (AI disabled notice and Dataview card wall notice) now toggle the `hidden` attribute with scoped CSS instead of setting inline styles.
+
+### Changed
+
+- Release workflow publishes only `main.js`, `manifest.json`, and `styles.css`, without an extra ZIP asset.
+
+### Removed
+
+- Unused imports and variables in the Apple Books reader, book service, import service, import view, and delete excerpt modal.
+
 ## 1.2.0 - 2026-12-28
 
 ### Added

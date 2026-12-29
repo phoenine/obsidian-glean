@@ -730,7 +730,26 @@ console.log("插件级语言切换联动（命令 / 丝带 / 刷新 / 持久化�
   );
   const savedAfterTab = (await plugin.loadData()) as ZhaiZhaiSettings;
   check("设置页切换后的语言已持久化", savedAfterTab.language === "en");
-  plugin.onunload();
+  let detachCalls = 0;
+  const mockWorkspace = (app as unknown as { workspace: { detachLeavesOfType: () => void } }).workspace;
+  const originalDetach = mockWorkspace.detachLeavesOfType;
+  mockWorkspace.detachLeavesOfType = () => {
+    detachCalls += 1;
+    throw new Error("onunload must not detach leaves");
+  };
+  let unloadThrew = false;
+  try {
+    plugin.onunload();
+  } catch {
+    unloadThrew = true;
+  } finally {
+    mockWorkspace.detachLeavesOfType = originalDetach;
+  }
+  check(
+    "onunload 不再 detach 拾墨标签页（保留用户位置）且卸载不抛异常",
+    detachCalls === 0 && !unloadThrew,
+    `detachCalls=${detachCalls}, unloadThrew=${unloadThrew}`
+  );
   setMockLanguage("zh");
   setLanguage("zh");
 }

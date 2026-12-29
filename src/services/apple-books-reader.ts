@@ -16,7 +16,7 @@ import {
   type AppleAnnotationRow,
   type AppleLibraryRow
 } from "../utils/apple-import";
-import type { ImportCheck, ImportParseResult } from "../utils/import-types";
+import type { ImportParseResult } from "../utils/import-types";
 import { t } from "../i18n";
 
 export const APPLE_SQLITE_BINARY = "/usr/bin/sqlite3";

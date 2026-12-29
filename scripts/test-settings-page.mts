@@ -259,6 +259,19 @@ console.log("四分区白话重构与静态结构");
       && !settingsSource.includes("摘抄正文写入思考卡片")
       && sourceForbiddenTerms.every((term) => !settingsSource.includes(term))
   );
+  const settingsStylesSource = await readFile("styles.css", "utf8");
+  check(
+    "设置页提示改用 hidden 属性 + 作用域 CSS，不内联设置 display",
+    !settingsSource.includes('style.setProperty("display"')
+      && !settingsSource.includes('style.removeProperty("display")')
+      && settingsSource.includes('disabledHintEl.setAttribute("hidden", "")')
+      && settingsSource.includes('disabledHintEl.removeAttribute("hidden")')
+      && settingsSource.includes('dataviewHintEl.setAttribute("hidden", "")')
+      && settingsSource.includes('dataviewHintEl.removeAttribute("hidden")')
+      && settingsStylesSource.includes(
+        ".zhaizhai-settings .zz-ai-disabled-hint[hidden],\n.zhaizhai-settings .zz-book-cards-hint[hidden] {\n  display: none;\n}"
+      )
+  );
 
   const details = container.querySelector("details.zz-settings-collapsible");
   const summary = container.querySelector(".zz-collapsible-summary");
@@ -420,6 +433,7 @@ console.log("目录 / 默认状态 / AI 教练与 API Key 显隐");
       && aiRows.every((row) => row.classList.contains("is-disabled"))
       && disabledHint?.textContent === "选择服务商并确认后启用"
       && disabledHint?.hasAttribute("hidden") === false
+      && disabledHint?.style.getPropertyValue("display") === ""
   );
   const disabledKeyType = apiKeyInput.type;
   apiKeyToggle.click();
@@ -485,6 +499,7 @@ console.log("目录 / 默认状态 / AI 教练与 API Key 显隐");
       && testButton.disabled === false
       && testRow?.classList.contains("is-disabled") === false
       && disabledHint?.hasAttribute("hidden") === true
+      && disabledHint?.style.getPropertyValue("display") === ""
       && aiRows.every((row) => !row.classList.contains("is-disabled"))
       && saves() === savesBeforeCancel + 1
   );

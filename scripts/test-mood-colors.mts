@@ -1237,6 +1237,10 @@ check(
 );
 const mainLifecycleSource = await readFile("src/main.ts", "utf8");
 check(
+  "main.ts onunload 不再调用 detachLeavesOfType",
+  !mainLifecycleSource.includes("detachLeavesOfType")
+);
+check(
   "main.ts 在 onload 注入、设置/摘抄刷新时重建、onunload 移除",
   (() => {
     const source = mainLifecycleSource;

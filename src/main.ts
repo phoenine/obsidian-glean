@@ -101,7 +101,6 @@ export default class ZhaiZhaiPlugin extends Plugin {
     this.bookEmbedRefreshListeners.clear();
     this.moodThemeStyle?.remove();
     this.moodThemeStyle = null;
-    this.app.workspace.detachLeavesOfType(ZHAIZHAI_VIEW_TYPE);
   }
 
   /** 命令定义（name 按当前 locale 惰性取文案；命令 ID 与回调保持不变）。 */
@@ -143,12 +142,11 @@ export default class ZhaiZhaiPlugin extends Plugin {
 
   /**
    * 语言切换后即时更新命令面板名称与丝带 tooltip：
-   * - 命令：若 Obsidian 提供 removeCommand，则按同一 ID / 回调重新注册新名称；
-   * - 旧版本无 removeCommand 时保留已注册名称，重载 Obsidian 后生效；
+   * - 命令：通过 1.7.2+ 的 removeCommand 按同一 ID / 回调重新注册新名称；
    * - 丝带：更新返回图标元素的 aria-label（Obsidian tooltip 来源）。
    */
   private updateLocalizedRegistrations(): void {
-    if (this.commandsRegistered && typeof this.removeCommand === "function") {
+    if (this.commandsRegistered) {
       for (const definition of this.commandDefinitions()) {
         try {
           this.removeCommand(definition.id);
@@ -196,7 +194,7 @@ export default class ZhaiZhaiPlugin extends Plugin {
     if (reusable) {
       await workspace.revealLeaf(reusable);
       workspace.setActiveLeaf(reusable, { focus: true });
-      if (reusable.isDeferred && typeof reusable.loadIfDeferred === "function") {
+      if (reusable.isDeferred) {
         await reusable.loadIfDeferred();
       }
       if (!(reusable.view instanceof ZhaiZhaiView)) {
@@ -215,7 +213,7 @@ export default class ZhaiZhaiPlugin extends Plugin {
     await leaf.setViewState({ type: ZHAIZHAI_VIEW_TYPE, active: true });
     await workspace.revealLeaf(leaf);
     workspace.setActiveLeaf(leaf, { focus: true });
-    if (leaf.isDeferred && typeof leaf.loadIfDeferred === "function") {
+    if (leaf.isDeferred) {
       await leaf.loadIfDeferred();
     }
     return leaf.view instanceof ZhaiZhaiView ? leaf.view : null;

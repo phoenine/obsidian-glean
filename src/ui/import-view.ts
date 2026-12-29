@@ -34,7 +34,6 @@ import {
   buildAuthorHintFor,
   canRememberSkipBook,
   computeExistingSourcesForBook,
-  countPendingBooks,
   hasSourceTag,
   newBookNameError,
   presentCandidateButtons

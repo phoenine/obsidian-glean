@@ -5,7 +5,7 @@ Thanks for helping improve Glean.
 ## Requirements
 
 - Node.js 22 or newer and npm
-- Obsidian 1.7.0 or newer for manual testing
+- Obsidian 1.7.2 or newer for manual testing
 
 ## Setup and checks
 

@@ -500,10 +500,8 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
       if (disabledHintEl) {
         if (disabled) {
           disabledHintEl.removeAttribute("hidden");
-          disabledHintEl.style.removeProperty("display");
         } else {
           disabledHintEl.setAttribute("hidden", "");
-          disabledHintEl.style.setProperty("display", "none");
         }
       }
     };
@@ -748,10 +746,8 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
     const syncBookCardsHint = (mode: BookCardsMode): void => {
       if (mode === "dataviewjs") {
         dataviewHintEl.removeAttribute("hidden");
-        dataviewHintEl.style.removeProperty("display");
       } else {
         dataviewHintEl.setAttribute("hidden", "");
-        dataviewHintEl.style.setProperty("display", "none");
       }
     };
     syncBookCardsHint(this.plugin.settings.bookCardsMode);

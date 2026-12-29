@@ -46,26 +46,18 @@ jobs:
       - name: Validate tag, release metadata and bundled yaml license
         run: npm run release:check -- "$RELEASE_TAG"
 
-      - name: Package release
-        run: zip "glean-${RELEASE_TAG}.zip" main.js manifest.json styles.css
-
-      - name: Verify packaged release license
-        run: npm run release:check -- "$RELEASE_TAG" --zip "glean-${RELEASE_TAG}.zip"
-
       - name: Publish release assets
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" \
-              "glean-${RELEASE_TAG}.zip" \
               main.js \
               manifest.json \
               styles.css \
               --clobber
           else
             gh release create "$RELEASE_TAG" \
-              "glean-${RELEASE_TAG}.zip" \
               main.js \
               manifest.json \
               styles.css \

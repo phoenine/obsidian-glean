@@ -30,7 +30,7 @@ export class DeleteExcerptModal extends Modal {
   private cancelBtn: HTMLButtonElement | null = null;
 
   constructor(
-    private plugin: ZhaiZhaiPlugin,
+    plugin: ZhaiZhaiPlugin,
     private options: DeleteExcerptModalOptions
   ) {
     super(plugin.app);
