@@ -638,8 +638,10 @@ export class ImportWorkspace {
     });
 
     const actions = dropzone.createDiv({ cls: "zz-imp-dropzone-actions" });
-    const fileInput = actions.createEl("input", { attr: { type: "file", accept: ".txt,text/plain" } });
-    fileInput.style.display = "none";
+    const fileInput = actions.createEl("input", {
+      cls: "zz-imp-hidden-input",
+      attr: { type: "file", accept: ".txt,text/plain" }
+    });
     this.button(actions, t("import.view.kindle2.choose"), {
       icon: "file-text",
       cls: "zz-btn-sm zz-btn-primary",
@@ -1368,14 +1370,14 @@ export class ImportWorkspace {
       });
       const actions = dropzone.createDiv({ cls: "zz-imp-dropzone-actions" });
       const dirInput = actions.createEl("input", {
+        cls: "zz-imp-hidden-input",
         attr: { type: "file", multiple: "true" }
       });
-      (dirInput as HTMLInputElement & { webkitdirectory?: boolean }).webkitdirectory = true;
-      dirInput.style.display = "none";
+      dirInput.webkitdirectory = true;
       const fileInput = actions.createEl("input", {
+        cls: "zz-imp-hidden-input",
         attr: { type: "file", accept: ".json,application/json", multiple: "true" }
       });
-      fileInput.style.display = "none";
 
       this.button(actions, t("import.view.tv.chooseFolder"), {
         icon: "folder-open",
@@ -3435,8 +3437,7 @@ export class ImportWorkspace {
       }
     ];
     for (const kpi of kpis) {
-      const card = kpiStrip.createDiv({ cls: `zz-imp-kpi${kpi.danger ? " is-danger" : ""}` });
-      card.style.cursor = "default";
+      const card = kpiStrip.createDiv({ cls: `zz-imp-kpi zz-imp-kpi-readonly${kpi.danger ? " is-danger" : ""}` });
       card.createSpan({ cls: "zz-imp-kpi-label", text: kpi.label });
       card.createSpan({ cls: `zz-imp-kpi-val${kpi.tone ? ` ${kpi.tone}` : ""}`, text: kpi.value });
       card.createSpan({ cls: "zz-imp-kpi-sub", text: kpi.sub });
@@ -3845,7 +3846,7 @@ export class ImportWorkspace {
       tr.createEl("td", { cls: "zz-imp-run-time", text: run.at });
       const fileCell = tr.createEl("td");
       const pill = this.tagPill(fileCell, importSourceLabel(run.source), sourcePillTone(run.source));
-      pill.style.marginRight = "6px";
+      pill.addClass("zz-imp-run-source-pill");
       fileCell.createSpan({ text: localizeImportStoredText(run.fileLabel) });
       const stat = tr.createEl("td", { cls: "zz-imp-run-stats" });
       stat.appendText(t("import.view.ledger.runAddedPrefix"));
@@ -3860,11 +3861,10 @@ export class ImportWorkspace {
         invalid: run.skippedInvalid
       }));
       if (run.failedCount > 0) {
-        const failSpan = stat.createEl("span", {
+        stat.createSpan({
           cls: "zz-imp-danger-text",
           text: t("import.view.ledger.runFailed", { count: run.failedCount })
         });
-        failSpan.style.color = "var(--zz-danger)";
       }
     }
   }

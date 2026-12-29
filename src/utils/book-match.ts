@@ -309,7 +309,7 @@ export function toCandidate(book: MatchBook): ImportBookGroup["candidates"][numb
 export function forbiddenNewBookNameReason(name: string): string | null {
   const trimmed = name.trim();
   if (!trimmed) return t("import.match.name.empty");
-  if (/^[(（\[]?(?:unknown|未知|未识别书名|未匹配书目|元数据缺失)/i.test(trimmed)) {
+  if (/^[(（[]?(?:unknown|未知|未识别书名|未匹配书目|元数据缺失)/i.test(trimmed)) {
     return t("import.match.name.placeholder");
   }
   const key = normalizeTitleBase(trimmed);

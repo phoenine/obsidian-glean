@@ -1,5 +1,6 @@
 import { App, Modal, setIcon } from "obsidian";
 import { t } from "../i18n";
+import { scheduleTimeout } from "../utils/timers";
 
 export interface AiEnableConfirmModalOptions {
   /** 将要启用的服务商白话名称（如「OpenAI 兼容」「Ollama（本地）」）。 */
@@ -86,10 +87,7 @@ export class AiEnableConfirmModal extends Modal {
     this.confirmHandler = () => {
       if (this.settled) return;
       this.settled = true;
-      const result = this.options.onConfirm();
-      if (result && typeof (result as Promise<void>).catch === "function") {
-        (result as Promise<void>).catch(() => undefined);
-      }
+      void Promise.resolve(this.options.onConfirm()).catch(() => undefined);
       this.close();
     };
     cancel.addEventListener("click", this.cancelHandler);
@@ -98,7 +96,7 @@ export class AiEnableConfirmModal extends Modal {
 
     this.cancelBtn = cancel;
     this.confirmBtn = confirm;
-    setTimeout(() => {
+    scheduleTimeout(() => {
       if (this.cancelBtn?.isConnected) this.cancelBtn.focus();
     }, 0);
   }

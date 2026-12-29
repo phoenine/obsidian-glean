@@ -13,11 +13,12 @@ import { ZhaiZhaiView } from "./ui/center-view";
 import { classifyZhaiZhaiLeaves, isMainAreaLeaf, type ExcerptReturnTo } from "./utils/view-logic";
 import { MoodThemeStyleController, createMoodThemeStyleHost } from "./utils/mood-theme";
 import { getCurrentLocale, setLanguageFromSettings, t, type TranslationKey } from "./i18n";
+import { scheduleTimeout } from "./utils/timers";
 
 interface LocalizedCommandDefinition {
   id: string;
   nameKey: TranslationKey;
-  callback: () => void;
+  callback: () => void | Promise<void>;
 }
 
 export default class ZhaiZhaiPlugin extends Plugin {
@@ -271,8 +272,8 @@ export default class ZhaiZhaiPlugin extends Plugin {
       if (attempts >= 4) return;
       if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
         window.requestAnimationFrame(attempt);
-      } else if (typeof setTimeout === "function") {
-        setTimeout(attempt, 0);
+      } else {
+        scheduleTimeout(attempt, 0);
       }
     };
     attempt();

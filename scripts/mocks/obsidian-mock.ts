@@ -5,6 +5,20 @@
 import { isMap, isScalar, parseDocument } from "yaml";
 import { MockDocument, MockElement } from "./dom-mock.ts";
 
+const globalWithWindow = globalThis as unknown as { window?: unknown };
+if (!globalWithWindow.window) {
+  globalWithWindow.window = {
+    setTimeout: (handler: (...args: unknown[]) => void, timeout?: number, ...args: unknown[]) =>
+      globalThis.setTimeout(handler, timeout, ...args),
+    clearTimeout: (id: unknown) => globalThis.clearTimeout(id as ReturnType<typeof globalThis.setTimeout>),
+    requestAnimationFrame: (handler: (time: number) => void) => {
+      handler(0);
+      return 0;
+    },
+    cancelAnimationFrame: () => undefined
+  };
+}
+
 export class Notice {
   message: string;
   static messages: string[] = [];

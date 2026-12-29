@@ -36,7 +36,7 @@ export function cloneImportState(state: ImportState): ImportState {
   return JSON.parse(JSON.stringify(state)) as ImportState;
 }
 
-export function ignoredReasonLabel(reason: ImportIgnoredReason | string): string {
+export function ignoredReasonLabel(reason: string): string {
   if (reason === "glean-delete") return t("import.ledger.reason.gleanDelete");
   if (reason === "vault-delete") return t("import.ledger.reason.vaultDelete");
   if (reason === "manual-skip") return t("import.ledger.reason.manualSkip");

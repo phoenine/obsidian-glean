@@ -4872,6 +4872,11 @@
   width: 8px;
 }
 
+.zz-mood-dot.zz-mood-dot-sm {
+  height: 7px;
+  width: 7px;
+}
+
 .zz-mood-card-name {
   color: var(--mc-text, var(--zz-text));
   font-size: 15px;
@@ -6267,6 +6272,10 @@
   transition: width 220ms ease;
 }
 
+.zz-hbar-fill.is-unset {
+  background: var(--st-未设-bar);
+}
+
 .zz-hbar-val {
   color: var(--zz-muted);
   font-size: 11.5px;
@@ -7643,6 +7652,10 @@
   margin-top: 2px;
 }
 
+.zz-imp-hidden-input {
+  display: none;
+}
+
 .zz-imp-check-heading {
   font-size: 12.5px;
   font-weight: 700;
@@ -7761,6 +7774,10 @@
 .zz-workspace .zz-imp-kpi:hover {
   border-color: var(--zz-accent);
   background: var(--zz-surface-card);
+}
+
+.zz-workspace .zz-imp-kpi.zz-imp-kpi-readonly {
+  cursor: default;
 }
 
 .zz-imp-kpi.is-selected {
@@ -7974,6 +7991,10 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
+}
+
+.zz-imp-run-source-pill {
+  margin-right: 6px;
 }
 
 /* Step 4：执行进度与结果摘要 */

@@ -13,6 +13,7 @@ All notable changes to this project are documented in this file. The format is b
 ### Changed
 
 - Release workflow publishes only `main.js`, `manifest.json`, and `styles.css`, without an extra ZIP asset.
+- Automated review warning cleanup: popout-safe `window` timers, Obsidian `createSpan` / `createDiv` DOM helpers, `Error` promise rejections, `Vault.configDir` usage, simplified regex escapes, and removal of the `builtin-modules` dev dependency.
 
 ### Removed
 

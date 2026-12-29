@@ -2,6 +2,7 @@ import { requestUrl } from "obsidian";
 import type { AiModelConfig } from "../../types";
 import { formatAiBaseUrlForDisplay, validateAiBaseUrl } from "../../utils/ai-config";
 import { t } from "../../i18n";
+import { cancelTimeout, scheduleTimeout, type TimerHandle } from "../../utils/timers";
 
 const REQUEST_TIMEOUT_MS = 120000;
 export const CONNECTION_TEST_TIMEOUT_MS = 10000;
@@ -419,20 +420,20 @@ class AiTimeoutError extends Error {
 function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     let settled = false;
-    let timer: ReturnType<typeof setTimeout> | null = null;
+    let timer: TimerHandle | null = null;
     const settle = (run: () => void): void => {
       if (settled) return;
       settled = true;
       if (timer !== null) {
-        clearTimeout(timer);
+        cancelTimeout(timer);
         timer = null;
       }
       run();
     };
-    timer = setTimeout(() => settle(() => reject(new AiTimeoutError(message))), timeoutMs);
+    timer = scheduleTimeout(() => settle(() => reject(new AiTimeoutError(message))), timeoutMs);
     promise.then(
       (value) => settle(() => resolve(value)),
-      (error) => settle(() => reject(error))
+      (error) => settle(() => reject(error instanceof Error ? error : new Error(String(error))))
     );
   });
 }

@@ -43,7 +43,7 @@ export interface AppleAccessFs {
 export function createNodeAppleAccessFs(): AppleAccessFs {
   const getFs = () => loadNodeModule<typeof import("fs")>("fs").promises;
   return {
-    readdir: async (dir) => getFs().readdir(dir) as unknown as Promise<string[]>,
+    readdir: async (dir) => getFs().readdir(dir),
     access: async (target) => {
       try {
         await getFs().access(target);
@@ -100,7 +100,7 @@ function defaultRunOpen(args: string[]): Promise<void> {
       execFile(binary, args, { timeout: 5000 }, (error, _stdout, stderr) => {
         if (error) {
           const code = (error as NodeJS.ErrnoException).code;
-          if (code === "ENOENT") reject(error);
+          if (code === "ENOENT") reject(Object.assign(new Error(error.message), { code }));
           else reject(new Error(String(stderr || "").trim() || error.message));
           return;
         }

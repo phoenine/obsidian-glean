@@ -476,8 +476,9 @@ export function parseKindleClippings(
     if (target) {
       const primary = choosePrimary(target.primary, highlight);
       const ranges = [...target.ranges];
-      if (highlight.range && !ranges.some((r) => r.start === highlight.range!.start && r.end === highlight.range!.end)) {
-        ranges.push(highlight.range);
+      const range = highlight.range;
+      if (range && !ranges.some((r) => r.start === range.start && r.end === range.end)) {
+        ranges.push(range);
       }
       target.primary = primary;
       target.ranges = ranges;
@@ -711,7 +712,7 @@ function choosePrimary(current: ParsedHighlightEntry, incoming: ParsedHighlightE
 
 function parseKindleHeader(headerLine: string): { title: string; author: string } {
   const header = cleanRawText(headerLine);
-  const match = /^(.*?)[\(（]([^()（）]+)[\)）]\s*$/.exec(header);
+  const match = /^(.*?)[(（]([^()（）]+)[)）]\s*$/.exec(header);
   if (match) {
     return { title: match[1].trim(), author: match[2].trim() };
   }

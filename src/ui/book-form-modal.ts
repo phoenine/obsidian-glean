@@ -8,15 +8,15 @@ import { statusOptions } from "../i18n/labels";
 
 /** 新建 / 编辑书籍的表单。 */
 export class BookFormModal extends Modal {
-  private nameEl: HTMLInputElement = document.createElement("input");
-  private authorEl: HTMLInputElement = document.createElement("input");
-  private descEl: HTMLTextAreaElement = document.createElement("textarea");
-  private scoreEl: HTMLInputElement = document.createElement("input");
-  private categoryEl: HTMLInputElement = document.createElement("input");
-  private sourceEl: HTMLInputElement = document.createElement("input");
-  private statusEl: HTMLSelectElement = document.createElement("select");
-  private startEl: HTMLInputElement = document.createElement("input");
-  private coverEl: HTMLInputElement = document.createElement("input");
+  private nameEl: HTMLInputElement;
+  private authorEl: HTMLInputElement;
+  private descEl: HTMLTextAreaElement;
+  private scoreEl: HTMLInputElement;
+  private categoryEl: HTMLInputElement;
+  private sourceEl: HTMLInputElement;
+  private statusEl: HTMLSelectElement;
+  private startEl: HTMLInputElement;
+  private coverEl: HTMLInputElement;
   private saving = false;
   private saveButton: HTMLButtonElement | null = null;
 

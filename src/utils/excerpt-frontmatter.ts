@@ -245,7 +245,7 @@ function expectedSnapshotAfterUpdates(
     expected.page = normalized.page === undefined || normalized.page === null ? "" : String(normalized.page);
   }
   if (hasOwn(normalized, "tags")) {
-    expected.tags = Array.isArray(normalized.tags) ? (normalized.tags as unknown[]).map((item) => String(item)) : [];
+    expected.tags = Array.isArray(normalized.tags) ? normalized.tags.map((item) => String(item)) : [];
   }
   if (hasOwn(normalized, "mood")) expected.mood = String(normalized.mood ?? "");
   return expected;

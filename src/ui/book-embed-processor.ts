@@ -39,6 +39,7 @@ import type { MoodPalettePair } from "../utils/mood-colors";
 import { renderInsightCompact } from "../utils/insight-markdown";
 import { excerptPlaceLabel } from "../utils/view-logic";
 import { getCurrentLocale, t } from "../i18n";
+import { cancelTimeout, scheduleTimeout, type TimerHandle } from "../utils/timers";
 
 /** 卡片块渲染需要的最小插件宿主（真实 ZhaiZhaiPlugin 与测试替身均满足）。 */
 export interface BookEmbedPluginHost {
@@ -52,18 +53,18 @@ export interface BookEmbedPluginHost {
     listExcerptsForBook(bookKey: string): Excerpt[];
   };
   settings: ZhaiZhaiSettings;
-  registerMarkdownCodeBlockProcessor?(
+  registerMarkdownCodeBlockProcessor?: (
     language: string,
     handler: (source: string, el: HTMLElement, ctx: MarkdownPostProcessorContext) => Promise<unknown> | void,
     sortOrder?: number
-  ): unknown;
-  registerBookEmbedRefresh?(listener: () => void): () => void;
-  showExcerptInWorkspace?(
+  ) => unknown;
+  registerBookEmbedRefresh?: (listener: () => void) => () => void;
+  showExcerptInWorkspace?: (
     path: string,
     options?: { returnTo?: "book-detail" | "excerpts" | "explore"; bookKey?: string }
-  ): Promise<void>;
-  showBookInWorkspace?(target: { key?: string; path?: string }): Promise<void>;
-  openNewExcerptForBook?(book: Book): void;
+  ) => Promise<void>;
+  showBookInWorkspace?: (target: { key?: string; path?: string }) => Promise<void>;
+  openNewExcerptForBook?: (book: Book) => void;
 }
 
 /** 注册 ```zhaizhai-book 代码块处理器；每个块由 ctx.addChild 托管的 RenderChild 负责。 */
@@ -89,8 +90,8 @@ export class BookEmbedRenderChild extends MarkdownRenderChild {
   private forceShuffleRequested = false;
   private shuffleSpinVisible = false;
 
-  private renderTimer: ReturnType<typeof setTimeout> | null = null;
-  private spinTimer: ReturnType<typeof setTimeout> | null = null;
+  private renderTimer: TimerHandle | null = null;
+  private spinTimer: TimerHandle | null = null;
   private settingsUnsubscribe: (() => void) | null = null;
 
   private started = false;
@@ -133,11 +134,11 @@ export class BookEmbedRenderChild extends MarkdownRenderChild {
     this.unloaded = true;
     this.waitingForCache = false;
     if (this.renderTimer !== null) {
-      clearTimeout(this.renderTimer);
+      cancelTimeout(this.renderTimer);
       this.renderTimer = null;
     }
     if (this.spinTimer !== null) {
-      clearTimeout(this.spinTimer);
+      cancelTimeout(this.spinTimer);
       this.spinTimer = null;
     }
     if (this.settingsUnsubscribe) {
@@ -216,8 +217,8 @@ export class BookEmbedRenderChild extends MarkdownRenderChild {
 
   private scheduleRender(delay = BOOK_EMBED_DEBOUNCE_MS): void {
     if (this.unloaded) return;
-    if (this.renderTimer !== null) clearTimeout(this.renderTimer);
-    this.renderTimer = setTimeout(() => {
+    if (this.renderTimer !== null) cancelTimeout(this.renderTimer);
+    this.renderTimer = scheduleTimeout(() => {
       this.renderTimer = null;
       if (!this.unloaded) this.renderNow();
     }, delay);
@@ -263,7 +264,7 @@ export class BookEmbedRenderChild extends MarkdownRenderChild {
     const container = this.containerEl;
     if (!container) return;
     if (this.renderTimer !== null) {
-      clearTimeout(this.renderTimer);
+      cancelTimeout(this.renderTimer);
       this.renderTimer = null;
     }
     this.renderCount += 1;
@@ -282,8 +283,8 @@ export class BookEmbedRenderChild extends MarkdownRenderChild {
     const cache = sourceFile && app?.metadataCache && typeof app.metadataCache.getFileCache === "function"
       ? app.metadataCache.getFileCache(sourceFile)
       : null;
-    const cacheFrontmatter = (cache?.frontmatter ?? null) as Record<string, unknown> | null;
-    const ctxFrontmatter = (this.ctx.frontmatter ?? null) as Record<string, unknown> | null;
+    const cacheFrontmatter: Record<string, unknown> | null = cache?.frontmatter ?? null;
+    const ctxFrontmatter: Record<string, unknown> | null = this.ctx.frontmatter ?? null;
     // metadataCache 的 frontmatter.book_key 优先；缓存缺失/尚未就绪时回退 ctx.frontmatter.book_key。
     const cachedFrontmatterKey = normalizeBookKey(cacheFrontmatter?.book_key);
     const frontmatterKey = cachedFrontmatterKey || normalizeBookKey(ctxFrontmatter?.book_key);
@@ -557,8 +558,8 @@ export class BookEmbedRenderChild extends MarkdownRenderChild {
     this.forceShuffleRequested = true;
     this.shuffleSpinVisible = true;
     this.renderNow();
-    if (this.spinTimer !== null) clearTimeout(this.spinTimer);
-    this.spinTimer = setTimeout(() => {
+    if (this.spinTimer !== null) cancelTimeout(this.spinTimer);
+    this.spinTimer = scheduleTimeout(() => {
       this.spinTimer = null;
       this.shuffleSpinVisible = false;
       if (this.unloaded) return;
@@ -568,16 +569,12 @@ export class BookEmbedRenderChild extends MarkdownRenderChild {
   }
 
   private openExcerptDetail(excerpt: Excerpt, bookKey: string): void {
-    const handler = this.plugin.showExcerptInWorkspace;
-    if (typeof handler === "function") {
+    if (typeof this.plugin.showExcerptInWorkspace === "function") {
       try {
-        const result = handler.call(this.plugin, excerpt.path, {
+        void Promise.resolve(this.plugin.showExcerptInWorkspace(excerpt.path, {
           returnTo: "book-detail",
           bookKey: bookKey || undefined
-        });
-        if (result && typeof (result as Promise<void>).catch === "function") {
-          (result as Promise<void>).catch(() => undefined);
-        }
+        })).catch(() => undefined);
       } catch {
         // 打开工作台失败时不阻断卡片交互。
       }
@@ -593,48 +590,37 @@ export class BookEmbedRenderChild extends MarkdownRenderChild {
     if (!linkPath) return;
     try {
       const sourcePath = String(this.ctx.sourcePath ?? "");
-      const result = workspace.openLinkText(linkPath, sourcePath, newLeaf) as unknown;
-      if (result && typeof (result as Promise<void>).catch === "function") {
-        (result as Promise<void>).catch(() => undefined);
-      }
+      void Promise.resolve(workspace.openLinkText(linkPath, sourcePath, newLeaf)).catch(() => undefined);
     } catch {
       // 忽略打开原笔记异常。
     }
   }
 
   private openBook(resolution: BookEmbedSourceResolution): void {
-    const handler = this.plugin.showBookInWorkspace;
-    if (typeof handler !== "function") return;
+    if (typeof this.plugin.showBookInWorkspace !== "function") return;
     const target = resolution.book
       ? { key: resolution.book.bookKey || resolution.bookKey || undefined, path: resolution.book.path }
       : { key: resolution.bookKey || undefined };
     try {
-      const result = handler.call(this.plugin, target);
-      if (result && typeof (result as Promise<void>).catch === "function") {
-        (result as Promise<void>).catch(() => undefined);
-      }
+      void Promise.resolve(this.plugin.showBookInWorkspace(target)).catch(() => undefined);
     } catch {
       // 忽略打开书籍异常。
     }
   }
 
   private openNewExcerpt(book: Book): void {
-    const handler = this.plugin.openNewExcerptForBook;
-    if (typeof handler === "function") {
+    if (typeof this.plugin.openNewExcerptForBook === "function") {
       try {
-        handler.call(this.plugin, book);
+        this.plugin.openNewExcerptForBook(book);
       } catch {
         // 忽略打开表单异常。
       }
       return;
     }
-    const showBook = this.plugin.showBookInWorkspace;
-    if (typeof showBook === "function") {
+    if (typeof this.plugin.showBookInWorkspace === "function") {
       try {
-        const result = showBook.call(this.plugin, { key: book.bookKey || undefined, path: book.path });
-        if (result && typeof (result as Promise<void>).catch === "function") {
-          (result as Promise<void>).catch(() => undefined);
-        }
+        void Promise.resolve(this.plugin.showBookInWorkspace({ key: book.bookKey || undefined, path: book.path }))
+          .catch(() => undefined);
       } catch {
         // 忽略回退跳转异常。
       }

@@ -14,7 +14,7 @@ export function pairRow(parent: HTMLElement): HTMLElement {
 
 export function inlineInput(parent: HTMLElement, label: string, placeholder: string): HTMLInputElement {
   const wrap = parent.createDiv({ cls: "zz-form-inline" });
-  wrap.createEl("span", { text: label, cls: "zz-form-inline-label" });
+  wrap.createSpan({ text: label, cls: "zz-form-inline-label" });
   const input = wrap.createEl("input");
   input.placeholder = placeholder;
   return input;
@@ -22,6 +22,6 @@ export function inlineInput(parent: HTMLElement, label: string, placeholder: str
 
 export function inlineSelect(parent: HTMLElement, label: string): HTMLSelectElement {
   const wrap = parent.createDiv({ cls: "zz-form-inline" });
-  wrap.createEl("span", { text: label, cls: "zz-form-inline-label" });
+  wrap.createSpan({ text: label, cls: "zz-form-inline-label" });
   return wrap.createEl("select");
 }

@@ -56,7 +56,7 @@ export function createNodeTauriViewAccessFs(): TauriViewAccessFs {
       }
     },
     async readdir(dirPath: string): Promise<string[]> {
-      return getFs().readdir(dirPath) as unknown as Promise<string[]>;
+      return getFs().readdir(dirPath);
     },
     async readTextFile(filePath: string): Promise<string> {
       return getFs().readFile(filePath, "utf8");

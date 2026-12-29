@@ -30,7 +30,7 @@ import { extractReadingYear } from "./view-logic";
 export type StatsWeeklyRange = "1m" | "3m" | "year";
 
 /** 热力图范围：近 12 月（rolling12m）或具体年份（如 "2026"）。 */
-export type StatsHeatmapRange = "rolling12m" | string;
+export type StatsHeatmapRange = string;
 
 export const DEFAULT_STATS_WEEKLY_RANGE: StatsWeeklyRange = "1m";
 export const DEFAULT_STATS_HEATMAP_RANGE: StatsHeatmapRange = "rolling12m";

@@ -314,11 +314,16 @@ export class ZhaiZhaiView extends ItemView {
   /** 异步读取实时快照打开编辑器的请求序号，用于丢弃过期打开请求。 */
   private editOpenSeq = 0;
   /** AI 教练建议状态（关联到具体摘抄路径）。 */
-  private ai = {
-    excerptPath: null as string | null,
+  private ai: {
+    excerptPath: string | null;
+    analogyBusy: boolean;
+    analogies: string[] | null;
+    analogyError: string | null;
+  } = {
+    excerptPath: null,
     analogyBusy: false,
-    analogies: null as string[] | null,
-    analogyError: null as string | null
+    analogies: null,
+    analogyError: null
   };
   /** AI 教练点评按目标路径记录进行中请求与最近错误，支持切换摘抄后仍写回原目标。 */
   private reviewInFlight = new Map<string, number>();
@@ -1646,9 +1651,7 @@ export class ZhaiZhaiView extends ItemView {
           }
         });
         applyMoodPalettePair(chip, item.palette);
-        const dot = chip.createSpan({ cls: "zz-mood-dot" });
-        dot.style.width = "7px";
-        dot.style.height = "7px";
+        chip.createSpan({ cls: "zz-mood-dot zz-mood-dot-sm" });
         chip.createSpan({ text: item.mood });
         chip.createSpan({ cls: "zz-rail-chip-count", text: String(item.count) });
         chip.addEventListener("click", () => {
@@ -4396,9 +4399,8 @@ export class ZhaiZhaiView extends ItemView {
         const label = row.createSpan({ cls: `zz-hbar-label${item.isUnset ? " is-muted" : ""}` });
         label.createSpan({ cls: "zz-hbar-label-text", text: item.label });
         const track = row.createSpan({ cls: "zz-hbar-track" });
-        const fill = track.createSpan({ cls: "zz-hbar-fill" });
+        const fill = track.createSpan({ cls: `zz-hbar-fill${item.isUnset ? " is-unset" : ""}` });
         fill.style.width = `${pct}%`;
-        if (item.isUnset) fill.style.background = "var(--st-未设-bar)";
         const val = row.createSpan({ cls: "zz-hbar-val" });
         val.createEl("strong", { text: String(item.count) });
         val.createSpan({
@@ -4442,7 +4444,7 @@ export class ZhaiZhaiView extends ItemView {
         const track = row.createSpan({ cls: "zz-hbar-track" });
         const fill = track.createSpan({ cls: "zz-hbar-fill" });
         fill.style.width = `${pct}%`;
-        if (item.isUnset) fill.style.background = "var(--st-未设-bar)";
+        if (item.isUnset) fill.classList.add("is-unset");
         const val = row.createSpan({ cls: "zz-hbar-val" });
         val.createEl("strong", { text: String(item.count) });
         val.createSpan({
@@ -4803,10 +4805,7 @@ export class ZhaiZhaiView extends ItemView {
 
   private ensureTooltipEl(): HTMLElement {
     if (this.tooltipEl && this.tooltipEl.isConnected) return this.tooltipEl;
-    const el = document.createElement("div");
-    el.className = "zz-tooltip";
-    el.setAttribute("role", "tooltip");
-    document.body.appendChild(el);
+    const el = document.body.createDiv({ cls: "zz-tooltip", attr: { role: "tooltip" } });
     this.tooltipEl = el;
     return el;
   }

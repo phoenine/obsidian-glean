@@ -295,7 +295,7 @@ export function createMoodThemeStyleHost(doc: Document): MoodThemeStyleHost {
       return single ? ([single] as unknown as MoodThemeStyleElement[]) : [];
     },
     createStyle(): MoodThemeStyleElement {
-      return doc.createElement("style") as unknown as MoodThemeStyleElement;
+      return doc.head.createEl("style");
     },
     appendStyle(element: MoodThemeStyleElement): void {
       const target = doc.head ?? doc.body ?? doc.documentElement;

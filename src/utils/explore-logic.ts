@@ -128,8 +128,9 @@ export function aggregateMoods(
       unsetList.push(excerpt);
       continue;
     }
-    if (!byMood.has(mood)) byMood.set(mood, []);
-    byMood.get(mood)!.push(excerpt);
+    const bucket = byMood.get(mood);
+    if (bucket) bucket.push(excerpt);
+    else byMood.set(mood, [excerpt]);
   }
   const total = excerpts.length;
   const items = moods.map((mood) => {

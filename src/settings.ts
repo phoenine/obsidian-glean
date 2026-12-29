@@ -9,6 +9,7 @@ import { normalizeBookCardsMode } from "./utils/book-embed-logic";
 import { normalizeFolderSetting, validateFolderPath } from "./utils/folder-path";
 import { setLanguageFromSettings, t, type TranslationKey } from "./i18n";
 import { statusOptions } from "./i18n/labels";
+import { cancelTimeout, scheduleTimeout, type TimerHandle } from "./utils/timers";
 import {
   DEFAULT_MOOD_COLORS,
   DEFAULT_MOOD_NAMES,
@@ -246,7 +247,7 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
   private activePopoverAnchorEl: HTMLElement | null = null;
   private popoverRefs: ColorPopoverRefs | null = null;
   private attachedListeners: AttachedListener[] = [];
-  private hintTimer: ReturnType<typeof setTimeout> | null = null;
+  private hintTimer: TimerHandle | null = null;
 
   private readonly handleDocumentClick = (event: Event): void => {
     if (!this.activePopoverRowId) return;
@@ -297,11 +298,9 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
   /** 打开设置页后聚焦并选中指定目录输入框（供欢迎卡「更改目录」直达）。 */
   focusFolderInput(field: FolderFocusField): boolean {
     const selector = field === "booksFolder" ? ".zz-books-folder-input" : ".zz-excerpts-folder-input";
-    const container = this.containerEl as unknown as {
-      querySelector?: (query: string) => HTMLElement | null;
-    };
+    const container = this.containerEl;
     if (!container || typeof container.querySelector !== "function") return false;
-    const input = container.querySelector(selector) as HTMLInputElement | null;
+    const input = container.querySelector<HTMLInputElement>(selector);
     if (!input) return false;
     if (typeof input.scrollIntoView === "function") {
       input.scrollIntoView({ block: "center", behavior: "smooth" });
@@ -314,7 +313,7 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
   private cleanupSettingsUi(): void {
     this.detachGlobalListeners();
     if (this.hintTimer !== null) {
-      clearTimeout(this.hintTimer);
+      cancelTimeout(this.hintTimer);
       this.hintTimer = null;
     }
     if (this.popoverRefs?.rootEl) {
@@ -794,7 +793,7 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
     const container = this.moodEditorEl;
     if (!container) return;
     if (this.hintTimer !== null) {
-      clearTimeout(this.hintTimer);
+      cancelTimeout(this.hintTimer);
       this.hintTimer = null;
     }
     container.empty();
@@ -1093,7 +1092,7 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
 
   private applyMoodValidation(validation: ReturnType<typeof validateMoodRows>): void {
     if (!validation.ok && this.hintTimer !== null) {
-      clearTimeout(this.hintTimer);
+      cancelTimeout(this.hintTimer);
       this.hintTimer = null;
     }
     if (this.moodGeneralErrorEl) {
@@ -1121,14 +1120,14 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
 
   private showTransientHint(text: string, type: "success" | "error"): void {
     if (this.hintTimer !== null) {
-      clearTimeout(this.hintTimer);
+      cancelTimeout(this.hintTimer);
       this.hintTimer = null;
     }
     if (!this.moodStatusHintEl) return;
     this.moodStatusHintEl.textContent = text;
     this.moodStatusHintEl.className = `zz-mood-status-hint is-${type}`;
     if (type !== "error") {
-      this.hintTimer = setTimeout(() => {
+      this.hintTimer = scheduleTimeout(() => {
         this.hintTimer = null;
         this.refreshStatusHint(this.validateMoodEditorRows());
       }, 2200);
@@ -1167,7 +1166,7 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
   private async resetMoodRows(): Promise<void> {
     if (this.activePopoverRowId) this.closeColorPopover(false);
     if (this.hintTimer !== null) {
-      clearTimeout(this.hintTimer);
+      cancelTimeout(this.hintTimer);
       this.hintTimer = null;
     }
     this.moodRows = defaultMoodOptions().map((option) => {

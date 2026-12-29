@@ -120,6 +120,7 @@ import {
 } from "../utils/book-key";
 import { t } from "../i18n";
 import { IMPORT_STORAGE_TEXT } from "../utils/import-storage-text";
+import { scheduleTimeout } from "../utils/timers";
 
 export interface ImportServiceOptions {
   pluginDir?: string;
@@ -170,7 +171,9 @@ function errorMessage(error: unknown): string {
 }
 
 function delayTick(): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, 0));
+  return new Promise((resolve) => {
+    scheduleTimeout(() => resolve(), 0);
+  });
 }
 
 
@@ -219,7 +222,7 @@ export class ImportService {
     if (options.store) {
       this.store = options.store;
     } else {
-      const configDir = normalizePath(this.app.vault.configDir || ".obsidian");
+      const configDir = normalizePath(this.app.vault.configDir);
       const pluginId = options.pluginId ?? "zhaizhai";
       const pluginDir = options.pluginDir ?? normalizePath(`${configDir}/plugins/${pluginId}`);
       const adapter = this.app.vault.adapter as unknown as ImportStateStorageAdapter;
@@ -949,15 +952,22 @@ export class ImportService {
       const { full, match } = this.listMatchBooks();
       const draft = cloneImportState(this.state);
       const failedMerges = failed.filter((entry) => entry.merge);
-      const failedCreates = failed.filter((entry) => !entry.merge);
-      const mergeEntries: ClassifiedImportItem[] = failedMerges.map((entry) => ({
-        item: entry.item,
-        group: entry.group,
-        bucket: "merge",
-        label: t("import.service.label.retryMerge"),
-        overlap: entry.merge!.overlap,
-        mergeDecision: entry.merge!.decision
-      }));
+      const failedCreates: ImportFailedItem[] = [];
+      const mergeEntries: ClassifiedImportItem[] = [];
+      for (const entry of failed) {
+        if (entry.merge) {
+          mergeEntries.push({
+            item: entry.item,
+            group: entry.group,
+            bucket: "merge",
+            label: t("import.service.label.retryMerge"),
+            overlap: entry.merge.overlap,
+            mergeDecision: entry.merge.decision
+          });
+        } else {
+          failedCreates.push(entry);
+        }
+      }
       const queue = failedCreates.map((entry) => entry.item);
       const groups = uniqueGroups(failed.map((entry) => entry.group));
       await this.backfillKeylessExistingGroups(groups, full);

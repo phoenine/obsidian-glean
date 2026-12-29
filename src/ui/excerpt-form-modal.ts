@@ -23,13 +23,13 @@ export interface ExcerptFormModalPreset {
 
 /** 新建摘抄的表单：摘抄 + 元数据（思考卡片留待摘抄详情里再填）。 */
 export class ExcerptFormModal extends Modal {
-  private bookSelect: HTMLSelectElement = document.createElement("select");
-  private quoteEl: HTMLTextAreaElement = document.createElement("textarea");
-  private chapterEl: HTMLInputElement = document.createElement("input");
-  private pageEl: HTMLInputElement = document.createElement("input");
-  private insightEl: HTMLTextAreaElement = document.createElement("textarea");
-  private tagsEl: HTMLInputElement = document.createElement("input");
-  private moodEl: HTMLSelectElement = document.createElement("select");
+  private bookSelect: HTMLSelectElement;
+  private quoteEl: HTMLTextAreaElement;
+  private chapterEl: HTMLInputElement;
+  private pageEl: HTMLInputElement;
+  private insightEl: HTMLTextAreaElement;
+  private tagsEl: HTMLInputElement;
+  private moodEl: HTMLSelectElement;
   private booksByOption = new Map<string, Book>();
   private saving = false;
   private saveButton: HTMLButtonElement | null = null;

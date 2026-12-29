@@ -1,7 +1,7 @@
 import esbuild from "esbuild";
 import process from "process";
 import { readFileSync } from "node:fs";
-import builtins from "builtin-modules";
+import { builtinModules } from "node:module";
 
 const yamlLicense = readFileSync(new URL("./node_modules/yaml/LICENSE", import.meta.url), "utf8").trim();
 const banner = `/*
@@ -35,7 +35,7 @@ const context = await esbuild.context({
     "@lezer/common",
     "@lezer/highlight",
     "@lezer/lr",
-    ...builtins
+    ...builtinModules
   ],
   format: "cjs",
   target: "es2018",

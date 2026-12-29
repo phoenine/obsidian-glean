@@ -188,12 +188,12 @@ export function titleVariants(title: unknown): string[] {
   const queue = [...rawCandidates];
   for (let i = 0; i < queue.length; i += 1) {
     let current = queue[i];
-    let stripped = current.replace(/\s*[（(\[【][^（）()\[\]【】]*[）)\]】]\s*$/u, "").trim();
+    let stripped = current.replace(/\s*[（([【][^（）()[\]【】]*[)）\]】]\s*$/u, "").trim();
     while (stripped && stripped !== current) {
       addRaw(stripped);
       queue.push(stripped);
       current = stripped;
-      stripped = current.replace(/\s*[（(\[【][^（）()\[\]【】]*[）)\]】]\s*$/u, "").trim();
+      stripped = current.replace(/\s*[（([【][^（）()[\]【】]*[)）\]】]\s*$/u, "").trim();
     }
   }
 
@@ -319,7 +319,7 @@ function parseVolumeNumber(value: string): number | null {
 function stripTrailingBracketGroups(text: string): string {
   let current = text.trim();
   for (;;) {
-    const match = /[（(\[【][^（）()\[\]【】]*[）)\]】]\s*$/u.exec(current);
+    const match = /[（([【][^（）()[\]【】]*[)）\]】]\s*$/u.exec(current);
     if (!match) return current;
     current = current.slice(0, match.index).trim();
   }
@@ -389,7 +389,7 @@ function analyzeTitleVolumes(title: unknown): { keys: string[]; ambiguous: boole
     record(match[2], match[1]);
   }
   // 括号内完整疑似卷号/方向/范围片段（含无「第」的 1百卷、第101卷、第一亿卷、101、一百一、卷上、上中下、1-2 等）
-  for (const match of raw.matchAll(/[（(\[【]\s*([^（）()\[\]【】]+?)\s*[）)\]】]/gu)) {
+  for (const match of raw.matchAll(/[（([【]\s*([^（）()[\]【】]+?)\s*[)）\]】]/gu)) {
     const content = match[1].trim();
     if (!content) continue;
     const structured = analyzeStructuredVolumeContent(content);
@@ -478,7 +478,7 @@ function trailingBracketContents(title: unknown): string[] {
   let current = stripBookBrackets(title).normalize("NFKC").trim();
   const contents: string[] = [];
   for (;;) {
-    const match = /[（(\[【]([^（）()\[\]【】]*)[）)\]】]\s*$/u.exec(current);
+    const match = /[（([【]([^（）()[\]【】]*)[)）\]】]\s*$/u.exec(current);
     if (!match) break;
     const content = normalizeBracketContent(match[1]);
     if (content) contents.unshift(content);
@@ -567,8 +567,8 @@ export function normalizeAuthorNameBaseline(raw: unknown): string {
   let text = cleanText(raw);
   if (!text) return "";
   if (UNKNOWN_AUTHOR_WORDS.test(text)) return "";
-  text = text.replace(/^[\s]*[\[(（【][^\]）)】]{1,8}[\])）】][\s]*/u, "");
-  text = text.replace(/^[\s]*[\[(（【][^\]）)】]{1,8}[\])）】][\s]*/u, "");
+  text = text.replace(/^[\s]*[(（【[][^\]）)】]{1,8}[\])）】][\s]*/u, "");
+  text = text.replace(/^[\s]*[(（【[][^\]）)】]{1,8}[\])）】][\s]*/u, "");
   text = text.replace(/[\s]+(?:编著|著|译|编)$/u, "");
   text = text.replace(/unknown/gi, "").replace(/未知作者?|匿名|佚名/gu, "");
   text = text.replace(/[·•．.'"`]/g, "").replace(/[\p{P}\p{S}\s]/gu, "").toLowerCase();
@@ -578,7 +578,7 @@ export function normalizeAuthorNameBaseline(raw: unknown): string {
 /** 去掉作者名中的括号内容（国籍、英文原名/译名、译者等）与明确角色标记（需分隔符，避免截断“张译”）。 */
 function stripAuthorDecorations(raw: unknown): string {
   return cleanText(raw)
-    .replace(/[\(（\[【][^\)）\]】]*[\)）\]】]/gu, " ")
+    .replace(/[(（[【][^)）\]】]*[)）\]】]/gu, " ")
     .replace(/\s+/g, " ")
     .replace(/[\s·,，、]+(?:编著|著|译|编)$/u, "")
     .trim();

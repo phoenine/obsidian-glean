@@ -1152,6 +1152,10 @@ class FakeMoodDocument {
   head = {
     appendChild: (element: FakeMoodStyleElement): void => {
       this.styles.push(element);
+    },
+    createEl: (tag: string): FakeMoodStyleElement => {
+      if (tag !== "style") throw new Error(`Unexpected tag: ${tag}`);
+      return new FakeMoodStyleElement(this);
     }
   };
 
