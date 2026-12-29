@@ -7315,12 +7315,6 @@ body .x-card.zz-mood-xcard-themed .x-tag {
   color: var(--zz-text);
 }
 
-.zz-imp-intro-head p {
-  margin: 0;
-  font-size: 12.5px;
-  color: var(--zz-muted);
-}
-
 .zz-imp-source-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

@@ -421,12 +421,13 @@ console.log("导入视图英文渲染：来源选择与读取校验步骤");
     `${root.querySelector(".zz-imp-page-title")?.textContent} | ${stepLabels.join(" | ")}`
   );
   check(
-    "en Step 1：来源卡标题 / 操作按钮 / 来源范围提示为英文",
+    "en Step 1：来源卡标题 / 操作按钮为英文，且已移除本地优先与版本范围长文案",
     sourceTitles.join("|") === "Kindle local file (My Clippings.txt)|Apple Books local highlights (macOS)|TauriView local library"
       && sourceActions.join("|") === "Choose Kindle import|Choose Apple Books import|Choose TauriView import"
-      && text.includes("Strictly local-first")
-      && text.includes("Current scope:")
-      && text.includes("WeRead and Readwise CSV are not supported yet."),
+      && !text.includes("Strictly local-first")
+      && !text.includes("Current scope:")
+      && !text.includes("WeRead and Readwise CSV are not supported yet.")
+      && root.querySelector(".zz-imp-intro-head p") === null,
     `${sourceTitles.join(" | ")} / ${sourceActions.join(" | ")}`
   );
   check(
