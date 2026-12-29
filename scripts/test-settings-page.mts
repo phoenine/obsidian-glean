@@ -449,7 +449,9 @@ console.log("目录 / 默认状态 / AI 教练与 API Key 显隐");
     "从「关闭」切换到启用先弹出隐私确认弹窗并写清数据发送/本地明文 Key/可切回关闭",
     Boolean(confirmModal)
       && modalText.includes("启用 AI 服务商？")
-      && modalText.includes("摘抄原文、思考卡内容等")
+      && modalText.includes("摘抄原文、思考卡内容")
+      && modalText.includes("作者、分类、书籍简介")
+      && modalText.includes("最多五条同书摘抄原文")
       && modalText.includes("API 地址")
       && modalText.includes("不使用 AI 时不会发送任何数据")
       && modalText.includes("data.json")

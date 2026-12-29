@@ -27,6 +27,7 @@ import {
   isExcerptNotesCacheFresh,
   isExcerptNotesReady,
   isMainAreaLeaf,
+  isThinkingCardEffectivelyBlank,
   isThinkingDraftDirty,
   collectExcerptAttachments,
   planExcerptDeletion,
@@ -604,6 +605,19 @@ check("负分钳制到 0 星", clampedLow.effective === 0 && clampedLow.raw === 
 check("4.0 分展示为整数 4", computeStarRatings(4.0).displayScore === "4");
 check("3.50 分去尾零展示 3.5", computeStarRatings(3.5).displayScore === "3.5");
 check("评分组件固定 5 颗星槽位", four.fills.length === 5 && fourEight.fills.length === 5);
+
+console.log("思考卡实质为空判定（空白卡兜底阈值 < 10 字）");
+check(
+  "空对象与全空白卡片视为实质为空",
+  isThinkingCardEffectivelyBlank(null)
+    && isThinkingCardEffectivelyBlank(undefined)
+    && isThinkingCardEffectivelyBlank({ topic: "", initial: "  ", kid: "", gap: "", analogy: "", final: "" })
+);
+check(
+  "六步去首尾空白合计 9 字视为实质为空，10 字视为非空",
+  isThinkingCardEffectivelyBlank({ topic: "12345", initial: "6789", kid: "", gap: "", analogy: "", final: "" })
+    && !isThinkingCardEffectivelyBlank({ topic: "12345", initial: "67890", kid: "", gap: "", analogy: "", final: "" })
+);
 
 console.log("");
 if (failures > 0) {

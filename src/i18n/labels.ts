@@ -40,6 +40,15 @@ const THINKING_FIELD_HINT_KEYS: Readonly<Record<keyof ThinkingCard, TranslationK
   final: "center.thinking.field.final.hint"
 });
 
+const THINKING_FIELD_ACTION_KEYS: Readonly<Record<keyof ThinkingCard, TranslationKey>> = Object.freeze({
+  topic: "center.thinking.field.topic.action",
+  initial: "center.thinking.field.initial.action",
+  kid: "center.thinking.field.kid.action",
+  gap: "center.thinking.field.gap.action",
+  analogy: "center.thinking.field.analogy.action",
+  final: "center.thinking.field.final.action"
+});
+
 /** 思考字段展示标签（按当前语言；不改变持久化格式）。 */
 export function thinkingFieldLabel(key: keyof ThinkingCard): string {
   return t(THINKING_FIELD_LABEL_KEYS[key]);
@@ -48,4 +57,9 @@ export function thinkingFieldLabel(key: keyof ThinkingCard): string {
 /** 思考字段输入提示（按当前语言；不改变持久化格式）。 */
 export function thinkingFieldHint(key: keyof ThinkingCard): string {
   return t(THINKING_FIELD_HINT_KEYS[key]);
+}
+
+/** 思考字段隐藏 AI 入口动作提示（按当前语言）。 */
+export function thinkingFieldActionLabel(key: keyof ThinkingCard): string {
+  return t(THINKING_FIELD_ACTION_KEYS[key]);
 }

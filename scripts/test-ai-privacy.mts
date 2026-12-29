@@ -12,7 +12,9 @@ import {
   WorkspaceLeaf,
   setRequestUrlHandler
 } from "./mocks/obsidian-mock.ts";
-import { MockDocument, MockElement } from "./mocks/dom-mock.ts";
+import { MockDocument, MockElement, MockEvent } from "./mocks/dom-mock.ts";
+import { zh } from "../src/i18n/zh.ts";
+import { en } from "../src/i18n/en.ts";
 import { DEFAULT_SETTINGS, normalizeSettings } from "../src/settings.ts";
 import {
   AI_RUNTIME_LABELS,
@@ -757,20 +759,40 @@ console.log("AI 关闭时摘抄详情与思考卡入口行为");
     view: {
       notesStates: Map<string, unknown>;
       notesData: Map<string, unknown>;
+      thinkingDrafts: Map<string, ThinkingCard>;
       reviewInFlight: Map<string, number>;
       reviewErrors: Map<string, string>;
-      ai: { excerptPath: string | null; analogies: string[] | null; analogyError: string | null; analogyBusy: boolean };
+      guidance: {
+        excerptPath: string | null;
+        fields: Record<keyof ThinkingCard, {
+          open: boolean;
+          busy: boolean;
+          requestId: number;
+          error: string | null;
+          topics: string[] | null;
+          items: Array<{ angle: string; question: string; start: string }> | null;
+          analogies: string[] | null;
+          checks: string[] | null;
+          checked: Record<number, boolean>;
+        }>;
+        stickies: Partial<Record<keyof ThinkingCard, { angle: string; question: string; start?: string }>>;
+        starter: { open: boolean; busy: boolean; requestId: number; error: string | null; items: unknown[]; index: number };
+      };
       renderCoachReviewCard(parent: unknown, target: Excerpt): void;
+      renderThinkingCard(parent: unknown, target: Excerpt): void;
       renderThinkingField(parent: unknown, target: Excerpt, draft: ThinkingCard, key: keyof ThinkingCard): void;
       requestReview(target: Excerpt, draft: ThinkingCard): Promise<void>;
-      requestAnalogies(target: Excerpt, draft: ThinkingCard): Promise<void>;
+      requestFieldGuidance(target: Excerpt, key: keyof ThinkingCard): Promise<void>;
+      requestStarterGuidance(target: Excerpt): Promise<void>;
     };
     container: ReturnType<MockDocument["createElement"]>;
     aiCalls: () => number;
+    settingsOpened: () => number;
   }
 
   function makeHarness(settings: ZhaiZhaiSettings, realAi = false): ViewHarness {
     let aiCalls = 0;
+    let settingsOpened = 0;
     const plugin = {
       settings,
       books: {
@@ -778,12 +800,28 @@ console.log("AI 关闭时摘抄详情与思考卡入口行为");
         listBooks: () => []
       },
       excerpts: {
+        listExcerpts: () => [excerpt],
         readExcerptNotes: async () => ({ thinking: { ...EMPTY_THINKING_CARD }, review: null }),
         writeCoachReview: async () => undefined
+      },
+      openSettings: async () => {
+        settingsOpened += 1;
       },
       thinkingAi: realAi
         ? new ThinkingAi()
         : {
+          recommendTopics: async () => {
+            aiCalls += 1;
+            return [];
+          },
+          guide: async () => {
+            aiCalls += 1;
+            return [];
+          },
+          selfCheck: async () => {
+            aiCalls += 1;
+            return [];
+          },
           recommendAnalogies: async () => {
             aiCalls += 1;
             return [];
@@ -797,7 +835,7 @@ console.log("AI 关闭时摘抄详情与思考卡入口行为");
     const view = new ZhaiZhaiView(new WorkspaceLeaf() as never, plugin as never) as unknown as ViewHarness["view"];
     const doc = new MockDocument();
     const container = doc.createElement("div");
-    return { view, container, aiCalls: () => aiCalls };
+    return { view, container, aiCalls: () => aiCalls, settingsOpened: () => settingsOpened };
   }
 
   function markNotesLoaded(harness: ViewHarness, review: CoachReview | null): void {
@@ -907,27 +945,46 @@ console.log("AI 关闭时摘抄详情与思考卡入口行为");
     );
   }
 
-  // 思考卡类比入口：关闭隐藏（含残留候选区），启用保留
+  // 思考卡隐藏标题图标入口：AI 关闭退回纯静态 span（含隐藏残留候选/便签）+ 克制关闭提示；AI 启用呈现可点标题图标
   {
     const harness = makeHarness(settingsWithRuntime("disabled"));
-    harness.view.ai.excerptPath = excerpt.path;
-    harness.view.ai.analogies = ["残留候选"];
+    harness.view.guidance.excerptPath = excerpt.path;
+    harness.view.guidance.fields.analogy.open = true;
+    harness.view.guidance.fields.analogy.analogies = ["残留候选"];
+    harness.view.guidance.stickies.analogy = { angle: "角度", question: "残留便签" };
     harness.view.renderThinkingField(harness.container, excerpt, { ...EMPTY_THINKING_CARD, analogy: "" }, "analogy");
     const disabledText = harness.container.textContent;
+    const staticIcon = harness.container.querySelector(".zz-field-icon");
     check(
-      "AI 关闭时思考卡类比字段不渲染「推荐类比」按钮且不显示候选类比",
-      !disabledText.includes("推荐类比")
+      "AI 关闭时思考卡标题图标退回纯静态 span（无按钮/无 tabindex/无 tooltip），不显示残留候选或便签",
+      Boolean(staticIcon)
+        && staticIcon?.tagName === "span"
+        && staticIcon?.getAttribute("tabindex") === null
+        && staticIcon?.getAttribute("data-tip") === null
+        && harness.container.querySelectorAll(".zz-title-icon-btn").length === 0
         && harness.container.querySelectorAll(".zz-ai-inline-btn").length === 0
+        && !disabledText.includes("推荐类比")
         && !disabledText.includes("候选类比")
+        && !disabledText.includes("残留便签")
         && Boolean(harness.container.querySelector("textarea"))
     );
 
     const enabledHarness = makeHarness(settingsWithRuntime("ollama"));
     enabledHarness.view.renderThinkingField(enabledHarness.container, excerpt, { ...EMPTY_THINKING_CARD, analogy: "" }, "analogy");
-    const enabledBtn = enabledHarness.container.querySelector(".zz-ai-inline-btn");
+    const enabledBtn = enabledHarness.container.querySelector(".zz-title-icon-btn");
+    const fieldLabel = enabledHarness.container.querySelector(".zz-field-label");
+    const fieldTextarea = enabledHarness.container.querySelector("textarea");
     check(
-      "AI 启用时保留「推荐类比」按钮",
-      Boolean(enabledBtn) && (enabledBtn?.textContent ?? "").includes("推荐类比") && enabledBtn?.disabled === false
+      "AI 启用时标题前图标为可点击隐藏入口（无旧右侧按钮），label 绑定 textarea 不冲突",
+      Boolean(enabledBtn)
+        && enabledBtn?.tagName === "button"
+        && enabledBtn?.getAttribute("data-tip") === "推荐类比"
+        && enabledBtn?.getAttribute("aria-expanded") === "false"
+        && (enabledBtn?.getAttribute("aria-label") ?? "").includes("推荐类比")
+        && enabledBtn?.disabled === false
+        && enabledHarness.container.querySelectorAll(".zz-ai-inline-btn").length === 0
+        && Boolean(fieldLabel?.getAttribute("for"))
+        && fieldLabel?.getAttribute("for") === fieldTextarea?.id
     );
   }
 
@@ -939,22 +996,27 @@ console.log("AI 关闭时摘抄详情与思考卡入口行为");
     let threw = false;
     try {
       await harness.view.requestReview(excerpt, { ...EMPTY_THINKING_CARD, topic: "主题" });
-      await harness.view.requestAnalogies(excerpt, { ...EMPTY_THINKING_CARD, analogy: "" });
+      await harness.view.requestFieldGuidance(excerpt, "analogy");
+      await harness.view.requestFieldGuidance(excerpt, "topic");
+      await harness.view.requestFieldGuidance(excerpt, "initial");
+      await harness.view.requestFieldGuidance(excerpt, "final");
+      await harness.view.requestStarterGuidance(excerpt);
     } catch {
       threw = true;
     }
     check(
-      "AI 关闭时兜底调用点评/类比不抛异常，给友好 Notice 且不调用 AI/不进入请求中",
+      "AI 关闭时兜底调用点评/六步引导/空白起点均不抛异常，给友好 Notice 且零请求",
       !threw
         && harness.aiCalls() === 0
-        && Notice.messages.length === 2
+        && Notice.messages.length === 6
         && Notice.messages.every((message) => message.includes("AI 教练未启用") && message.includes("设置"))
         && harness.view.reviewInFlight.size === 0
-        && harness.view.ai.analogyBusy === false
+        && harness.view.guidance.fields.analogy.busy === false
+        && harness.view.guidance.starter.busy === false
     );
   }
 
-  // P1：点评 / 类比失败响应体回显 Key 时，错误缓存与界面错误占位均不含 Key/Bearer
+  // P1：点评 / 引导失败响应体回显 Key 时，错误缓存与界面错误占位均不含 Key/Bearer
   {
     const uiSettings = normalizeSettings({
       aiModel: {
@@ -998,12 +1060,9 @@ console.log("AI 关闭时摘抄详情与思考卡入口行为");
       JSON.stringify({ reviewError, reviewCardText: reviewCardText.slice(0, 300) })
     );
 
-    harness.view.ai.excerptPath = null;
-    harness.view.ai.analogyError = null;
-    harness.view.ai.analogies = null;
-    await harness.view.requestAnalogies(excerpt, { ...EMPTY_THINKING_CARD, analogy: "" });
+    await harness.view.requestFieldGuidance(excerpt, "analogy");
     await flushMicrotasks();
-    const analogyError = harness.view.ai.analogyError ?? "";
+    const analogyError = harness.view.guidance.fields.analogy.error ?? "";
     harness.container.empty();
     harness.view.renderThinkingField(
       harness.container,
@@ -1013,12 +1072,12 @@ console.log("AI 关闭时摘抄详情与思考卡入口行为");
     );
     const analogyUiText = harness.container.textContent;
     check(
-      "类比失败响应体回显 Key：错误状态与思考卡错误占位已脱敏且不含 Key/Bearer",
+      "新签名类比失败响应体回显 Key：仅保留 HTTP 状态、省略响应体且错误占位不含 Key/Bearer",
       analogyError.includes("AI 请求失败")
-        && analogyError.includes("[REDACTED]")
+        && analogyError.includes("400")
         && !analogyError.includes("sk-ui-secret")
         && !analogyError.includes("sk-ui-bearer-token")
-        && analogyUiText.includes("[REDACTED]")
+        && analogyUiText.includes("400")
         && !analogyUiText.includes("sk-ui-secret")
         && !analogyUiText.includes("sk-ui-bearer-token")
         && uiRequests.length === 2,
@@ -1027,7 +1086,7 @@ console.log("AI 关闭时摘抄详情与思考卡入口行为");
     setRequestUrlHandler(null);
   }
 
-  // P1 UI 回归：Key 含 /+=?，双重编码/混合层编码出现在点评与类比错误/占位时均脱敏且不可还原
+  // P1 UI 回归：Key 含 /+=?，双重编码/混合层编码出现在点评与引导错误/占位时均脱敏且不可还原
   {
     const specialUiKey = "sk/ui+=?secret";
     const specialEncoded = encodeURIComponent(specialUiKey);
@@ -1073,12 +1132,9 @@ console.log("AI 关闭时摘抄详情与思考卡入口行为");
       JSON.stringify({ reviewError, cardText: cardText.slice(0, 300) })
     );
 
-    harness.view.ai.excerptPath = null;
-    harness.view.ai.analogyError = null;
-    harness.view.ai.analogies = null;
-    await harness.view.requestAnalogies(excerpt, { ...EMPTY_THINKING_CARD, analogy: "" });
+    await harness.view.requestFieldGuidance(excerpt, "analogy");
     await flushMicrotasks();
-    const analogyError = harness.view.ai.analogyError ?? "";
+    const analogyError = harness.view.guidance.fields.analogy.error ?? "";
     harness.container.empty();
     harness.view.renderThinkingField(
       harness.container,
@@ -1090,9 +1146,9 @@ console.log("AI 关闭时摘抄详情与思考卡入口行为");
     const decodedAnalogyError = decodeRepeatedly(analogyError);
     const decodedAnalogyUiText = decodeRepeatedly(analogyUiText);
     check(
-      "类比错误状态与思考卡错误占位对单层/双重/混合层编码 Key 脱敏且多次解码不可还原",
-      analogyError.includes("[REDACTED]")
-        && analogyUiText.includes("[REDACTED]")
+      "引导错误状态与思考卡错误占位对单层/双重/混合层编码 Key 脱敏且多次解码不可还原",
+      analogyError.includes("400")
+        && analogyUiText.includes("400")
         && forbidden.every((form) => !analogyError.includes(form))
         && forbidden.every((form) => !analogyUiText.includes(form))
         && forbidden.every((form) => !decodedAnalogyError.includes(form))
@@ -1104,9 +1160,9 @@ console.log("AI 关闭时摘抄详情与思考卡入口行为");
 }
 
 /* =====================================================================
-   5. 思考卡片「推荐类比」：长文本候选容器约束 + 点击加载态稳定
+   5. 思考卡片「AI 思考引导」全交互、样式约束、便签贴、自检、空白兜底与竞态
    ===================================================================== */
-console.log("思考卡片推荐类比：长文本候选容器约束与点击加载稳定性");
+console.log("思考卡片 AI 思考引导 UI：隐藏图标入口、便签贴、自检、空白兜底、竞态与样式");
 {
   const css = await readFile("styles.css", "utf8");
   const extractRule = (selector: string): string => {
@@ -1122,82 +1178,180 @@ console.log("思考卡片推荐类比：长文本候选容器约束与点击加�
         .filter(Boolean)
     );
   const suggestionsDecl = declarations(".zz-ai-suggestions");
-  const optionDecl = declarations(".zz-workspace .zz-analogy-option");
+  const fillDecl = declarations(".zz-workspace .zz-fill-option,\n.zz-workspace .zz-analogy-option");
   const slotDecl = declarations(".zz-ai-suggestion-slot");
+  const stickySlotDecl = declarations(".zz-sticky-slot");
   const fieldGridDecl = declarations(".zz-field-grid");
+  const titleBtnDecl = declarations(".zz-workspace .zz-title-icon-btn");
   check(
-    "候选类比绿色容器使用 border-box、全宽与最大宽度约束且自身可收缩",
+    "候选容器与槽位使用 border-box、全宽与最大宽度约束且可收缩",
     suggestionsDecl.has("box-sizing: border-box")
       && suggestionsDecl.has("width: 100%")
       && suggestionsDecl.has("max-width: 100%")
       && suggestionsDecl.has("min-width: 0")
       && slotDecl.has("width: 100%")
       && slotDecl.has("max-width: 100%")
-      && slotDecl.has("min-width: 0"),
+      && slotDecl.has("min-width: 0")
+      && stickySlotDecl.has("width: 100%"),
     `suggestions=${JSON.stringify([...suggestionsDecl])} slot=${JSON.stringify([...slotDecl])}`
   );
   check(
-    "候选类比条目覆盖按钮默认 nowrap/固定高度，长文本任意换行且不溢出",
-    optionDecl.has("box-sizing: border-box")
-      && optionDecl.has("display: block")
-      && optionDecl.has("height: auto")
-      && optionDecl.has("width: 100%")
-      && optionDecl.has("max-width: 100%")
-      && optionDecl.has("min-width: 0")
-      && optionDecl.has("white-space: normal")
-      && optionDecl.has("overflow-wrap: anywhere")
-      && optionDecl.has("word-break: break-word")
-      && optionDecl.has("text-align: left"),
-    JSON.stringify([...optionDecl])
+    "候选主题/类比条目覆盖按钮默认 nowrap/固定高度，长文本任意换行且不溢出",
+    fillDecl.has("box-sizing: border-box")
+      && fillDecl.has("height: auto")
+      && fillDecl.has("width: 100%")
+      && fillDecl.has("max-width: 100%")
+      && fillDecl.has("min-width: 0")
+      && fillDecl.has("white-space: normal")
+      && fillDecl.has("overflow-wrap: anywhere")
+      && fillDecl.has("word-break: break-word")
+      && fillDecl.has("text-align: left"),
+    JSON.stringify([...fillDecl])
   );
   check(
-    "思考字段网格关闭滚动锚定且空建议槽不占位，避免候选加载/展开顶动页面",
-    fieldGridDecl.has("overflow-anchor: none")
+    "隐藏标题图标入口 24px 热区、常态无框无底色，思考字段网格关闭滚动锚定且空槽不占位",
+    titleBtnDecl.has("width: 24px")
+      && titleBtnDecl.has("height: 24px")
+      && titleBtnDecl.has("background: transparent")
+      && fieldGridDecl.has("overflow-anchor: none")
       && css.includes(".zz-ai-suggestion-slot:empty {")
-      && extractRule(".zz-ai-suggestion-slot:empty").includes("display: none"),
-    extractRule(".zz-ai-suggestion-slot:empty")
+      && css.includes(".zz-sticky-slot:empty {")
+      && css.includes(".zz-starter-slot:empty {"),
+    JSON.stringify([...titleBtnDecl])
+  );
+  const guidanceCssStart = css.indexOf("/* 隐藏式 AI 入口");
+  const guidanceCssEnd = css.indexOf("/* AI 教练点评卡 */");
+  const guidanceCss = guidanceCssStart >= 0 && guidanceCssEnd > guidanceCssStart
+    ? css.slice(guidanceCssStart, guidanceCssEnd)
+    : "";
+  check(
+    "思考引导新增样式不含 !important 与 :has()",
+    guidanceCss.length > 500
+      && !guidanceCss.includes("!important")
+      && !guidanceCss.includes(":has(")
   );
 
-  const excerpt = {
-    file: { path: "读书卡片/e2.md", stat: { mtime: 1 } },
-    path: "读书卡片/e2.md",
-    bookKey: "book-key",
-    quote: "这是一段摘抄原文",
+  // 禁止废话文案与 i18n 披露检查
+  const forbiddenBoilerplate = [
+    "正在回应",
+    "写作参考",
+    "不会写入笔记",
+    "选用一条贴为便签",
+    "自动收起",
+    "点击各步骤标题前图标",
+    "聚焦本条摘抄"
+  ];
+  const allZhText = Object.values(zh).join("\n");
+  const allEnText = Object.values(en).join("\n");
+  check(
+    "中英文字典 0 残留冗余废话文案，且 aiEnable.point1 披露作者/分类/简介及最多五条同书引文",
+    forbiddenBoilerplate.every((phrase) => !allZhText.includes(phrase))
+      && zh["aiEnable.point1"].includes("作者")
+      && zh["aiEnable.point1"].includes("分类")
+      && zh["aiEnable.point1"].includes("简介")
+      && zh["aiEnable.point1"].includes("五条")
+      && en["aiEnable.point1"].includes("author")
+      && en["aiEnable.point1"].includes("category")
+      && en["aiEnable.point1"].includes("description")
+      && en["aiEnable.point1"].includes("five")
+      && zh["center.review.empty"].includes("左侧各步")
+      && en["center.review.empty"].includes("on the left")
+      && allEnText.length > 0
+  );
+
+  type Deferred<T> = { promise: Promise<T>; resolve: (value: T) => void; reject: (reason: unknown) => void };
+  function defer<T>(): Deferred<T> {
+    let resolve!: (value: T) => void;
+    let reject!: (reason: unknown) => void;
+    const promise = new Promise<T>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    return { promise, resolve, reject };
+  }
+
+  const bookA: Book = {
+    path: "Books/BookA.md",
+    name: "原生家庭",
+    author: ["苏珊·福沃德"],
+    category: "心理学",
+    bookKey: "book-key-a",
+    description: "探讨原生家庭创伤与修复",
+    source: [],
+    excerptCount: 2,
+    file: {} as Book["file"]
+  };
+  const excerpt1 = {
+    file: { path: "读书卡片/e1.md", stat: { mtime: 1 } },
+    path: "读书卡片/e1.md",
+    bookKey: "book-key-a",
+    quote: "不能在阳光下呈现的心理，最后就会躲入阴影中。",
     created: "2026/01/01"
   } as unknown as Excerpt;
-  const path = excerpt.path;
+  const excerpt2 = {
+    file: { path: "读书卡片/e2.md", stat: { mtime: 1 } },
+    path: "读书卡片/e2.md",
+    bookKey: "book-key-a",
+    quote: "第二条同书摘抄",
+    created: "2026/01/02"
+  } as unknown as Excerpt;
   const longCandidates = [
     "点菜时对着菜单翻来覆去看了五遍还是定不下来，最后端上来的那道菜，多半是整桌最先被后悔的一道。",
     "有人约你周末见面，你嘴上一直接说「到时候再看吧」，那大概不是日程没定，而是你心里不太想去，只是想找个不伤人的说法。",
     "https://example.com/analogy/very-long-unbreaking-token-abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
   ];
-  let aiCalls = 0;
-  let resolveAnalogies: (value: string[]) => void = () => undefined;
-  let rejectAnalogies: (reason: unknown) => void = () => undefined;
+
+  const topicCalls: Array<{ input: unknown; d: Deferred<string[]> }> = [];
+  const guideCalls: Array<{ step: string; input: unknown; d: Deferred<Array<{ angle: string; question: string; start: string }>> }> = [];
+  const analogyCalls: Array<{ input: unknown; d: Deferred<string[]> }> = [];
+  const checkCalls: Array<{ input: unknown; d: Deferred<string[]> }> = [];
+  const writtenCards: ThinkingCard[] = [];
+  let settingsOpened = 0;
+
   const plugin = {
     settings: settingsWithRuntime("ollama"),
     books: {
-      getBookByKey: () => null,
+      getBookByKey: (key: string) => (key === bookA.bookKey ? bookA : null),
       getBookByPath: () => null,
-      listBooks: () => []
+      listBooks: () => [bookA]
     },
     excerpts: {
-      listExcerpts: () => [excerpt],
-      readExcerptNotes: async () => ({ thinking: { ...EMPTY_THINKING_CARD }, review: null })
+      listExcerpts: () => [excerpt1, excerpt2],
+      readExcerptNotes: async () => ({ thinking: { ...EMPTY_THINKING_CARD }, review: null }),
+      writeThinkingCard: async (_file: unknown, card: ThinkingCard) => {
+        writtenCards.push({ ...card });
+      }
+    },
+    openSettings: async () => {
+      settingsOpened += 1;
     },
     thinkingAi: {
-      recommendAnalogies: () => {
-        aiCalls += 1;
-        return new Promise<string[]>((resolve, reject) => {
-          resolveAnalogies = resolve;
-          rejectAnalogies = reject;
-        });
+      recommendTopics: (_config: unknown, input: unknown) => {
+        const d = defer<string[]>();
+        topicCalls.push({ input, d });
+        return d.promise;
+      },
+      guide: (_config: unknown, input: unknown, step: string) => {
+        const d = defer<Array<{ angle: string; question: string; start: string }>>();
+        guideCalls.push({ step, input, d });
+        return d.promise;
+      },
+      recommendAnalogies: (_config: unknown, input: unknown) => {
+        const d = defer<string[]>();
+        analogyCalls.push({ input, d });
+        return d.promise;
+      },
+      selfCheck: (_config: unknown, input: unknown) => {
+        const d = defer<string[]>();
+        checkCalls.push({ input, d });
+        return d.promise;
       },
       review: async () => {
         throw new Error("review should not be called");
       }
     }
   };
+
   const doc = new MockDocument();
   const container = doc.createElement("div");
   container.appendChild(doc.createElement("div"));
@@ -1205,13 +1359,13 @@ console.log("思考卡片推荐类比：长文本候选容器约束与点击加�
   const view = new ZhaiZhaiView(new WorkspaceLeaf() as never, plugin as never) as unknown as {
     notesStates: Map<string, unknown>;
     notesData: Map<string, unknown>;
-    ai: { excerptPath: string | null; analogies: string[] | null; analogyError: string | null; analogyBusy: boolean };
     thinkingDrafts: Map<string, ThinkingCard>;
     mode: string;
     selectedExcerptPath: string | null;
     editingThinkingPath: string | null;
     containerEl: HTMLElement;
     render(): void;
+    stepExcerpt(next: Excerpt): void;
   };
   const globals = globalThis as unknown as { document: unknown; HTMLElement: unknown; window: unknown };
   const previousGlobals = {
@@ -1223,13 +1377,20 @@ console.log("思考卡片推荐类比：长文本候选容器约束与点击加�
   globals.HTMLElement = MockElement;
   globals.window = doc.defaultView;
   try {
-    const draft: ThinkingCard = { ...EMPTY_THINKING_CARD, topic: "主题", analogy: "旧类比" };
-    view.notesStates.set(path, { status: "loaded", mtime: 1, requestId: 1 });
-    view.notesData.set(path, { thinking: { ...draft }, review: null });
-    view.thinkingDrafts.set(path, draft);
+    const partialDraft: ThinkingCard = {
+      ...EMPTY_THINKING_CARD,
+      topic: "受过的创伤不会消失。",
+      initial: "我们要正视心理受到的创伤。",
+      analogy: "旧类比"
+    };
+    view.notesStates.set(excerpt1.path, { status: "loaded", mtime: 1, requestId: 1 });
+    view.notesData.set(excerpt1.path, { thinking: { ...partialDraft }, review: null });
+    view.notesStates.set(excerpt2.path, { status: "loaded", mtime: 1, requestId: 2 });
+    view.notesData.set(excerpt2.path, { thinking: { ...EMPTY_THINKING_CARD }, review: null });
+    view.thinkingDrafts.set(excerpt1.path, { ...partialDraft });
     view.mode = "excerpt-detail";
-    view.selectedExcerptPath = path;
-    view.editingThinkingPath = path;
+    view.selectedExcerptPath = excerpt1.path;
+    view.editingThinkingPath = excerpt1.path;
     view.containerEl = container as unknown as HTMLElement;
     view.render();
 
@@ -1243,129 +1404,380 @@ console.log("思考卡片推荐类比：长文本候选容器约束与点击加�
     const root = container.children[1];
     const stage = root.querySelector(".zz-stage")!;
     (stage as unknown as { scrollTop: number }).scrollTop = 260;
-    const button = root.querySelector(".zz-ai-inline-btn") as MockElement;
-    const textarea = root.querySelector('textarea[data-field="analogy"]') as MockElement;
-    const field = button.closest(".zz-field")!;
-    const slot = field.querySelector(".zz-ai-suggestion-slot")!;
+
+    // 1. 6 个隐藏标题图标入口，无旧右侧按钮
+    const triggers = root.querySelectorAll(".zz-title-icon-btn");
     check(
-      "初始渲染生成推荐类比按钮、空建议槽与类比输入框",
-      Boolean(button)
-        && Boolean(slot)
-        && slot.textContent === ""
-        && button.textContent.includes("推荐类比")
-        && textarea.value === "旧类比"
+      "编辑态六步均有标题前语义图标按钮，无旧右侧「推荐类比」按钮",
+      triggers.length === 6
+        && triggers.map((b) => b.getAttribute("data-guidance-trigger")).join(",")
+          === "topic,initial,kid,gap,analogy,final"
+        && triggers.map((b) => b.getAttribute("data-tip")).join(",")
+          === "推荐主题,给点思路,找个场景,帮我追问,推荐类比,自检一下"
+        && root.querySelectorAll(".zz-ai-inline-btn").length === 0
+        && root.querySelectorAll(".zz-starter-banner").length === 0
     );
 
-    button.focus();
-    button.click();
+    // 2. 主题推荐：点击图标 → 完整 ThinkingGuidanceInput → 点击候选填入、关面板、同步未保存徽章、不弹便签
+    const topicTrigger = root.querySelector('[data-guidance-trigger="topic"]') as MockElement;
+    const topicTextarea = root.querySelector('textarea[data-field="topic"]') as MockElement;
+    topicTrigger.focus();
+    topicTrigger.click();
     check(
-      "点击推荐类比后不整页重渲染、不移动滚动位置、不丢焦点、按钮尺寸/文案不变",
+      "点击主题图标不整页重渲染、传完整同书快照、图标原位进入旋转加载态并展示骨架",
       renderCalls === 0
-        && aiCalls === 1
-        && (stage as unknown as { scrollTop: number }).scrollTop === 260
-        && root.querySelector(".zz-stage") === stage
-        && root.querySelector(".zz-ai-inline-btn") === button
-        && doc.activeElement === button
-        && button.disabled === false
-        && button.getAttribute("aria-busy") === "true"
-        && button.getAttribute("aria-disabled") === "true"
-        && button.hasClass("is-busy")
-        && button.textContent === "推荐类比"
-        && root.querySelector(".zz-ai-suggestions") === null
-        && slot.textContent === ""
-        && root.querySelector('textarea[data-field="analogy"]') === textarea
-        && textarea.value === "旧类比"
+        && topicCalls.length === 1
+        && (topicCalls[0].input as { books: Book[]; excerpts: Excerpt[]; excerpt: Excerpt }).books.length === 1
+        && (topicCalls[0].input as { excerpts: Excerpt[] }).excerpts.length === 2
+        && topicTrigger.getAttribute("aria-busy") === "true"
+        && topicTrigger.getAttribute("aria-disabled") === "true"
+        && topicTrigger.getAttribute("aria-expanded") === "true"
+        && Boolean(root.querySelector('[data-panel="topic"] .zz-skeleton-stack'))
     );
+    topicTrigger.click();
+    check("主题加载中重复点击不重复发起请求", topicCalls.length === 1 && renderCalls === 0);
 
-    button.click();
-    check(
-      "加载中重复点击不重复发起请求且不重渲染",
-      aiCalls === 1 && renderCalls === 0
-    );
-
-    resolveAnalogies(longCandidates);
+    topicCalls[0].d.resolve(["被压抑的情绪不会消失", "心理阴影与未说出口的创伤"]);
     await flushMicrotasks();
-    const panel = root.querySelector(".zz-ai-suggestions");
-    const items = root.querySelectorAll(".zz-analogy-option");
+    const topicOptions = root.querySelectorAll('[data-fill-field="topic"]');
     check(
-      "加载完成后候选面板原位出现：长中英文/URL 候选完整渲染且无内联样式",
+      "主题候选加载完成：展示 2 条候选、激活小圆点出现、面板标题含「候选主题」",
       renderCalls === 0
-        && (stage as unknown as { scrollTop: number }).scrollTop === 260
-        && root.querySelector(".zz-ai-inline-btn") === button
-        && doc.activeElement === button
-        && button.getAttribute("aria-busy") === null
-        && button.getAttribute("aria-disabled") === null
-        && !button.hasClass("is-busy")
-        && Boolean(panel)
-        && panel?.parentElement === slot
-        && panel?.getAttribute("style") === null
-        && panel?.style.cssText === ""
-        && items.length === longCandidates.length
-        && items.every((item) => item.tagName === "button"
-          && item.getAttribute("style") === null
-          && item.style.cssText === ""
-          && item.closest(".zz-ai-suggestions") === panel)
-        && items.map((item) => item.textContent).join("|") === longCandidates.join("|")
-        && root.querySelector('textarea[data-field="analogy"]') === textarea
-        && textarea.value === "旧类比",
-      JSON.stringify({
-        panel: Boolean(panel),
-        count: items.length,
-        styles: [panel?.getAttribute("style"), ...items.map((item) => item.getAttribute("style"))]
-      })
+        && topicOptions.length === 2
+        && Boolean(topicTrigger.querySelector(".zz-title-active-dot"))
+        && (root.querySelector('[data-panel="topic"]')?.textContent ?? "").includes("候选主题")
     );
-
-    items[1].click();
+    Notice.messages.length = 0;
+    topicOptions[0].click();
     await flushMicrotasks();
     check(
-      "点击候选原地填入类比、关闭候选面板并保留滚动位置与焦点在类比输入框",
+      "点击候选主题原位填入、关闭面板、更新未保存草稿徽章、聚焦主题框且不弹便签",
       renderCalls === 0
-        && (stage as unknown as { scrollTop: number }).scrollTop === 260
-        && root.querySelector(".zz-ai-suggestions") === null
-        && root.querySelector('textarea[data-field="analogy"]') === textarea
-        && textarea.value === longCandidates[1]
-        && view.thinkingDrafts.get(path)?.analogy === longCandidates[1]
-        && doc.activeElement === textarea
-        && root.querySelector(".zz-ai-inline-btn") === button
-        && button.getAttribute("aria-busy") === null
-        && button.getAttribute("aria-disabled") === null
-        && Notice.messages.some((message) => message.includes("已填入「类比」字段"))
+        && topicTextarea.value === "被压抑的情绪不会消失"
+        && view.thinkingDrafts.get(excerpt1.path)?.topic === "被压抑的情绪不会消失"
+        && root.querySelector('[data-panel="topic"]') === null
+        && root.querySelector('[data-sticky-for="topic"]') === null
+        && doc.activeElement === topicTextarea
+        && (root.querySelector(".zz-mini-badge")?.textContent ?? "") === "未保存草稿"
+        && Boolean(root.querySelector(".zz-mini-badge.is-warn"))
+        && Notice.messages.some((m) => m.includes("已填入「主题」字段"))
     );
 
-    button.focus();
-    button.click();
-    rejectAnalogies(new Error("网络错误"));
+    // 3. 思考引导（讲给孩子）：选取后立即关闭面板 + 精简便签贴 + 不写草稿 + 替换 + × 关闭
+    const kidTrigger = root.querySelector('[data-guidance-trigger="kid"]') as MockElement;
+    const kidTextarea = root.querySelector('textarea[data-field="kid"]') as MockElement;
+    kidTrigger.click();
+    guideCalls[0].d.resolve([
+      { angle: "日常小场景", question: "如果孩子把考砸卷子塞床底会怎样？", start: "借一个藏秘密的小故事开头。" },
+      { angle: "去掉抽象词", question: "不用创伤两个字怎么讲坏情绪？", start: "试试用气球越吹越大打比方。" }
+    ]);
     await flushMicrotasks();
-    const errorPanel = root.querySelector(".zz-ai-error");
+    const kidPanel = root.querySelector('[data-panel="kid"]');
+    const kidOptions = root.querySelectorAll('[data-select-guide="kid"]');
     check(
-      "推荐类比失败时原位显示错误、恢复按钮状态，不重渲染也不移动滚动位置",
+      "讲给孩子引导面板展示角度/问题/从哪开始，标题干净无冗余废话",
       renderCalls === 0
-        && (stage as unknown as { scrollTop: number }).scrollTop === 260
-        && Boolean(errorPanel)
-        && errorPanel?.parentElement === slot
-        && (errorPanel?.textContent ?? "").includes("网络错误")
-        && root.querySelector(".zz-ai-inline-btn") === button
-        && button.getAttribute("aria-busy") === null
-        && button.getAttribute("aria-disabled") === null
-        && doc.activeElement === button
-        && textarea.value === longCandidates[1]
+        && guideCalls[0].step === "kid"
+        && kidOptions.length === 2
+        && (kidPanel?.textContent ?? "").includes("思考引导")
+        && (kidPanel?.textContent ?? "").includes("从哪开始：借一个藏秘密的小故事开头。")
+        && forbiddenBoilerplate.every((phrase) => !(kidPanel?.textContent ?? "").includes(phrase))
+    );
+    Notice.messages.length = 0;
+    kidOptions[0].click();
+    await flushMicrotasks();
+    const kidSticky = root.querySelector('[data-sticky-for="kid"]');
+    check(
+      "选中引导问题后立即关闭引导面板，上方出现精简便签贴（无废话）、更新空框 placeholder 且绝不写入草稿",
+      renderCalls === 0
+        && root.querySelector('[data-panel="kid"]') === null
+        && kidTrigger.getAttribute("aria-expanded") === "false"
+        && Boolean(kidSticky)
+        && (kidSticky?.textContent ?? "").includes("日常小场景")
+        && (kidSticky?.textContent ?? "").includes("如果孩子把考砸卷子塞床底会怎样？")
+        && forbiddenBoilerplate.every((phrase) => !(kidSticky?.textContent ?? "").includes(phrase))
+        && kidTextarea.value === ""
+        && view.thinkingDrafts.get(excerpt1.path)?.kid === ""
+        && kidTextarea.placeholder === "借一个藏秘密的小故事开头。"
+        && doc.activeElement === kidTextarea
+        && Notice.messages.some((m) => m.includes("已贴为便签"))
     );
 
-    button.click();
-    resolveAnalogies(longCandidates);
+    // 再打开选第二条 → 替换便签；点 × 关闭便签恢复默认 placeholder
+    kidTrigger.click();
+    guideCalls[1].d.resolve([
+      { angle: "去掉抽象词", question: "不用创伤两个字怎么讲坏情绪？", start: "试试用气球越吹越大打比方。" },
+      { angle: "日常小场景", question: "如果孩子把考砸卷子塞床底会怎样？", start: "借一个藏秘密的小故事开头。" }
+    ]);
     await flushMicrotasks();
-    const closeBtn = root.querySelector(".zz-ai-sug-label .zz-icon-btn") as MockElement;
-    closeBtn.focus();
-    closeBtn.click();
+    root.querySelectorAll('[data-select-guide="kid"]')[0].click();
+    await flushMicrotasks();
     check(
-      "关闭候选类比原位移除面板、焦点回到推荐按钮且不改动输入内容与页面滚动",
+      "选择另一条引导替换便签内容并关闭面板",
+      (root.querySelector('[data-sticky-for="kid"]')?.textContent ?? "").includes("不用创伤两个字怎么讲坏情绪？")
+        && root.querySelector('[data-panel="kid"]') === null
+    );
+    (root.querySelector('[data-close-sticky="kid"]') as MockElement).click();
+    check(
+      "点击便签 × 关闭便签并恢复默认输入提示，草稿仍为空",
+      root.querySelector('[data-sticky-for="kid"]') === null
+        && kidTextarea.placeholder.includes("10 岁的孩子")
+        && view.thinkingDrafts.get(excerpt1.path)?.kid === ""
+        && doc.activeElement === kidTextarea
+    );
+
+    // 4. 类比推荐：新签名传完整 input、不移动滚动、长文本无内联样式、点击填入、错误重试与关闭回焦
+    const analogyTrigger = root.querySelector('[data-guidance-trigger="analogy"]') as MockElement;
+    const analogyTextarea = root.querySelector('textarea[data-field="analogy"]') as MockElement;
+    analogyTrigger.focus();
+    analogyTrigger.click();
+    check(
+      "点击类比标题图标后不整页重渲染、不移动滚动位置、不丢焦点且使用新签名传完整快照",
+      renderCalls === 0
+        && analogyCalls.length === 1
+        && (analogyCalls[0].input as { books: Book[]; excerpts: Excerpt[] }).books.length === 1
+        && (analogyCalls[0].input as { excerpts: Excerpt[] }).excerpts.length === 2
+        && (stage as unknown as { scrollTop: number }).scrollTop === 260
+        && doc.activeElement === analogyTrigger
+        && analogyTrigger.getAttribute("aria-busy") === "true"
+    );
+    analogyCalls[0].d.resolve(longCandidates);
+    await flushMicrotasks();
+    const analogyPanel = root.querySelector('[data-panel="analogy"]');
+    const analogyItems = root.querySelectorAll('[data-fill-field="analogy"]');
+    check(
+      "类比候选原位渲染：长中英文/URL 完整渲染且无内联样式、滚动位置不变",
       renderCalls === 0
         && (stage as unknown as { scrollTop: number }).scrollTop === 260
-        && Boolean(closeBtn)
-        && root.querySelector(".zz-ai-suggestions") === null
-        && doc.activeElement === button
-        && textarea.value === longCandidates[1]
-        && view.thinkingDrafts.get(path)?.analogy === longCandidates[1]
+        && Boolean(analogyPanel)
+        && analogyPanel?.getAttribute("style") === null
+        && analogyItems.length === longCandidates.length
+        && analogyItems.every((item) => item.getAttribute("style") === null && item.style.cssText === "")
+        && analogyItems.map((item) => item.querySelector(".zz-fill-text")?.textContent).join("|") === longCandidates.join("|")
+    );
+    Notice.messages.length = 0;
+    analogyItems[1].click();
+    await flushMicrotasks();
+    check(
+      "点击类比候选原地填入、关闭面板、保留滚动并聚焦类比输入框、不弹便签",
+      renderCalls === 0
+        && (stage as unknown as { scrollTop: number }).scrollTop === 260
+        && root.querySelector('[data-panel="analogy"]') === null
+        && root.querySelector('[data-sticky-for="analogy"]') === null
+        && analogyTextarea.value === longCandidates[1]
+        && view.thinkingDrafts.get(excerpt1.path)?.analogy === longCandidates[1]
+        && doc.activeElement === analogyTextarea
+        && Notice.messages.some((m) => m.includes("已填入「类比」字段"))
+    );
+
+    // 类比失败 → 显示错误与重试按钮 → 点击重试成功 → 点 × 关闭回焦到图标按钮
+    analogyTrigger.focus();
+    analogyTrigger.click();
+    analogyCalls[1].d.reject(new Error("网络错误 sk-unit-test"));
+    await flushMicrotasks();
+    const errPanel = root.querySelector('[data-panel="analogy"].zz-ai-error');
+    const retryBtn = root.querySelector('[data-guidance-retry="analogy"]') as MockElement;
+    check(
+      "类比失败原位展示脱敏错误与重试按钮，不丢焦点不移动滚动",
+      renderCalls === 0
+        && (stage as unknown as { scrollTop: number }).scrollTop === 260
+        && Boolean(errPanel)
+        && (errPanel?.textContent ?? "").includes("网络错误")
+        && !(errPanel?.textContent ?? "").includes("sk-unit-test")
+        && Boolean(retryBtn)
+    );
+    retryBtn.click();
+    analogyCalls[2].d.resolve(longCandidates);
+    await flushMicrotasks();
+    const analogyCloseBtn = root.querySelector('[data-guidance-close="analogy"]') as MockElement;
+    analogyCloseBtn.click();
+    check(
+      "重试恢复候选后点 × 关闭面板并把焦点交回类比标题图标",
+      renderCalls === 0
+        && root.querySelector('[data-panel="analogy"]') === null
+        && doc.activeElement === analogyTrigger
+        && analogyTextarea.value === longCandidates[1]
+    );
+
+    // 5. 最终解释自检：3 项清单、勾选进度 已核对 x/3（面板保持展开）、贴到便签（关面板+贴便签+不改最终解释）
+    const finalTrigger = root.querySelector('[data-guidance-trigger="final"]') as MockElement;
+    const finalTextarea = root.querySelector('textarea[data-field="final"]') as MockElement;
+    finalTrigger.click();
+    checkCalls[0].d.resolve([
+      "去掉比喻后有没有用大白话说清核心机制？",
+      "是否回应了知识缺口里的问题？",
+      "能否用一两句话让陌生人听懂因果？"
+    ]);
+    await flushMicrotasks();
+    const finalPanel = root.querySelector('[data-panel="final"]');
+    const checkboxes = root.querySelectorAll('[data-check-idx]');
+    check(
+      "最终解释自检展示 3 项清单、初始进度 0/3 与未填提示",
+      renderCalls === 0
+        && checkboxes.length === 3
+        && (finalPanel?.querySelector('[data-check-progress="1"]')?.textContent ?? "") === "已核对 0/3"
+        && Boolean(finalPanel?.querySelector('[data-check-empty-tip="1"]'))
+    );
+    checkboxes[0].checked = true;
+    checkboxes[0].dispatchEvent(new MockEvent("change", { bubbles: true }));
+    checkboxes[2].checked = true;
+    checkboxes[2].dispatchEvent(new MockEvent("change", { bubbles: true }));
+    check(
+      "勾选复选框实时更新「已核对 2/3」且面板保持展开",
+      (root.querySelector('[data-check-progress="1"]')?.textContent ?? "") === "已核对 2/3"
+        && Boolean(root.querySelector('[data-panel="final"]'))
+        && checkboxes[0].closest(".zz-check-item")?.hasClass("is-checked") === true
+    );
+    (root.querySelector('[data-stick-check="1"]') as MockElement).click();
+    await flushMicrotasks();
+    check(
+      "自检点击「贴到便签」立即关闭自检面板、在最终解释上方显示便签且不写入最终解释草稿",
+      renderCalls === 0
+        && root.querySelector('[data-panel="final"]') === null
+        && (root.querySelector('[data-sticky-for="final"]')?.textContent ?? "").includes("是否回应了知识缺口里的问题？")
+        && finalTextarea.value === ""
+        && view.thinkingDrafts.get(excerpt1.path)?.final === ""
+        && doc.activeElement === finalTextarea
+    );
+
+    // 6. 过期响应竞态：关闭面板 / 重新 render() / 切换摘抄 / 取消 / 保存 后丢弃过期响应并清便签
+    // 6a: 加载中关闭面板 → 过期响应丢弃
+    const gapTrigger = root.querySelector('[data-guidance-trigger="gap"]') as MockElement;
+    gapTrigger.click();
+    const staleCloseCall = guideCalls[guideCalls.length - 1];
+    (root.querySelector('[data-guidance-close="gap"]') as MockElement).click();
+    staleCloseCall.d.resolve([{ angle: "过期角度", question: "不应出现的过期问题", start: "不应出现" }]);
+    await flushMicrotasks();
+    check(
+      "加载中关闭面板后，晚到的过期响应被丢弃",
+      root.querySelector('[data-panel="gap"]') === null
+        && !root.textContent.includes("不应出现的过期问题")
+    );
+
+    // 6b: 加载中触发重新 render() → 过期响应丢弃
+    gapTrigger.click();
+    const staleRenderCall = guideCalls[guideCalls.length - 1];
+    originalRender();
+    const rootAfterRender = container.children[1];
+    staleRenderCall.d.resolve([{ angle: "重绘前", question: "重绘前过期响应", start: "忽略" }]);
+    await flushMicrotasks();
+    check(
+      "加载中重新 render() 后，旧请求响应被丢弃且不卡加载态",
+      rootAfterRender.querySelector('[data-panel="gap"]') === null
+        && !rootAfterRender.textContent.includes("重绘前过期响应")
+    );
+
+    // 6c: 保存思考卡片 → 清除便签且写入笔记不含便签文案
+    const saveBtn = rootAfterRender.querySelectorAll("button").find((b) => b.textContent === "保存思考")!;
+    saveBtn.click();
+    await flushMicrotasks();
+    check(
+      "保存思考卡片清除便签与面板，落盘内容绝不含便签问题文本",
+      writtenCards.length === 1
+        && writtenCards[0].final === ""
+        && writtenCards[0].topic === "被压抑的情绪不会消失"
+        && !JSON.stringify(writtenCards[0]).includes("是否回应了知识缺口里的问题？")
+        && container.children[1].querySelector('[data-sticky-for]') === null
+    );
+
+    // 7. 空白卡兜底 + 展示态起点入口 + 换一个 + 贴到初理解 + 输入后隐去 + 切换摘抄清便签
+    view.stepExcerpt(excerpt2);
+    const blankDisplayRoot = container.children[1];
+    const startWithPromptBtn = blankDisplayRoot.querySelector('[data-start-with-prompt="1"]') as MockElement;
+    check(
+      "空白卡展示态在 AI 启用时提供「先给一个起点问题」入口",
+      Boolean(startWithPromptBtn) && startWithPromptBtn.textContent.includes("先给一个起点问题")
+    );
+    startWithPromptBtn.click();
+    const starterCall = guideCalls[guideCalls.length - 1];
+    starterCall.d.resolve([
+      { angle: "直觉反应", question: "第一条起点问题：你最想反驳哪一句？", start: "先写 1 句直觉反应。" },
+      { angle: "换个词", question: "第二条起点问题：换两个日常词怎么说？", start: "拆掉原文比喻起笔。" }
+    ]);
+    await flushMicrotasks();
+    const blankEditRoot = container.children[1];
+    check(
+      "空白卡兜底只展示 1 条起点问题，标题干净不含「聚焦本条摘抄」",
+      blankEditRoot.querySelectorAll(".zz-starter-card").length === 1
+        && (blankEditRoot.querySelector(".zz-starter-q")?.textContent ?? "") === "第一条起点问题：你最想反驳哪一句？"
+        && !blankEditRoot.textContent.includes("聚焦本条摘抄")
+    );
+    (blankEditRoot.querySelector('[data-starter-swap="1"]') as MockElement).click();
+    check(
+      "点击「换一个」切换到下一条起点问题（无需重复请求）",
+      (blankEditRoot.querySelector(".zz-starter-q")?.textContent ?? "") === "第二条起点问题：换两个日常词怎么说？"
+        && guideCalls.length === 5
+    );
+    (blankEditRoot.querySelector('[data-starter-pin="1"]') as MockElement).click();
+    await flushMicrotasks();
+    const blankInitialTa = blankEditRoot.querySelector('textarea[data-field="initial"]') as MockElement;
+    check(
+      "点击「贴到『初理解』开始写」收起兜底并在初理解上方贴便签、聚焦初理解且不写入草稿",
+      blankEditRoot.querySelector(".zz-starter-card") === null
+        && (blankEditRoot.querySelector('[data-sticky-for="initial"]')?.textContent ?? "").includes("第二条起点问题")
+        && blankInitialTa.value === ""
+        && doc.activeElement === blankInitialTa
+    );
+
+    // 输入 >= 10 字后空白兜底自动隐去且不丢焦点
+    blankInitialTa.value = "这段话让我想到小时候不敢表达委屈的经历。";
+    blankInitialTa.dispatchEvent(new MockEvent("input", { bubbles: true }));
+    check(
+      "输入足够内容后空白卡兜底原位隐去、未保存徽章同步亮起且不丢焦点",
+      blankEditRoot.querySelector(".zz-starter-banner") === null
+        && doc.activeElement === blankInitialTa
+        && (blankEditRoot.querySelector(".zz-mini-badge")?.textContent ?? "") === "未保存草稿"
+    );
+
+    // 加载中切换摘抄 → 丢弃过期响应并清便签
+    (blankEditRoot.querySelector('[data-guidance-trigger="initial"]') as MockElement).click();
+    const staleSwitchCall = guideCalls[guideCalls.length - 1];
+    view.stepExcerpt(excerpt1);
+    staleSwitchCall.d.resolve([{ angle: "切卡前", question: "切卡前过期问题", start: "忽略" }]);
+    await flushMicrotasks();
+    check(
+      "切换摘抄清除前一张卡片的便签并丢弃在途过期响应",
+      container.children[1].querySelector('[data-sticky-for]') === null
+        && !container.children[1].textContent.includes("切卡前过期问题")
+    );
+
+    // 取消编辑同样清便签与丢弃在途请求
+    view.editingThinkingPath = excerpt1.path;
+    originalRender();
+    const cancelRoot = container.children[1];
+    (cancelRoot.querySelector('[data-guidance-trigger="initial"]') as MockElement).click();
+    const staleCancelCall = guideCalls[guideCalls.length - 1];
+    const cancelBtn = cancelRoot.querySelectorAll("button").find((b) => b.textContent === "取消")!;
+    cancelBtn.click();
+    staleCancelCall.d.resolve([{ angle: "取消前", question: "取消前过期问题", start: "忽略" }]);
+    await flushMicrotasks();
+    check(
+      "取消编辑清除便签并丢弃在途过期响应",
+      container.children[1].querySelector('[data-sticky-for]') === null
+        && !container.children[1].textContent.includes("取消前过期问题")
+    );
+
+    // 8. AI 关闭态完整渲染：6 静态 span、无空白兜底、保留克制关闭提示与前往设置
+    plugin.settings = settingsWithRuntime("disabled");
+    view.selectedExcerptPath = excerpt2.path;
+    view.editingThinkingPath = null;
+    originalRender();
+    check(
+      "AI 关闭时空卡展示态不显示「先给一个起点问题」",
+      container.children[1].querySelector('[data-start-with-prompt="1"]') === null
+    );
+    view.editingThinkingPath = excerpt2.path;
+    originalRender();
+    const offEditRoot = container.children[1];
+    const goSettingsBtn = offEditRoot.querySelector('[data-go-settings="1"]') as MockElement;
+    goSettingsBtn?.click();
+    check(
+      "AI 关闭时编辑态 6 个标题图标退回静态 span、不显示空白兜底，保留「开启 AI 教练后可用」与前往设置",
+      offEditRoot.querySelectorAll(".zz-field-icon").length === 6
+        && offEditRoot.querySelectorAll(".zz-title-icon-btn").length === 0
+        && offEditRoot.querySelector(".zz-starter-banner") === null
+        && (offEditRoot.querySelector(".zz-ai-disabled-note")?.textContent ?? "").includes("开启 AI 教练后可用")
+        && settingsOpened === 1
     );
   } finally {
     globals.document = previousGlobals.document;
