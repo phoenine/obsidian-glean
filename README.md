@@ -8,16 +8,16 @@ Glean is a local-first Obsidian plugin for capturing books and highlights as Mar
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/images/01-书架页.png" alt="Bookshelf"><br><sub>Bookshelf: three-column book cards</sub></td>
-    <td width="50%"><img src="docs/images/02-书籍详情.png" alt="Book details"><br><sub>Book details: metadata and excerpt list</sub></td>
+    <td width="50%"><img src="docs/images/en/01-shelf.png" alt="Bookshelf"><br><sub>Bookshelf: three-column book cards</sub></td>
+    <td width="50%"><img src="docs/images/en/02-book-detail.png" alt="Book details"><br><sub>Book details: metadata and excerpt list</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/images/03-全部摘抄双栏.png" alt="All excerpts"><br><sub>All excerpts: master-detail reading view</sub></td>
-    <td><img src="docs/images/04-摘抄详情.png" alt="Excerpt details"><br><sub>Excerpt details: Feynman thinking card and AI coach</sub></td>
+    <td><img src="docs/images/en/03-all-excerpts.png" alt="All excerpts"><br><sub>All excerpts: master-detail reading view</sub></td>
+    <td><img src="docs/images/en/04-excerpt-detail.png" alt="Excerpt details"><br><sub>Excerpt details: Feynman thinking card and AI coach</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/images/05-统计页.png" alt="Reading stats"><br><sub>Reading stats: weekly trend, heatmap, and distributions</sub></td>
-    <td><img src="docs/images/06-高亮导入.png" alt="Highlight import"><br><sub>Highlight import: local file sources</sub></td>
+    <td><img src="docs/images/en/05-stats.png" alt="Reading stats"><br><sub>Reading stats: weekly trend, heatmap, and distributions</sub></td>
+    <td><img src="docs/images/en/06-import.png" alt="Highlight import"><br><sub>Highlight import: local file sources</sub></td>
   </tr>
 </table>
 
