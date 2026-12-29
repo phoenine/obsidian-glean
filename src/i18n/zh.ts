@@ -119,6 +119,9 @@ export const zh = {
   "settings.advanced.bookCards.dataviewjs": "Dataview 兼容块（旧版）",
   "settings.advanced.brackets.name": "书名自动加书名号《》",
   "settings.advanced.brackets.desc": "新建书籍文件命名为《书名》.md，已有文件不受影响",
+  "settings.githubStar.body": "如果 Glean 对你有帮助，欢迎到 GitHub 给项目加星。",
+  "settings.githubStar.button": "在 GitHub 上加星",
+  "settings.githubStar.buttonAria": "在 GitHub 上加星（打开 Glean 项目仓库）",
 
   // 欢迎起步卡
   "welcome.title": "欢迎使用拾墨 Glean",

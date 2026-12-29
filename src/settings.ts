@@ -41,6 +41,12 @@ const DEFAULT_AI_CONFIG: AiModelConfig = {
   model: "gpt-4o-mini"
 };
 
+/** 设置页 GitHub 加星入口固定指向项目仓库，不接受任何用户输入。 */
+export const GITHUB_REPO_URL = "https://github.com/phoenine/obsidian-glean";
+export const GITHUB_REPO_NAME = "phoenine/obsidian-glean";
+
+const GITHUB_MARK_PATH = "M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z";
+
 export const DEFAULT_SETTINGS: ZhaiZhaiSettings = {
   language: "auto",
   booksFolder: DEFAULT_BOOKS_FOLDER,
@@ -284,6 +290,7 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
     this.renderCaptureSection(containerEl);
     this.renderAiSection(containerEl);
     this.renderAdvancedSection(containerEl);
+    this.renderGithubStarSection(containerEl);
 
     this.ensureColorPopover();
     this.attachGlobalListeners();
@@ -783,6 +790,69 @@ export class ZhaiZhaiSettingTab extends PluginSettingTab {
           });
       });
     bracketsSetting.settingEl.addClass("zz-toggle-setting", "zz-setting-book-brackets");
+  }
+
+  /**
+   * 设置页底部的 GitHub 加星支持区：固定仓库地址，不收集任何信息，
+   * 仅在用户点击链接时通过默认浏览器打开，不在打开设置页时自动跳转。
+   */
+  private renderGithubStarSection(containerEl: HTMLElement): void {
+    const sectionEl = containerEl.createDiv({ cls: "zz-github-star" });
+    const cardEl = sectionEl.createDiv({ cls: "zz-github-star-card" });
+
+    const markEl = cardEl.createSpan({ cls: "zz-github-star-mark", attr: { "aria-hidden": "true" } });
+    this.renderGithubMark(markEl);
+
+    cardEl.createEl("p", {
+      cls: "zz-github-star-text",
+      text: t("settings.githubStar.body")
+    });
+    cardEl.createSpan({
+      cls: "zz-github-star-repo",
+      text: GITHUB_REPO_NAME
+    });
+
+    const linkEl = cardEl.createEl("a", {
+      cls: "zz-github-star-button",
+      attr: {
+        href: GITHUB_REPO_URL,
+        target: "_blank",
+        rel: "noopener noreferrer",
+        "aria-label": t("settings.githubStar.buttonAria"),
+        title: t("settings.githubStar.buttonAria")
+      }
+    });
+    const linkIconEl = linkEl.createSpan({ cls: "zz-github-star-button-icon", attr: { "aria-hidden": "true" } });
+    this.renderGithubMark(linkIconEl);
+    linkEl.createSpan({ cls: "zz-github-star-button-label", text: t("settings.githubStar.button") });
+
+    linkEl.addEventListener("click", (event) => {
+      const win = this.getWindow();
+      // 没有 window.open 时交给原生 <a target="_blank"> 处理。
+      if (!win || typeof win.open !== "function") return;
+      event.preventDefault();
+      win.open(GITHUB_REPO_URL, "_blank", "noopener,noreferrer");
+    });
+  }
+
+  /** 内联 GitHub Mark SVG：跟随 currentColor 主题色，不依赖外链图片或额外图标名。 */
+  private renderGithubMark(parentEl: HTMLElement): void {
+    const svgEl = parentEl.createSvg("svg", {
+      cls: "zz-github-mark",
+      attr: {
+        viewBox: "0 0 16 16",
+        width: "16",
+        height: "16",
+        fill: "currentColor",
+        "aria-hidden": "true",
+        focusable: "false"
+      }
+    });
+    svgEl.createSvg("path", {
+      attr: {
+        d: GITHUB_MARK_PATH
+      }
+    });
   }
 
   private createMoodId(): string {

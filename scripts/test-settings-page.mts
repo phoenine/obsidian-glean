@@ -1127,6 +1127,135 @@ console.log("心情编辑器：紧凑单行结构 / 预览 / 单实例色板");
   tab.hide();
 }
 
+console.log("GitHub 加星支持区：位置 / 文案 / 外链安全 / 主题样式");
+{
+  const { tab, container, win, saves } = setup();
+  const starSection = container.querySelector(".zz-github-star");
+  const lastChild = container.children[container.children.length - 1];
+  check(
+    "在所有设置分区之后渲染 GitHub 加星区（设置页底部）",
+    Boolean(starSection)
+      && lastChild === starSection
+      && Boolean(starSection?.querySelector(".zz-github-star-card"))
+      && starSection?.querySelector(".zz-github-star-text")?.textContent
+        === "如果 Glean 对你有帮助，欢迎到 GitHub 给项目加星。"
+      && starSection?.querySelector(".zz-github-star-repo")?.textContent === "phoenine/obsidian-glean",
+    container.children.map((child) => child.className).join(" | ")
+  );
+  const githubLink = starSection?.querySelector(".zz-github-star-button");
+  check(
+    "加星链接带 GitHub 图标与中文文案，指向固定仓库地址并安全打开新窗口",
+    githubLink?.tagName.toLowerCase() === "a"
+      && githubLink?.getAttribute("href") === "https://github.com/phoenine/obsidian-glean"
+      && githubLink?.getAttribute("target") === "_blank"
+      && githubLink?.getAttribute("rel") === "noopener noreferrer"
+      && githubLink?.getAttribute("aria-label") === "在 GitHub 上加星（打开 Glean 项目仓库）"
+      && githubLink?.getAttribute("title") === "在 GitHub 上加星（打开 Glean 项目仓库）"
+      && githubLink?.querySelector(".zz-github-star-button-label")?.textContent === "在 GitHub 上加星"
+      && Boolean(githubLink?.querySelector(".zz-github-star-button-icon .zz-github-mark"))
+      && Boolean(starSection?.querySelector(".zz-github-star-mark .zz-github-mark")),
+    `${githubLink?.getAttribute("href")} / ${githubLink?.getAttribute("rel")}`
+  );
+  const githubSvg = starSection?.querySelector(".zz-github-star-mark .zz-github-mark");
+  check(
+    "GitHub 图标使用跟随主题色的内联 SVG，无外链图片",
+    githubSvg?.tagName.toLowerCase() === "svg"
+      && githubSvg?.getAttribute("viewBox") === "0 0 16 16"
+      && githubSvg?.getAttribute("fill") === "currentColor"
+      && githubSvg?.getAttribute("aria-hidden") === "true"
+      && Boolean(githubSvg?.querySelector("path"))
+      && !container.querySelector("img")
+      && !container.querySelector("link")
+  );
+  const collectElements = (element: ReturnType<typeof getMockElement>): ReturnType<typeof getMockElement>[] => [
+    element,
+    ...element.children.flatMap((child) => collectElements(child))
+  ];
+  const starElements = starSection ? collectElements(starSection) : [];
+  check(
+    "加星区渲染节点不使用内联 style 属性",
+    starElements.length > 0 && starElements.every((element) => element.getAttribute("style") === null)
+  );
+  const settingsSource = await readFile("src/settings.ts", "utf8");
+  const sectionStart = settingsSource.indexOf("private renderGithubStarSection");
+  const sectionEnd = settingsSource.indexOf("private createMoodId", sectionStart);
+  const sectionSource = settingsSource.slice(sectionStart, sectionEnd);
+  check(
+    "设置页源码：加星区不写静态 inline style、不创建 style/link、不引入动态 require/electron",
+    sectionStart >= 0
+      && sectionEnd > sectionStart
+      && !/\.style\b/.test(sectionSource)
+      && !/\bstyle\s*:/.test(sectionSource)
+      && !/createEl\(\s*["'](?:style|link)["']/.test(sectionSource)
+      && !/createSvg\(\s*["'](?:style|link)["']/.test(sectionSource)
+      && !/\brequire\s*\(/.test(sectionSource)
+      && !/["']electron["']/.test(sectionSource)
+  );
+  const cssSource = await readFile("styles.css", "utf8");
+  check(
+    "styles.css 为加星区提供主题变量、hover 与 focus-visible 样式",
+    cssSource.includes(".zhaizhai-settings .zz-github-star {")
+      && cssSource.includes(".zhaizhai-settings .zz-github-star-card {")
+      && cssSource.includes(".zhaizhai-settings .zz-github-star-button:hover {")
+      && cssSource.includes(".zhaizhai-settings .zz-github-star-button:focus-visible {")
+      && cssSource.includes("var(--background-secondary)")
+      && cssSource.includes("var(--interactive-normal)")
+  );
+
+  const openedLinks: Array<{ url: string; target?: string; features?: string }> = [];
+  const openWin = win as unknown as { open?: (url: string, target?: string, features?: string) => unknown };
+  const originalOpen = openWin.open;
+  openWin.open = (url, target, features) => {
+    openedLinks.push({ url, target, features });
+    return null;
+  };
+  check("页面加载时不自动打开 GitHub 外链", openedLinks.length === 0 && saves() === 0);
+  const clickEvent = new MockEvent("click", { bubbles: true, cancelable: true });
+  githubLink?.dispatchEvent(clickEvent);
+  check(
+    "点击加星链接拦截默认导航并通过 window.open 在默认浏览器打开固定仓库地址",
+    clickEvent.defaultPrevented === true
+      && openedLinks.length === 1
+      && openedLinks[0].url === "https://github.com/phoenine/obsidian-glean"
+      && openedLinks[0].target === "_blank"
+      && (openedLinks[0].features ?? "").includes("noopener")
+      && (openedLinks[0].features ?? "").includes("noreferrer")
+      && saves() === 0
+  );
+
+  const languageSelect = container.querySelector(".zz-language-select");
+  if (languageSelect) {
+    languageSelect.value = "en";
+    fire(languageSelect, "change");
+    await flushMicrotasks();
+  }
+  check(
+    "切到英文后加星区文案即时更新为英文且链接地址不变",
+    container.querySelector(".zz-github-star-text")?.textContent
+      === "If Glean has been helpful to you, consider starring the project on GitHub."
+      && container.querySelector(".zz-github-star-button-label")?.textContent === "Star on GitHub"
+      && container.querySelector(".zz-github-star-button")?.getAttribute("aria-label")
+        === "Star Glean on GitHub (opens the project repository)"
+      && container.querySelector(".zz-github-star-button")?.getAttribute("href")
+        === "https://github.com/phoenine/obsidian-glean"
+  );
+  const languageSelectZh = container.querySelector(".zz-language-select");
+  if (languageSelectZh) {
+    languageSelectZh.value = "zh";
+    fire(languageSelectZh, "change");
+    await flushMicrotasks();
+  }
+  check(
+    "切回中文后加星区文案恢复中文",
+    container.querySelector(".zz-github-star-text")?.textContent
+      === "如果 Glean 对你有帮助，欢迎到 GitHub 给项目加星。"
+      && container.querySelector(".zz-github-star-button-label")?.textContent === "在 GitHub 上加星"
+  );
+  if (originalOpen) openWin.open = originalOpen;
+  else delete openWin.open;
+  tab.hide();
+}
+
 console.log("hide / display 清理与幂等");
 {
   const { tab, container, doc, win } = setup();

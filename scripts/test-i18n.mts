@@ -176,6 +176,19 @@ console.log("字典完整性与 t / 插值 / 运行时回退");
     })()
   );
   check(
+    "设置页 GitHub 加星文案中英齐全且为自然定稿",
+    t("settings.githubStar.body") === "如果 Glean 对你有帮助，欢迎到 GitHub 给项目加星。"
+      && t("settings.githubStar.button") === "在 GitHub 上加星"
+      && t("settings.githubStar.buttonAria") === "在 GitHub 上加星（打开 Glean 项目仓库）"
+      && translate("en", "settings.githubStar.body")
+        === "If Glean has been helpful to you, consider starring the project on GitHub."
+      && translate("en", "settings.githubStar.button") === "Star on GitHub"
+      && translate("en", "settings.githubStar.buttonAria")
+        === "Star Glean on GitHub (opens the project repository)"
+      && zh["settings.githubStar.body"].includes("GitHub")
+      && en["settings.githubStar.body"].includes("GitHub")
+  );
+  check(
     "mock getLanguage 默认返回 zh",
     getLanguage() === "zh"
   );
@@ -411,6 +424,18 @@ console.log("设置页英文渲染与切换");
       && languageOptions.map((option) => option.textContent).join(",") === "Follow Obsidian,简体中文,English",
     languageOptions.map((option) => `${option.value}=${option.textContent}`).join(" | ")
   );
+  const githubStarLink = container.querySelector(".zz-github-star-button");
+  check(
+    "en 设置页底部 GitHub 加星区文案与 aria 为英文且链接仍指向固定仓库",
+    container.querySelector(".zz-github-star-text")?.textContent
+      === "If Glean has been helpful to you, consider starring the project on GitHub."
+      && container.querySelector(".zz-github-star-repo")?.textContent === "phoenine/obsidian-glean"
+      && container.querySelector(".zz-github-star-button-label")?.textContent === "Star on GitHub"
+      && githubStarLink?.getAttribute("href") === "https://github.com/phoenine/obsidian-glean"
+      && githubStarLink?.getAttribute("aria-label") === "Star Glean on GitHub (opens the project repository)"
+      && githubStarLink?.getAttribute("target") === "_blank"
+      && githubStarLink?.getAttribute("rel") === "noopener noreferrer"
+  );
   const names = container.querySelectorAll(".setting-item-name").map((element) => element.textContent);
   check(
     "en 设置项名称与顺序：Interface language 在最前、Books / Excerpts folder 等为英文",
@@ -567,6 +592,14 @@ console.log("设置页英文渲染与切换");
       && container.querySelector(".zz-setting-language .setting-item-name")?.textContent === "界面语言"
       && container.querySelector(".zz-language-select")?.value === "zh"
       && container.querySelector(".zz-default-status-select")?.querySelectorAll("option")[0]?.textContent === "在读"
+  );
+  check(
+    "语言切回 zh 后 GitHub 加星区文案同步恢复中文",
+    container.querySelector(".zz-github-star-text")?.textContent
+      === "如果 Glean 对你有帮助，欢迎到 GitHub 给项目加星。"
+      && container.querySelector(".zz-github-star-button-label")?.textContent === "在 GitHub 上加星"
+      && container.querySelector(".zz-github-star-button")?.getAttribute("aria-label")
+        === "在 GitHub 上加星（打开 Glean 项目仓库）"
   );
   tab.hide();
   setLanguage("zh");

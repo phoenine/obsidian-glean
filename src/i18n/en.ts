@@ -118,6 +118,9 @@ export const en: TranslationDictionary = {
   "settings.advanced.bookCards.dataviewjs": "Dataview-compatible block (legacy)",
   "settings.advanced.brackets.name": "Wrap book titles in 《》",
   "settings.advanced.brackets.desc": "Name new book files 《Title》.md. Existing files stay unchanged.",
+  "settings.githubStar.body": "If Glean has been helpful to you, consider starring the project on GitHub.",
+  "settings.githubStar.button": "Star on GitHub",
+  "settings.githubStar.buttonAria": "Star Glean on GitHub (opens the project repository)",
 
   "welcome.title": "Welcome to Glean",
   "welcome.subtitle": "Turn book highlights into local Markdown cards and deepen your thinking with the Feynman technique and an AI coach.",
