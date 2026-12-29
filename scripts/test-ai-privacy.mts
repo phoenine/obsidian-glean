@@ -1377,6 +1377,11 @@ console.log("思考卡片 AI 思考引导 UI：隐藏图标入口、便签贴、
   globals.HTMLElement = MockElement;
   globals.window = doc.defaultView;
   try {
+    const findThinkingCard = (root: MockElement): MockElement | null => {
+      const title = root.querySelectorAll(".zz-card-head-title")
+        .find((el) => el.textContent?.includes("思考卡片"));
+      return title?.closest(".zz-card") ?? null;
+    };
     const partialDraft: ThinkingCard = {
       ...EMPTY_THINKING_CARD,
       topic: "受过的创伤不会消失。",
@@ -1680,10 +1685,72 @@ console.log("思考卡片 AI 思考引导 UI：隐藏图标入口、便签贴、
         && container.children[1].querySelector('[data-sticky-for]') === null
     );
 
+    // 6d. 已填写展示态：右上角编辑按钮仍保留且可重新进入编辑态
+    const savedDisplayRoot = container.children[1];
+    const savedThinkingCard = findThinkingCard(savedDisplayRoot);
+    const savedEditBtn = savedThinkingCard?.querySelector('.zz-card-head [aria-label="编辑思考卡片"]') as MockElement | undefined;
+    check(
+      "已填写展示态仍保留唯一的右上角编辑图标按钮，不误删展示态编辑入口",
+      Boolean(savedThinkingCard)
+        && savedThinkingCard?.querySelectorAll(".zz-card-head .zz-icon-btn").length === 1
+        && Boolean(savedEditBtn)
+        && savedEditBtn?.tagName === "button"
+        && savedDisplayRoot.querySelectorAll('[data-thinking-start="1"]').length === 0
+        && savedDisplayRoot.querySelectorAll('[data-start-with-prompt="1"]').length === 0
+    );
+    savedEditBtn?.click();
+    const reEditRoot = container.children[1];
+    check(
+      "点击展示态右上角编辑按钮可重新进入编辑态（6 个字段、保存/取消与取消编辑按钮均在）",
+      reEditRoot.querySelectorAll(".zz-field-grid textarea").length === 6
+        && reEditRoot.textContent.includes("保存思考")
+        && reEditRoot.textContent.includes("取消")
+        && Boolean(reEditRoot.querySelector('.zz-card-head [aria-label="取消编辑"]'))
+    );
+    (reEditRoot.querySelector('.zz-card-head [aria-label="取消编辑"]') as MockElement).click();
+    const restoredDisplayRoot = container.children[1];
+    check(
+      "编辑态点右上角取消退回已填写展示态并恢复唯一的编辑按钮",
+      Boolean(findThinkingCard(restoredDisplayRoot)?.querySelector('.zz-card-head [aria-label="编辑思考卡片"]'))
+        && restoredDisplayRoot.querySelectorAll(".zz-field-grid textarea").length === 0
+    );
+
     // 7. 空白卡兜底 + 展示态起点入口 + 换一个 + 贴到初理解 + 输入后隐去 + 切换摘抄清便签
     view.stepExcerpt(excerpt2);
     const blankDisplayRoot = container.children[1];
-    const startWithPromptBtn = blankDisplayRoot.querySelector('[data-start-with-prompt="1"]') as MockElement;
+    const blankThinkingCard = findThinkingCard(blankDisplayRoot);
+    const blankStartBtn = blankDisplayRoot.querySelector('[data-thinking-start="1"]') as MockElement;
+    const initialPromptBtn = blankDisplayRoot.querySelector('[data-start-with-prompt="1"]') as MockElement;
+    check(
+      "空白卡空态只保留「开始填写」一个进入编辑的入口，隐藏重复铅笔编辑按钮并保留 AI 起点按钮",
+      Boolean(blankThinkingCard)
+        && Boolean(blankStartBtn)
+        && blankStartBtn.textContent.includes("开始填写")
+        && blankStartBtn.hasClass("zz-btn-primary")
+        && Boolean(initialPromptBtn)
+        && initialPromptBtn.textContent.includes("先给一个起点问题")
+        && blankThinkingCard?.querySelectorAll(".zz-card-head .zz-icon-btn").length === 0
+        && blankThinkingCard?.querySelectorAll('.zz-card-head [aria-label="编辑思考卡片"]').length === 0
+        && blankThinkingCard?.querySelectorAll('.zz-card-head .zz-icon-btn, [data-thinking-start="1"]').length === 1
+    );
+    blankStartBtn.click();
+    const blankStartEditRoot = container.children[1];
+    check(
+      "点击空态唯一入口「开始填写」进入编辑态（6 个字段与保存/取消按钮）",
+      blankStartEditRoot.querySelectorAll(".zz-field-grid textarea").length === 6
+        && blankStartEditRoot.textContent.includes("保存思考")
+        && blankStartEditRoot.textContent.includes("取消")
+        && Boolean(blankStartEditRoot.querySelector('.zz-card-head [aria-label="取消编辑"]'))
+    );
+    (blankStartEditRoot.querySelector('.zz-card-head [aria-label="取消编辑"]') as MockElement).click();
+    const blankDisplayAfterCancel = container.children[1];
+    check(
+      "空态点击「开始填写」进入编辑后再取消，回到仍仅有唯一主入口的空态",
+      Boolean(blankDisplayAfterCancel.querySelector('[data-thinking-start="1"]'))
+        && findThinkingCard(blankDisplayAfterCancel)?.querySelectorAll(".zz-card-head .zz-icon-btn").length === 0
+        && blankDisplayAfterCancel.querySelectorAll('[aria-label="编辑思考卡片"]').length === 0
+    );
+    const startWithPromptBtn = blankDisplayAfterCancel.querySelector('[data-start-with-prompt="1"]') as MockElement;
     check(
       "空白卡展示态在 AI 启用时提供「先给一个起点问题」入口",
       Boolean(startWithPromptBtn) && startWithPromptBtn.textContent.includes("先给一个起点问题")
@@ -1762,9 +1829,13 @@ console.log("思考卡片 AI 思考引导 UI：隐藏图标入口、便签贴、
     view.selectedExcerptPath = excerpt2.path;
     view.editingThinkingPath = null;
     originalRender();
+    const offBlankRoot = container.children[1];
     check(
-      "AI 关闭时空卡展示态不显示「先给一个起点问题」",
-      container.children[1].querySelector('[data-start-with-prompt="1"]') === null
+      "AI 关闭时空卡展示态不显示「先给一个起点问题」，仍仅保留「开始填写」唯一入口且无重复铅笔按钮",
+      offBlankRoot.querySelector('[data-start-with-prompt="1"]') === null
+        && offBlankRoot.querySelectorAll('[data-thinking-start="1"]').length === 1
+        && findThinkingCard(offBlankRoot)?.querySelectorAll(".zz-card-head .zz-icon-btn").length === 0
+        && offBlankRoot.querySelectorAll('[aria-label="编辑思考卡片"]').length === 0
     );
     view.editingThinkingPath = excerpt2.path;
     originalRender();

@@ -517,7 +517,7 @@ export const en: TranslationDictionary = {
   "center.thinking.badgeSaved": "Saved",
   "center.thinking.editAria": "Edit thinking card",
   "center.thinking.save": "Save thinking",
-  "center.thinking.emptyText": "This card has no thinking yet. Use the button on the right to start the six Feynman steps.",
+  "center.thinking.emptyText": "This card has no thinking yet. Use \"Start writing\" to begin the six Feynman steps.",
   "center.thinking.start": "Start writing",
   "center.thinking.startWithPrompt": "One starting question",
   "center.thinking.finalMissing": "No final explanation yet. Use the pencil in the top right to add one.",

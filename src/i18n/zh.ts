@@ -536,7 +536,7 @@ export const zh = {
   "center.thinking.badgeSaved": "已保存",
   "center.thinking.editAria": "编辑思考卡片",
   "center.thinking.save": "保存思考",
-  "center.thinking.emptyText": "这张卡片还没有思考内容，点右侧开始写费曼六步。",
+  "center.thinking.emptyText": "这张卡片还没有思考内容，点「开始填写」开始写费曼六步。",
   "center.thinking.start": "开始填写",
   "center.thinking.startWithPrompt": "先给一个起点问题",
   "center.thinking.finalMissing": "还没写下最终解释，点右上角铅笔补充。",

@@ -3031,6 +3031,7 @@ export class ZhaiZhaiView extends ItemView {
     const editing = status === "loaded" && this.editingThinkingPath === path;
     const draft = editing ? this.thinkingDrafts.get(path) : undefined;
     const draftDirty = Boolean(editing && draft && data && isThinkingDraftDirty(draft, data.thinking));
+    const hasContent = Boolean(data && hasThinkingContent(data.thinking));
 
     const card = section(parent);
     const head = card.createDiv({ cls: "zz-card-head" });
@@ -3052,7 +3053,8 @@ export class ZhaiZhaiView extends ItemView {
       });
     }
 
-    if (status === "loaded") {
+    // 空态主入口由下方「开始填写」承担，右上角不再重复渲染铅笔编辑按钮；编辑态与已填写展示态保留。
+    if (status === "loaded" && data && (editing || hasContent)) {
       const editBtn = iconButton(
         head,
         editing ? t("center.excerpt.cancelEdit") : t("center.thinking.editAria"),
@@ -3158,9 +3160,10 @@ export class ZhaiZhaiView extends ItemView {
         }, { small: true });
         promptBtn.setAttribute("data-start-with-prompt", "1");
       }
-      iconTextButton(emptyActions, t("center.thinking.start"), "pencil", () => {
+      const startBtn = iconTextButton(emptyActions, t("center.thinking.start"), "pencil", () => {
         this.toggleThinkingEditing(excerpt);
       }, { primary: true, small: true });
+      startBtn.setAttribute("data-thinking-start", "1");
       return;
     }
 
