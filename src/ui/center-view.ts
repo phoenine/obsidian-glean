@@ -217,6 +217,13 @@ interface FocusState {
   end: number | null;
 }
 
+interface AnalogyFieldUi {
+  path: string;
+  button: HTMLButtonElement;
+  slot: HTMLElement;
+  textarea: HTMLTextAreaElement;
+}
+
 interface ExcerptNotesLoadEntry {
   status: NotesLoadStatus;
   mtime: number | null;
@@ -330,6 +337,7 @@ export class ZhaiZhaiView extends ItemView {
   private reviewErrors = new Map<string, string>();
   private reviewRequestSeq = 0;
   private focusState: FocusState | null = null;
+  private analogyUi: AnalogyFieldUi | null = null;
   private tooltipEl: HTMLElement | null = null;
   private tooltipTimer: number | null = null;
   private closed = false;
@@ -407,6 +415,7 @@ export class ZhaiZhaiView extends ItemView {
     this.editingThinkingPath = null;
     this.inlineEditExcerptPath = null;
     this.focusState = null;
+    this.analogyUi = null;
     this.ai.excerptPath = null;
     this.ai.analogyBusy = false;
     this.ai.analogies = null;
@@ -542,6 +551,7 @@ export class ZhaiZhaiView extends ItemView {
 
   render(): void {
     this.moodPaletteMap = null;
+    this.analogyUi = null;
     const root = this.containerEl.children[1] as HTMLElement;
     this.captureFocus(root);
     this.hideTooltip();
@@ -3082,13 +3092,18 @@ export class ZhaiZhaiView extends ItemView {
       label.createSpan({ cls: "zz-field-en", text: `· ${field.title}` });
     }
 
-    const activeAi = this.ai.excerptPath === excerpt.path;
-    if (field.key === "analogy" && isAiConfigEnabled(this.plugin.settings.aiModel)) {
-      const aiBtn = iconTextButton(head, t("center.thinking.suggestAnalogies"), "sparkles", () => {
+    const aiEnabled = field.key === "analogy" && isAiConfigEnabled(this.plugin.settings.aiModel);
+    let aiBtn: HTMLButtonElement | null = null;
+    let suggestionSlot: HTMLElement | null = null;
+    if (aiEnabled) {
+      aiBtn = iconTextButton(head, t("center.thinking.suggestAnalogies"), "sparkles", () => {
         void this.requestAnalogies(excerpt, { ...draft });
       }, { small: true, className: "zz-ai-inline-btn" });
-      aiBtn.disabled = activeAi && this.ai.analogyBusy;
-      this.renderAiSuggestion(fieldEl, excerpt);
+      this.syncAnalogyButton(aiBtn, excerpt);
+      suggestionSlot = fieldEl.createDiv({ cls: "zz-ai-suggestion-slot" });
+      this.renderAiSuggestion(suggestionSlot, excerpt);
+    } else if (field.key === "analogy") {
+      this.analogyUi = null;
     }
 
     const textarea = fieldEl.createEl("textarea", {
@@ -3107,45 +3122,85 @@ export class ZhaiZhaiView extends ItemView {
       current[field.key] = textarea.value;
       this.thinkingDrafts.set(excerpt.path, current);
     });
+    if (aiBtn && suggestionSlot) {
+      this.analogyUi = {
+        path: excerpt.path,
+        button: aiBtn,
+        slot: suggestionSlot,
+        textarea
+      };
+    }
   }
 
   /** 渲染类比候选建议区（编辑态，类比字段下方）。 */
-  private renderAiSuggestion(parent: HTMLElement, excerpt: Excerpt): void {
+  private renderAiSuggestion(slot: HTMLElement, excerpt: Excerpt): void {
+    slot.empty();
     if (!isAiConfigEnabled(this.plugin.settings.aiModel)) return;
     if (this.ai.excerptPath !== excerpt.path) return;
 
-    if (this.ai.analogyBusy) {
-      const loading = parent.createDiv({ cls: "zz-ai-suggestions" });
-      loading.createSpan({ cls: "zz-muted", text: t("center.thinking.aiThinking") });
-      return;
-    }
+    // 加载态由按钮上的 aria-busy / is-busy 表现，不插入占位块，避免字段下方内容高度抖动。
+    if (this.ai.analogyBusy) return;
     if (this.ai.analogyError) {
-      const err = parent.createDiv({ cls: "zz-ai-suggestions zz-ai-error" });
+      const err = slot.createDiv({ cls: "zz-ai-suggestions zz-ai-error" });
       err.createDiv({ cls: "zz-ai-error-text", text: this.ai.analogyError });
       return;
     }
     if (this.ai.analogies && this.ai.analogies.length > 0) {
-      const panel = parent.createDiv({ cls: "zz-ai-suggestions" });
+      const panel = slot.createDiv({ cls: "zz-ai-suggestions" });
       const panelHead = panel.createDiv({ cls: "zz-ai-sug-label" });
       panelHead.createSpan({ text: t("center.thinking.candidates") });
       const closeBtn = iconButton(panelHead, t("center.thinking.closeCandidates"), "x", () => {
         this.ai.analogies = null;
-        this.render();
+        const ui = this.analogyUi;
+        this.syncAnalogyUi(excerpt);
+        if (ui && ui.path === excerpt.path) ui.button.focus({ preventScroll: true });
       });
       closeBtn.addClass("zz-icon-btn-sm");
       for (const analogy of this.ai.analogies) {
         const item = panel.createEl("button", { cls: "zz-analogy-option", text: analogy });
         item.addEventListener("click", () => {
-          const current = this.thinkingDrafts.get(excerpt.path);
-          if (!current) return;
-          current.analogy = analogy;
-          this.thinkingDrafts.set(excerpt.path, current);
-          this.ai.analogies = null;
-          new Notice(t("center.notice.analogyFilled"));
-          this.render();
+          this.applyAnalogyCandidate(excerpt, analogy);
         });
       }
     }
+  }
+
+  private syncAnalogyButton(button: HTMLButtonElement, excerpt: Excerpt): void {
+    const busy = this.ai.excerptPath === excerpt.path && this.ai.analogyBusy;
+    button.disabled = false;
+    if (busy) {
+      // 保留按钮可聚焦与固定尺寸：点击期间只标记 aria-disabled / aria-busy，不把焦点踢回 body。
+      button.setAttribute("aria-busy", "true");
+      button.setAttribute("aria-disabled", "true");
+      button.addClass("is-busy");
+    } else {
+      button.removeAttribute("aria-busy");
+      button.removeAttribute("aria-disabled");
+      button.removeClass("is-busy");
+    }
+  }
+
+  private syncAnalogyUi(excerpt: Excerpt): void {
+    if (this.closed) return;
+    const ui = this.analogyUi;
+    if (!ui || ui.path !== excerpt.path) return;
+    this.syncAnalogyButton(ui.button, excerpt);
+    this.renderAiSuggestion(ui.slot, excerpt);
+  }
+
+  private applyAnalogyCandidate(excerpt: Excerpt, analogy: string): void {
+    const current = this.thinkingDrafts.get(excerpt.path);
+    if (!current) return;
+    current.analogy = analogy;
+    this.thinkingDrafts.set(excerpt.path, current);
+    this.ai.analogies = null;
+    const ui = this.analogyUi;
+    if (ui && ui.path === excerpt.path) {
+      ui.textarea.value = analogy;
+      ui.textarea.focus({ preventScroll: true });
+    }
+    this.syncAnalogyUi(excerpt);
+    new Notice(t("center.notice.analogyFilled"));
   }
 
   private renderCoachReviewCard(parent: HTMLElement, excerpt: Excerpt): void {
@@ -3276,15 +3331,16 @@ export class ZhaiZhaiView extends ItemView {
       new Notice(t("center.notice.aiCoachDisabled"));
       return;
     }
-    const bookName = this.plugin.books.getBookByKey(excerpt.bookKey ?? "")?.name ?? "";
     const targetPath = excerpt.path;
+    if (this.ai.excerptPath === targetPath && this.ai.analogyBusy) return;
+    const bookName = this.plugin.books.getBookByKey(excerpt.bookKey ?? "")?.name ?? "";
     const thinkingSnapshot: ThinkingCard = { ...draft };
     const quoteSnapshot = excerpt.quote ?? "";
     this.ai.excerptPath = targetPath;
     this.ai.analogyBusy = true;
     this.ai.analogies = null;
     this.ai.analogyError = null;
-    if (!this.closed) this.render();
+    this.syncAnalogyUi(excerpt);
     try {
       const analogies = await this.plugin.thinkingAi.recommendAnalogies(
         this.plugin.settings.aiModel, bookName, quoteSnapshot, thinkingSnapshot
@@ -3303,7 +3359,7 @@ export class ZhaiZhaiView extends ItemView {
       if (this.ai.excerptPath === targetPath) {
         this.ai.analogyBusy = false;
       }
-      if (!this.closed) this.render();
+      this.syncAnalogyUi(excerpt);
     }
   }
 

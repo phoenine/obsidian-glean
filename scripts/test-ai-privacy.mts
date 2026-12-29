@@ -6,12 +6,13 @@
  * - transport 发请求前同规则校验与关闭态友好错误；
  * - AI 关闭时摘抄详情不渲染教练入口/空态、已有点评只读、类比入口隐藏、兜底调用友好 Notice。
  */
+import { readFile } from "node:fs/promises";
 import {
   Notice,
   WorkspaceLeaf,
   setRequestUrlHandler
 } from "./mocks/obsidian-mock.ts";
-import { MockDocument } from "./mocks/dom-mock.ts";
+import { MockDocument, MockElement } from "./mocks/dom-mock.ts";
 import { DEFAULT_SETTINGS, normalizeSettings } from "../src/settings.ts";
 import {
   AI_RUNTIME_LABELS,
@@ -1098,6 +1099,277 @@ console.log("AI 关闭时摘抄详情与思考卡入口行为");
       JSON.stringify({ analogyError, analogyUiText: analogyUiText.slice(0, 300) })
     );
     setRequestUrlHandler(null);
+  }
+}
+
+/* =====================================================================
+   5. 思考卡片「推荐类比」：长文本候选容器约束 + 点击加载态稳定
+   ===================================================================== */
+console.log("思考卡片推荐类比：长文本候选容器约束与点击加载稳定性");
+{
+  const css = await readFile("styles.css", "utf8");
+  const extractRule = (selector: string): string => {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const match = new RegExp(`${escaped}\\s*\\{([^}]*)\\}`).exec(css);
+    return match?.[1] ?? "";
+  };
+  const declarations = (selector: string): Set<string> =>
+    new Set(
+      extractRule(selector)
+        .split(";")
+        .map((part) => part.replace(/\/\*[\s\S]*?\*\//g, "").trim().replace(/\s+/g, " "))
+        .filter(Boolean)
+    );
+  const suggestionsDecl = declarations(".zz-ai-suggestions");
+  const optionDecl = declarations(".zz-workspace .zz-analogy-option");
+  const slotDecl = declarations(".zz-ai-suggestion-slot");
+  const fieldGridDecl = declarations(".zz-field-grid");
+  check(
+    "候选类比绿色容器使用 border-box、全宽与最大宽度约束且自身可收缩",
+    suggestionsDecl.has("box-sizing: border-box")
+      && suggestionsDecl.has("width: 100%")
+      && suggestionsDecl.has("max-width: 100%")
+      && suggestionsDecl.has("min-width: 0")
+      && slotDecl.has("width: 100%")
+      && slotDecl.has("max-width: 100%")
+      && slotDecl.has("min-width: 0"),
+    `suggestions=${JSON.stringify([...suggestionsDecl])} slot=${JSON.stringify([...slotDecl])}`
+  );
+  check(
+    "候选类比条目覆盖按钮默认 nowrap/固定高度，长文本任意换行且不溢出",
+    optionDecl.has("box-sizing: border-box")
+      && optionDecl.has("display: block")
+      && optionDecl.has("height: auto")
+      && optionDecl.has("width: 100%")
+      && optionDecl.has("max-width: 100%")
+      && optionDecl.has("min-width: 0")
+      && optionDecl.has("white-space: normal")
+      && optionDecl.has("overflow-wrap: anywhere")
+      && optionDecl.has("word-break: break-word")
+      && optionDecl.has("text-align: left"),
+    JSON.stringify([...optionDecl])
+  );
+  check(
+    "思考字段网格关闭滚动锚定且空建议槽不占位，避免候选加载/展开顶动页面",
+    fieldGridDecl.has("overflow-anchor: none")
+      && css.includes(".zz-ai-suggestion-slot:empty {")
+      && extractRule(".zz-ai-suggestion-slot:empty").includes("display: none"),
+    extractRule(".zz-ai-suggestion-slot:empty")
+  );
+
+  const excerpt = {
+    file: { path: "读书卡片/e2.md", stat: { mtime: 1 } },
+    path: "读书卡片/e2.md",
+    bookKey: "book-key",
+    quote: "这是一段摘抄原文",
+    created: "2026/01/01"
+  } as unknown as Excerpt;
+  const path = excerpt.path;
+  const longCandidates = [
+    "点菜时对着菜单翻来覆去看了五遍还是定不下来，最后端上来的那道菜，多半是整桌最先被后悔的一道。",
+    "有人约你周末见面，你嘴上一直接说「到时候再看吧」，那大概不是日程没定，而是你心里不太想去，只是想找个不伤人的说法。",
+    "https://example.com/analogy/very-long-unbreaking-token-abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+  ];
+  let aiCalls = 0;
+  let resolveAnalogies: (value: string[]) => void = () => undefined;
+  let rejectAnalogies: (reason: unknown) => void = () => undefined;
+  const plugin = {
+    settings: settingsWithRuntime("ollama"),
+    books: {
+      getBookByKey: () => null,
+      getBookByPath: () => null,
+      listBooks: () => []
+    },
+    excerpts: {
+      listExcerpts: () => [excerpt],
+      readExcerptNotes: async () => ({ thinking: { ...EMPTY_THINKING_CARD }, review: null })
+    },
+    thinkingAi: {
+      recommendAnalogies: () => {
+        aiCalls += 1;
+        return new Promise<string[]>((resolve, reject) => {
+          resolveAnalogies = resolve;
+          rejectAnalogies = reject;
+        });
+      },
+      review: async () => {
+        throw new Error("review should not be called");
+      }
+    }
+  };
+  const doc = new MockDocument();
+  const container = doc.createElement("div");
+  container.appendChild(doc.createElement("div"));
+  container.appendChild(doc.createElement("div"));
+  const view = new ZhaiZhaiView(new WorkspaceLeaf() as never, plugin as never) as unknown as {
+    notesStates: Map<string, unknown>;
+    notesData: Map<string, unknown>;
+    ai: { excerptPath: string | null; analogies: string[] | null; analogyError: string | null; analogyBusy: boolean };
+    thinkingDrafts: Map<string, ThinkingCard>;
+    mode: string;
+    selectedExcerptPath: string | null;
+    editingThinkingPath: string | null;
+    containerEl: HTMLElement;
+    render(): void;
+  };
+  const globals = globalThis as unknown as { document: unknown; HTMLElement: unknown; window: unknown };
+  const previousGlobals = {
+    document: globals.document,
+    HTMLElement: globals.HTMLElement,
+    window: globals.window
+  };
+  globals.document = doc;
+  globals.HTMLElement = MockElement;
+  globals.window = doc.defaultView;
+  try {
+    const draft: ThinkingCard = { ...EMPTY_THINKING_CARD, topic: "主题", analogy: "旧类比" };
+    view.notesStates.set(path, { status: "loaded", mtime: 1, requestId: 1 });
+    view.notesData.set(path, { thinking: { ...draft }, review: null });
+    view.thinkingDrafts.set(path, draft);
+    view.mode = "excerpt-detail";
+    view.selectedExcerptPath = path;
+    view.editingThinkingPath = path;
+    view.containerEl = container as unknown as HTMLElement;
+    view.render();
+
+    let renderCalls = 0;
+    const originalRender = view.render.bind(view);
+    view.render = () => {
+      renderCalls += 1;
+      originalRender();
+    };
+
+    const root = container.children[1];
+    const stage = root.querySelector(".zz-stage")!;
+    (stage as unknown as { scrollTop: number }).scrollTop = 260;
+    const button = root.querySelector(".zz-ai-inline-btn") as MockElement;
+    const textarea = root.querySelector('textarea[data-field="analogy"]') as MockElement;
+    const field = button.closest(".zz-field")!;
+    const slot = field.querySelector(".zz-ai-suggestion-slot")!;
+    check(
+      "初始渲染生成推荐类比按钮、空建议槽与类比输入框",
+      Boolean(button)
+        && Boolean(slot)
+        && slot.textContent === ""
+        && button.textContent.includes("推荐类比")
+        && textarea.value === "旧类比"
+    );
+
+    button.focus();
+    button.click();
+    check(
+      "点击推荐类比后不整页重渲染、不移动滚动位置、不丢焦点、按钮尺寸/文案不变",
+      renderCalls === 0
+        && aiCalls === 1
+        && (stage as unknown as { scrollTop: number }).scrollTop === 260
+        && root.querySelector(".zz-stage") === stage
+        && root.querySelector(".zz-ai-inline-btn") === button
+        && doc.activeElement === button
+        && button.disabled === false
+        && button.getAttribute("aria-busy") === "true"
+        && button.getAttribute("aria-disabled") === "true"
+        && button.hasClass("is-busy")
+        && button.textContent === "推荐类比"
+        && root.querySelector(".zz-ai-suggestions") === null
+        && slot.textContent === ""
+        && root.querySelector('textarea[data-field="analogy"]') === textarea
+        && textarea.value === "旧类比"
+    );
+
+    button.click();
+    check(
+      "加载中重复点击不重复发起请求且不重渲染",
+      aiCalls === 1 && renderCalls === 0
+    );
+
+    resolveAnalogies(longCandidates);
+    await flushMicrotasks();
+    const panel = root.querySelector(".zz-ai-suggestions");
+    const items = root.querySelectorAll(".zz-analogy-option");
+    check(
+      "加载完成后候选面板原位出现：长中英文/URL 候选完整渲染且无内联样式",
+      renderCalls === 0
+        && (stage as unknown as { scrollTop: number }).scrollTop === 260
+        && root.querySelector(".zz-ai-inline-btn") === button
+        && doc.activeElement === button
+        && button.getAttribute("aria-busy") === null
+        && button.getAttribute("aria-disabled") === null
+        && !button.hasClass("is-busy")
+        && Boolean(panel)
+        && panel?.parentElement === slot
+        && panel?.getAttribute("style") === null
+        && panel?.style.cssText === ""
+        && items.length === longCandidates.length
+        && items.every((item) => item.tagName === "button"
+          && item.getAttribute("style") === null
+          && item.style.cssText === ""
+          && item.closest(".zz-ai-suggestions") === panel)
+        && items.map((item) => item.textContent).join("|") === longCandidates.join("|")
+        && root.querySelector('textarea[data-field="analogy"]') === textarea
+        && textarea.value === "旧类比",
+      JSON.stringify({
+        panel: Boolean(panel),
+        count: items.length,
+        styles: [panel?.getAttribute("style"), ...items.map((item) => item.getAttribute("style"))]
+      })
+    );
+
+    items[1].click();
+    await flushMicrotasks();
+    check(
+      "点击候选原地填入类比、关闭候选面板并保留滚动位置与焦点在类比输入框",
+      renderCalls === 0
+        && (stage as unknown as { scrollTop: number }).scrollTop === 260
+        && root.querySelector(".zz-ai-suggestions") === null
+        && root.querySelector('textarea[data-field="analogy"]') === textarea
+        && textarea.value === longCandidates[1]
+        && view.thinkingDrafts.get(path)?.analogy === longCandidates[1]
+        && doc.activeElement === textarea
+        && root.querySelector(".zz-ai-inline-btn") === button
+        && button.getAttribute("aria-busy") === null
+        && button.getAttribute("aria-disabled") === null
+        && Notice.messages.some((message) => message.includes("已填入「类比」字段"))
+    );
+
+    button.focus();
+    button.click();
+    rejectAnalogies(new Error("网络错误"));
+    await flushMicrotasks();
+    const errorPanel = root.querySelector(".zz-ai-error");
+    check(
+      "推荐类比失败时原位显示错误、恢复按钮状态，不重渲染也不移动滚动位置",
+      renderCalls === 0
+        && (stage as unknown as { scrollTop: number }).scrollTop === 260
+        && Boolean(errorPanel)
+        && errorPanel?.parentElement === slot
+        && (errorPanel?.textContent ?? "").includes("网络错误")
+        && root.querySelector(".zz-ai-inline-btn") === button
+        && button.getAttribute("aria-busy") === null
+        && button.getAttribute("aria-disabled") === null
+        && doc.activeElement === button
+        && textarea.value === longCandidates[1]
+    );
+
+    button.click();
+    resolveAnalogies(longCandidates);
+    await flushMicrotasks();
+    const closeBtn = root.querySelector(".zz-ai-sug-label .zz-icon-btn") as MockElement;
+    closeBtn.focus();
+    closeBtn.click();
+    check(
+      "关闭候选类比原位移除面板、焦点回到推荐按钮且不改动输入内容与页面滚动",
+      renderCalls === 0
+        && (stage as unknown as { scrollTop: number }).scrollTop === 260
+        && Boolean(closeBtn)
+        && root.querySelector(".zz-ai-suggestions") === null
+        && doc.activeElement === button
+        && textarea.value === longCandidates[1]
+        && view.thinkingDrafts.get(path)?.analogy === longCandidates[1]
+    );
+  } finally {
+    globals.document = previousGlobals.document;
+    globals.HTMLElement = previousGlobals.HTMLElement;
+    globals.window = previousGlobals.window;
   }
 }
 
