@@ -233,14 +233,6 @@ export class MockElement extends MockEventTarget {
     return this.ownText + this.children.map((child) => child.textContent).join("");
   }
 
-  /** 供文本节点点击判定测试使用：把 ownText 作为 3 号文本节点暴露出来。 */
-  get childNodes(): Array<{ nodeType: number; textContent: string | null } | MockElement> {
-    const nodes: Array<{ nodeType: number; textContent: string | null } | MockElement> = [];
-    if (this.ownText.length > 0) nodes.push({ nodeType: 3, textContent: this.ownText });
-    for (const child of this.children) nodes.push(child);
-    return nodes;
-  }
-
   set textContent(value: string) {
     this.ownText = value === undefined || value === null ? "" : String(value);
     for (const child of this.children) child.parentElement = null;

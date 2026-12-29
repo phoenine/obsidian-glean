@@ -1,10 +1,11 @@
 /**
  * 正文可选择 / 复制与卡片点击保护回归测试：
- * - 文本选区判断 helper 与 activeDocument 优先；
- * - 卡片点击调度：单击正文短延迟后仍打开，拖选松手不打开，双击 / 三击选词取消打开，
- *   选区出现 / 重渲染 / 组件关闭清理定时器与 selectionchange 监听；
+ * - 文本选区判断 helper（含 activeDocument 优先与全局 document 回退）；
+ * - 正文复制通过拖选实现：仅当存在非空活动选区时忽略松手后的 click；
+ * - 卡片内不保证双击选词：无选区时单击 / 双击正文均立即按原交互打开；
  * - 工作台书架卡（.zz-book-name）、摘抄卡（.zz-quote-text）、内嵌卡（.zz-be-excerpt）
  *   与旧 dataviewjs 模板（.x-quote）的真实文本 target 覆盖；
+ * - 旧模板无每卡定时器：连续点击不同卡片每次立即触发一次 openLinkText；
  * - styles.css 放开正文 user-select: text（含 -webkit 前缀），控件保持不可选且无新增 !important / :has。
  */
 import { readFile } from "node:fs/promises";
@@ -17,12 +18,9 @@ import { ZhaiZhaiView } from "../src/ui/center-view.ts";
 import { registerBookEmbedProcessor } from "../src/ui/book-embed-processor.ts";
 import { BOOK_EMBED_LANGUAGE } from "../src/utils/book-embed-logic.ts";
 import {
-  CARD_TEXT_CLICK_DELAY_MS,
-  createCardClickScheduler,
   getDocumentSelection,
   hasActiveTextSelection,
-  hasTextSelection,
-  isSelectableTextTarget
+  hasTextSelection
 } from "../src/utils/text-selection.ts";
 import { setLanguage } from "../src/i18n/index.ts";
 import { serializeThinkingCard, type ThinkingCard } from "../src/utils/thinking-card.ts";
@@ -39,15 +37,6 @@ function check(name: string, condition: boolean, detail?: string): void {
     failures += 1;
     console.error(`FAIL  ${name}${detail ? `\n  ${detail}` : ""}`);
   }
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-const WAIT_AFTER_DELAY_MS = CARD_TEXT_CLICK_DELAY_MS + 60;
-function waitCardClick(): Promise<void> {
-  return sleep(WAIT_AFTER_DELAY_MS);
 }
 
 const BOOK_NOTE = [
@@ -182,21 +171,13 @@ function createCenterView(doc: MockDocument, files: Record<string, string>) {
   return { app, view, root: container.children[1] };
 }
 
-interface EmbedHandle {
-  app: App;
-  container: MockElement;
-  child: { load(): void; unload(): void };
-  refreshListeners: Set<() => void>;
-}
-
-function mountEmbed(doc: MockDocument, files: Record<string, string>): EmbedHandle {
+function mountEmbed(doc: MockDocument, files: Record<string, string>) {
   placeGlobals(doc);
   const app = new App(files);
   const settings = normalizeSettings({ excerptsFolder: "读书卡片", language: "zh" });
   const books = new BookService(app as never, () => settings);
   const excerpts = new ExcerptService(app as never, () => settings, books);
   const handlers = new Map<string, (source: string, el: unknown, ctx: unknown) => unknown>();
-  const refreshListeners = new Set<() => void>();
   const plugin: Record<string, unknown> = {
     app,
     books,
@@ -205,11 +186,8 @@ function mountEmbed(doc: MockDocument, files: Record<string, string>): EmbedHand
     registerMarkdownCodeBlockProcessor(language: string, handler: (source: string, el: unknown, ctx: unknown) => unknown) {
       handlers.set(language, handler);
     },
-    registerBookEmbedRefresh(listener: () => void) {
-      refreshListeners.add(listener);
-      return () => {
-        refreshListeners.delete(listener);
-      };
+    registerBookEmbedRefresh() {
+      return () => undefined;
     },
     showExcerptInWorkspace() {
       return Promise.resolve();
@@ -226,13 +204,11 @@ function mountEmbed(doc: MockDocument, files: Record<string, string>): EmbedHand
   if (!handler) throw new Error("processor handler not registered");
   const container = doc.createElement("div");
   doc.body.appendChild(container);
-  const children: Array<{ load(): void; unload(): void }> = [];
   const ctx = {
     docId: "doc-select-test",
     sourcePath: "Books/认知觉醒.md",
     frontmatter: {},
     addChild(child: { load(): void; unload(): void }) {
-      children.push(child);
       child.load();
     },
     getSectionInfo() {
@@ -240,9 +216,7 @@ function mountEmbed(doc: MockDocument, files: Record<string, string>): EmbedHand
     }
   };
   handler("sort: random", container, ctx);
-  const child = children[0];
-  if (!child) throw new Error("book embed child not mounted");
-  return { app, container, child, refreshListeners };
+  return { app, container };
 }
 
 const CENTER_FILES = {
@@ -255,9 +229,9 @@ const EMBED_FILES = {
 };
 
 /* =====================================================================
-   1. 选区 helper / activeDocument / 调度器
+   1. 选区 helper 与 activeDocument 优先
    ===================================================================== */
-console.log("文本选区判断 helper 与点击调度器");
+console.log("文本选区判断 helper");
 {
   const doc = new MockDocument();
   placeGlobals(doc);
@@ -284,24 +258,6 @@ console.log("文本选区判断 helper 与点击调度器");
   setSelection(doc, "摘抄原文", true);
   check("折叠选区视为无活动选区", hasActiveTextSelection(doc) === false);
 
-  const textEl = doc.createElement("p");
-  textEl.textContent = "摘抄原文";
-  const blankEl = doc.createElement("article");
-  blankEl.appendChild(textEl);
-  const buttonEl = doc.createElement("button");
-  buttonEl.textContent = "编辑";
-  const tagEl = doc.createElement("span");
-  tagEl.addClass("x-tag");
-  tagEl.textContent = "#标签";
-  check(
-    "直接落在可选中文本节点的目标会被识别（用于延迟单击给双击 / 三击留取消窗口）",
-    isSelectableTextTarget(textEl) === true
-      && isSelectableTextTarget(blankEl) === false
-      && isSelectableTextTarget(buttonEl) === false
-      && isSelectableTextTarget(tagEl) === false
-  );
-
-  // activeDocument 优先，缺失时回退全局 document
   const activeDoc = new MockDocument();
   setSelection(doc, "全局文档选区");
   setSelection(activeDoc, "活跃文档选区");
@@ -316,7 +272,7 @@ console.log("文本选区判断 helper 与点击调度器");
     );
     globals.activeDocument = undefined;
     check(
-      "activeDocument 缺失时回退全局 document 选区",
+      "activeDocument 缺失时回退宿主窗口 document 选区",
       getDocumentSelection()?.toString() === "全局文档选区"
         && hasActiveTextSelection() === true
     );
@@ -325,61 +281,12 @@ console.log("文本选区判断 helper 与点击调度器");
     else globals.activeDocument = previousActive;
     setSelection(doc, "");
   }
-
-  // 调度器：单击文本短延迟打开；空白立即打开；双击 / detail>1 / 选区出现取消
-  setSelection(doc, "");
-  const scheduler = createCardClickScheduler({ delayMs: 20 });
-  let opens = 0;
-  scheduler.handleClick({ target: textEl, detail: 1 }, () => { opens += 1; });
-  check(
-    "调度器：单击文本进入延迟待执行且监听选区变化",
-    opens === 0 && scheduler.isPending() === true && doc.listenerCount("selectionchange") === 1
-  );
-  await sleep(40);
-  check(
-    "调度器：延迟结束无取消后执行打开并清理定时器 / 监听",
-    opens === 1 && scheduler.isPending() === false && doc.listenerCount("selectionchange") === 0
-  );
-
-  opens = 0;
-  scheduler.handleClick({ target: blankEl, detail: 1 }, () => { opens += 1; });
-  check(
-    "调度器：单击空白 / 非文本目标立即打开且不挂监听",
-    opens === 1 && scheduler.isPending() === false && doc.listenerCount("selectionchange") === 0
-  );
-
-  opens = 0;
-  scheduler.handleClick({ target: textEl, detail: 1 }, () => { opens += 1; });
-  scheduler.handleClick({ target: textEl, detail: 2 }, () => { opens += 1; });
-  await sleep(40);
-  check(
-    "调度器：后续 click detail>1 取消待执行打开",
-    opens === 0 && scheduler.isPending() === false && doc.listenerCount("selectionchange") === 0
-  );
-
-  opens = 0;
-  scheduler.handleClick({ target: textEl, detail: 1 }, () => { opens += 1; });
-  setSelection(doc, "新拖选文本");
-  doc.dispatchEvent(new MockEvent("selectionchange"));
-  check(
-    "调度器：活动选区出现立即取消待执行并移除监听",
-    opens === 0 && scheduler.isPending() === false && doc.listenerCount("selectionchange") === 0
-  );
-  setSelection(doc, "");
-  await sleep(40);
-  check("调度器：取消后延迟窗口过去仍不打开", opens === 0);
-
-  opens = 0;
-  setSelection(doc, "已有选区");
-  scheduler.handleClick({ target: textEl, detail: 1 }, () => { opens += 1; });
-  check("调度器：拖选后松手的 click 有活动选区不排队", opens === 0 && scheduler.isPending() === false);
-  setSelection(doc, "");
 }
 
 /* =====================================================================
    2. 工作台书架卡片与摘抄卡片（真实文本 target）
    ===================================================================== */
-console.log("工作台卡片：单击正文仍打开 / 拖选与双击不误触");
+console.log("工作台卡片：单击正文立即打开 / 拖选松手不误触");
 {
   const files = CENTER_FILES;
   const newCenter = () => {
@@ -388,7 +295,6 @@ console.log("工作台卡片：单击正文仍打开 / 拖选与双击不误触"
     return { doc, ...ctx };
   };
 
-  // 单击书名 .zz-book-name 仍打开书籍详情（延迟后）
   const main = newCenter();
   const bookName = main.root.querySelector(".zz-book-name");
   check(
@@ -398,19 +304,14 @@ console.log("工作台卡片：单击正文仍打开 / 拖选与双击不误触"
       && bookName?.textContent === "认知觉醒"
   );
   setSelection(main.doc, "");
-  click(bookName!, { detail: 1 });
-  check(
-    "单击 .zz-book-name 文本延迟窗口内暂不打开",
-    main.root.querySelector(".zz-book-detail-layout") === null
-  );
-  await waitCardClick();
+  click(bookName!);
   const detailLayout = main.root.querySelector(".zz-book-detail-layout");
   check(
-    "单击 .zz-book-name 文本在延迟后仍打开书籍详情",
+    "单击 .zz-book-name 正文立即打开书籍详情（无延迟）",
     Boolean(detailLayout) && detailLayout?.querySelector(".zz-excerpt-card") !== null
+      && main.doc.listenerCount("selectionchange") === 0
   );
 
-  // 单击摘抄原文 .zz-quote-text 仍打开摘抄详情
   const excerptCard = main.root.querySelector(".zz-excerpt-card");
   check(
     "书籍详情摘抄卡片渲染摘抄原文与批注文本",
@@ -419,141 +320,62 @@ console.log("工作台卡片：单击正文仍打开 / 拖选与双击不误触"
       && (excerptCard?.querySelector(".zz-insight-line")?.textContent ?? "").includes("批注内容")
   );
   setSelection(main.doc, "");
-  click(excerptCard!.querySelector(".zz-quote-text")!, { detail: 1 });
+  click(excerptCard!.querySelector(".zz-quote-text")!);
+  const readingGridImmediately = main.root.querySelector(".zz-reading-grid");
   check(
-    "单击 .zz-quote-text 文本延迟窗口内暂不进入摘抄详情",
-    main.root.querySelector(".zz-reading-grid") === null
-      && main.root.querySelector(".zz-book-detail-layout") !== null
+    "单击 .zz-quote-text 正文立即进入摘抄详情（无延迟）",
+    Boolean(readingGridImmediately)
+      && readingGridImmediately?.querySelector(".zz-hero-quote") !== null
   );
-  await waitCardClick();
-  await sleep(0);
+  await new Promise((resolve) => setTimeout(resolve, 0));
   const readingGrid = main.root.querySelector(".zz-reading-grid");
   check(
-    "单击 .zz-quote-text 文本在延迟后仍进入摘抄详情并渲染思考卡片 / 教练点评文本",
+    "摘抄详情渲染思考卡片 / 教练点评文本",
     Boolean(readingGrid)
-      && readingGrid?.querySelector(".zz-hero-quote") !== null
       && readingGrid?.querySelector(".zz-topic-caption") !== null
       && readingGrid?.querySelector(".zz-path-val") !== null
       && (readingGrid?.textContent ?? "").includes("教练点评亮点"),
     readingGrid?.textContent?.slice(0, 300)
   );
 
-  // 拖选书名 / 摘抄原文后松手不打开
+  // 拖选书名后松手不打开；清空选区后再次单击立即打开
   const dragBook = newCenter();
   setSelection(dragBook.doc, "认知觉醒");
-  click(dragBook.root.querySelector(".zz-book-name")!, { detail: 1 });
+  click(dragBook.root.querySelector(".zz-book-name")!);
   check(
     "拖选 .zz-book-name 后松手不打开书籍详情",
     dragBook.root.querySelector(".zz-book-card") !== null
       && dragBook.root.querySelector(".zz-book-detail-layout") === null
   );
-  await waitCardClick();
+  setSelection(dragBook.doc, "");
+  click(dragBook.root.querySelector(".zz-book-name")!);
   check(
-    "拖选书名后延迟窗口结束仍不打开",
-    dragBook.root.querySelector(".zz-book-detail-layout") === null
-      && dragBook.doc.listenerCount("selectionchange") === 0
+    "清空选区后单击 .zz-book-name 立即打开书籍详情",
+    dragBook.root.querySelector(".zz-book-detail-layout") !== null
   );
 
+  // 拖选摘抄原文后松手不进入详情；清空选区后再次单击立即进入
   const dragQuote = newCenter();
-  click(dragQuote.root.querySelector(".zz-book-name")!, { detail: 1 });
-  await waitCardClick();
+  click(dragQuote.root.querySelector(".zz-book-name")!);
   setSelection(dragQuote.doc, "摘抄原文第一句");
-  click(dragQuote.root.querySelector(".zz-quote-text")!, { detail: 1 });
+  click(dragQuote.root.querySelector(".zz-quote-text")!);
   check(
     "拖选 .zz-quote-text 后松手不进入摘抄详情",
     dragQuote.root.querySelector(".zz-reading-grid") === null
       && dragQuote.root.querySelector(".zz-book-detail-layout") !== null
   );
-  await waitCardClick();
+  setSelection(dragQuote.doc, "");
+  click(dragQuote.root.querySelector(".zz-quote-text")!);
   check(
-    "拖选摘抄原文后延迟窗口结束仍不进入详情",
-    dragQuote.root.querySelector(".zz-reading-grid") === null
+    "清空选区后单击 .zz-quote-text 立即进入摘抄详情",
+    dragQuote.root.querySelector(".zz-reading-grid") !== null
   );
 
-  // 双击选词（dblclick 取消）
-  const dblClickCtx = newCenter();
-  const dblBookName = dblClickCtx.root.querySelector(".zz-book-name")!;
-  click(dblBookName, { detail: 1 });
-  dblBookName.dispatchEvent(new MockEvent("dblclick", { bubbles: true }));
-  await waitCardClick();
-  check(
-    "双击 .zz-book-name 选词（dblclick 取消）不打开书籍详情",
-    dblClickCtx.root.querySelector(".zz-book-detail-layout") === null
-      && dblClickCtx.doc.listenerCount("selectionchange") === 0
-  );
-
-  // 双击摘抄原文选词（dblclick 取消）
-  const dblQuoteCtx = newCenter();
-  click(dblQuoteCtx.root.querySelector(".zz-book-name")!, { detail: 1 });
-  await waitCardClick();
-  const dblQuoteText = dblQuoteCtx.root.querySelector(".zz-quote-text")!;
-  click(dblQuoteText, { detail: 1 });
-  dblQuoteText.dispatchEvent(new MockEvent("dblclick", { bubbles: true }));
-  await waitCardClick();
-  check(
-    "双击 .zz-quote-text 选词（dblclick 取消）不进入摘抄详情",
-    dblQuoteCtx.root.querySelector(".zz-reading-grid") === null
-      && dblQuoteCtx.root.querySelector(".zz-book-detail-layout") !== null
-      && dblQuoteCtx.doc.listenerCount("selectionchange") === 0
-  );
-
-  // 双击第二击 detail>1 取消
-  const dblSecondCtx = newCenter();
-  const secondBookName = dblSecondCtx.root.querySelector(".zz-book-name")!;
-  click(secondBookName, { detail: 1 });
-  click(secondBookName, { detail: 2 });
-  await waitCardClick();
-  check(
-    "双击第二击 detail>1 取消 .zz-book-name 延迟打开",
-    dblSecondCtx.root.querySelector(".zz-book-detail-layout") === null
-      && dblSecondCtx.doc.listenerCount("selectionchange") === 0
-  );
-
-  // 延迟期间选区出现立即取消
-  const selectionCtx = newCenter();
-  const selectionBookName = selectionCtx.root.querySelector(".zz-book-name")!;
-  click(selectionBookName, { detail: 1 });
-  setSelection(selectionCtx.doc, "认知觉醒");
-  selectionCtx.doc.dispatchEvent(new MockEvent("selectionchange"));
-  check(
-    "文本单击延迟期间出现选区立即取消并移除监听",
-    selectionCtx.doc.listenerCount("selectionchange") === 0
-  );
-  await waitCardClick();
-  check(
-    "选区出现取消后不打开书籍详情",
-    selectionCtx.root.querySelector(".zz-book-detail-layout") === null
-  );
-
-  // 重渲染取消待执行打开
-  const rerenderCtx = newCenter();
-  setSelection(rerenderCtx.doc, "");
-  click(rerenderCtx.root.querySelector(".zz-book-name")!, { detail: 1 });
-  rerenderCtx.view.render();
-  await waitCardClick();
-  check(
-    "卡片重渲染取消待执行打开并清理监听",
-    rerenderCtx.root.querySelector(".zz-book-detail-layout") === null
-      && rerenderCtx.doc.listenerCount("selectionchange") === 0
-      && rerenderCtx.root.querySelector(".zz-book-card") !== null
-  );
-
-  // 组件关闭取消待执行打开并清理监听
-  const closeCtx = newCenter();
-  click(closeCtx.root.querySelector(".zz-book-name")!, { detail: 1 });
-  await closeCtx.view.onClose();
-  await waitCardClick();
-  check(
-    "工作台关闭取消待执行打开并清理监听",
-    closeCtx.root.querySelector(".zz-book-detail-layout") === null
-      && closeCtx.doc.listenerCount("selectionchange") === 0
-  );
-
-  // 空白 / 控件点击仍立即打开原交互
+  // 点击卡片空白处仍立即打开原交互
   const blankCtx = newCenter();
   click(blankCtx.root.querySelector(".zz-book-card")!);
   check(
-    "点击书架卡片空白处立即打开书籍详情（不等延迟）",
+    "点击书架卡片空白处立即打开书籍详情",
     blankCtx.root.querySelector(".zz-book-detail-layout") !== null
   );
 }
@@ -578,78 +400,35 @@ console.log("笔记内嵌 zhaizhai-book 卡片点击保护");
       && (singleCard?.querySelector(".zz-be-insight")?.textContent ?? "").includes("批注内容")
   );
   setSelection(single.doc, "");
-  click(singleCard!.querySelector(".zz-be-excerpt")!, { detail: 1 });
-  check(
-    "单击 .zz-be-excerpt 文本延迟窗口内暂不打开原文笔记",
-    single.app.workspace.openedLinks.length === 0
-  );
-  await waitCardClick();
+  click(singleCard!.querySelector(".zz-be-excerpt")!);
   const opened = single.app.workspace.openedLinks[single.app.workspace.openedLinks.length - 1];
   check(
-    "单击 .zz-be-excerpt 文本在延迟后仍打开原文笔记",
+    "单击 .zz-be-excerpt 正文立即打开原文笔记（无延迟）",
     single.app.workspace.openedLinks.length === 1 && opened?.linktext === "读书卡片/摘抄一.md"
   );
 
   const drag = newEmbed();
   setSelection(drag.doc, "摘抄原文第一句");
-  const dragEvent = click(drag.container.querySelector(".zz-be-excerpt")!, { detail: 1 });
+  const dragEvent = click(drag.container.querySelector(".zz-be-excerpt")!);
   check(
     "拖选内嵌卡片文本后松开不打开原文笔记（仍阻止冒泡）",
     drag.app.workspace.openedLinks.length === 0 && dragEvent.propagationStopped === true
   );
-  await waitCardClick();
+  setSelection(drag.doc, "");
+  click(drag.container.querySelector(".zz-be-excerpt")!);
   check(
-    "拖选内嵌卡片文本后延迟窗口结束仍不打开",
-    drag.app.workspace.openedLinks.length === 0 && drag.doc.listenerCount("selectionchange") === 0
-  );
-
-  const dbl = newEmbed();
-  const dblExcerpt = dbl.container.querySelector(".zz-be-excerpt")!;
-  click(dblExcerpt, { detail: 1 });
-  dblExcerpt.dispatchEvent(new MockEvent("dblclick", { bubbles: true }));
-  await waitCardClick();
-  check(
-    "双击 .zz-be-excerpt 选词（dblclick 取消）不打开原文笔记",
-    dbl.app.workspace.openedLinks.length === 0
-      && dbl.doc.listenerCount("selectionchange") === 0
-  );
-
-  const dblSecond = newEmbed();
-  const secondExcerpt = dblSecond.container.querySelector(".zz-be-excerpt")!;
-  click(secondExcerpt, { detail: 1 });
-  click(secondExcerpt, { detail: 2 });
-  await waitCardClick();
-  check(
-    "双击第二击 detail>1 取消 .zz-be-excerpt 延迟打开",
-    dblSecond.app.workspace.openedLinks.length === 0
+    "清空选区后单击 .zz-be-excerpt 正文立即打开原文笔记",
+    drag.app.workspace.openedLinks.length === 1
+      && drag.app.workspace.openedLinks[0].linktext === "读书卡片/摘抄一.md"
   );
 
   const blank = newEmbed();
+  setSelection(blank.doc, "");
   click(blank.container.querySelector(".zz-be-card")!);
   check(
-    "点击内嵌卡片空白处立即打开原文笔记（不等延迟）",
+    "点击内嵌卡片空白处立即打开原文笔记",
     blank.app.workspace.openedLinks.length === 1
       && blank.app.workspace.openedLinks[0].linktext === "读书卡片/摘抄一.md"
-  );
-
-  const rerender = newEmbed();
-  click(rerender.container.querySelector(".zz-be-excerpt")!, { detail: 1 });
-  for (const listener of [...rerender.refreshListeners]) listener();
-  await waitCardClick();
-  check(
-    "内嵌卡片重渲染取消待执行打开并清理监听",
-    rerender.app.workspace.openedLinks.length === 0
-      && rerender.doc.listenerCount("selectionchange") === 0
-  );
-
-  const unload = newEmbed();
-  click(unload.container.querySelector(".zz-be-excerpt")!, { detail: 1 });
-  unload.child.unload();
-  await waitCardClick();
-  check(
-    "内嵌卡片卸载取消待执行打开并清理监听",
-    unload.app.workspace.openedLinks.length === 0
-      && unload.doc.listenerCount("selectionchange") === 0
   );
 }
 
@@ -676,13 +455,6 @@ console.log("旧 dataviewjs x-card 模板点击保护");
         : {};
     }
 
-    get childNodes(): Array<{ nodeType: number; textContent: string | null } | TemplateFakeElement> {
-      const nodes: Array<{ nodeType: number; textContent: string | null } | TemplateFakeElement> = [];
-      if (this.text.length > 0) nodes.push({ nodeType: 3, textContent: this.text });
-      for (const child of this.children) nodes.push(child);
-      return nodes;
-    }
-
     createEl(tag: string, options: Record<string, unknown> = {}): TemplateFakeElement {
       const child = new TemplateFakeElement(tag, options);
       this.children.push(child);
@@ -698,31 +470,39 @@ console.log("旧 dataviewjs x-card 模板点击保护");
   const previousWindow = globals.window;
   let selectionState: { isCollapsed: boolean; text: string } = { isCollapsed: true, text: "" };
   try {
-    globals.window = {
-      getSelection: () => selectionState,
-      setTimeout: (handler: (...args: unknown[]) => void, timeout?: number) =>
-        globalThis.setTimeout(handler, timeout),
-      clearTimeout: (id: unknown) => globalThis.clearTimeout(id as ReturnType<typeof setTimeout>)
-    };
+    globals.window = { getSelection: () => selectionState };
     const code = templateSource.split("{{EXCERPTS_FOLDER}}").join("读书卡片");
     const renderTemplate = () => {
       const container = new TemplateFakeElement("div", { cls: "x-card-grid" });
+      const pages = [
+        {
+          file: { path: "读书卡片/摘抄一.md" },
+          quote: "摘抄原文第一句。",
+          insight: "批注内容。",
+          tags: "成长",
+          chapter: 2,
+          page: 12,
+          mood: "成长",
+          book: { path: "Books/认知觉醒.md" }
+        },
+        {
+          file: { path: "读书卡片/摘抄二.md" },
+          quote: "第二张摘抄原文。",
+          insight: "第二张批注。",
+          tags: "方法",
+          chapter: 3,
+          page: 18,
+          mood: "",
+          book: { path: "Books/认知觉醒.md" }
+        }
+      ];
       const dv = {
         current: () => ({ book_key: "KEYA" }),
         pages: () => ({
           where() {
             return this;
           },
-          array: () => [{
-            file: { path: "读书卡片/摘抄一.md" },
-            quote: "摘抄原文第一句。",
-            insight: "批注内容。",
-            tags: "成长",
-            chapter: 2,
-            page: 12,
-            mood: "成长",
-            book: { path: "Books/认知觉醒.md" }
-          }]
+          array: () => pages
         }),
         paragraph: () => undefined,
         el: () => container
@@ -735,69 +515,69 @@ console.log("旧 dataviewjs x-card 模板点击保护");
         }
       };
       new Function("dv", "app", code)(dv, app);
-      const card = container.children.find((child) => child.cls.includes("x-card"));
-      const clickHandler = card?.listeners.find((entry) => entry.type === "click")?.handler;
-      const dblclickHandler = card?.listeners.find((entry) => entry.type === "dblclick")?.handler;
-      const quoteEl = card?.children.find((child) => child.cls === "x-card-body")
-        ?.children.find((child) => child.cls === "x-quote");
-      return { card, clickHandler, dblclickHandler, quoteEl };
+      const cards = container.children.filter((child) => child.cls.includes("x-card"));
+      const entries = cards.map((card) => ({
+        card,
+        clickHandler: card.listeners.find((entry) => entry.type === "click")?.handler,
+        quoteEl: card.children.find((child) => child.cls === "x-card-body")
+          ?.children.find((child) => child.cls === "x-quote")
+      }));
+      return { cards, entries };
     };
 
     selectionState = { isCollapsed: true, text: "" };
+    openedLinks.length = 0;
     const first = renderTemplate();
     check(
-      "旧模板卡片渲染摘抄原文、批注、来源与章节页码",
-      Boolean(first.card) && Boolean(first.clickHandler) && Boolean(first.dblclickHandler)
-        && Boolean(first.quoteEl)
-        && first.quoteEl?.text.includes("摘抄原文") === true
-        && first.card?.children.some((child) => child.cls === "x-card-foot"
-          && child.children.some((foot) => foot.cls === "x-insight" && foot.text.includes("批注内容")))
+      "旧模板卡片渲染摘抄原文、批注、来源与章节页码，且每卡只挂 click 监听",
+      first.cards.length === 2
+        && first.cards.every((card) => card.listeners.length === 1
+          && card.listeners[0].type === "click")
+        && first.entries.every((entry) => Boolean(entry.clickHandler) && Boolean(entry.quoteEl))
+        && (first.entries[0].quoteEl?.text.includes("摘抄原文") === true
+          || first.entries[1].quoteEl?.text.includes("摘抄原文") === true)
+        && first.cards.some((card) => card.children.some((child) => child.cls === "x-card-foot"
+          && child.children.some((foot) => foot.cls === "x-insight" && foot.text.includes("批注内容"))))
     );
 
-    openedLinks.length = 0;
-    const single = renderTemplate();
-    single.clickHandler?.({ target: single.quoteEl, detail: 1 });
+    // 真实 .x-quote target 单击立即打开；连续单击两张卡各触发一次，无重复打开
+    const firstEntry = first.entries[0];
+    const secondEntry = first.entries[1];
+    const linkForEntry = (entry: (typeof first.entries)[number]): string =>
+      (entry.quoteEl?.text ?? "").includes("第二张") ? "读书卡片/摘抄二.md" : "读书卡片/摘抄一.md";
+    const firstLink = linkForEntry(firstEntry);
+    const secondLink = linkForEntry(secondEntry);
+    firstEntry.clickHandler?.({ target: firstEntry.quoteEl });
     check(
-      "旧模板单击 .x-quote 文本延迟窗口内暂不打开",
-      openedLinks.length === 0
+      "旧模板单击 .x-quote 正文立即触发一次 openLinkText",
+      openedLinks.length === 1 && openedLinks[0].linktext === firstLink
     );
-    await waitCardClick();
+    secondEntry.clickHandler?.({ target: secondEntry.quoteEl });
     check(
-      "旧模板单击 .x-quote 文本在延迟后仍触发 openLinkText",
-      openedLinks.length === 1
-        && openedLinks[0].linktext === "读书卡片/摘抄一.md"
-        && openedLinks[0].sourcePath === ""
-        && openedLinks[0].newLeaf === false
+      "旧模板连续单击第二张卡片同样立即触发一次，无重复打开",
+      openedLinks.length === 2
+        && openedLinks[1].linktext === secondLink
+        && firstLink !== secondLink
     );
 
+    // 拖选文本后松手不跳转；清空选区后再点立即打开
     openedLinks.length = 0;
-    const drag = renderTemplate();
     selectionState = { isCollapsed: false, text: "摘抄原文第一句" };
-    drag.clickHandler?.({ target: drag.quoteEl, detail: 1 });
-    await waitCardClick();
+    firstEntry.clickHandler?.({ target: firstEntry.quoteEl });
     check("旧模板拖选 .x-quote 文本后松开不触发 openLinkText", openedLinks.length === 0);
-
-    openedLinks.length = 0;
     selectionState = { isCollapsed: true, text: "" };
-    const dbl = renderTemplate();
-    dbl.clickHandler?.({ target: dbl.quoteEl, detail: 1 });
-    dbl.dblclickHandler?.({});
-    await waitCardClick();
-    check("旧模板双击 .x-quote 选词（dblclick 取消）不触发 openLinkText", openedLinks.length === 0);
-
-    openedLinks.length = 0;
-    const dblSecond = renderTemplate();
-    dblSecond.clickHandler?.({ target: dblSecond.quoteEl, detail: 1 });
-    dblSecond.clickHandler?.({ target: dblSecond.quoteEl, detail: 2 });
-    await waitCardClick();
-    check("旧模板双击第二击 detail>1 取消打开", openedLinks.length === 0);
-
-    openedLinks.length = 0;
-    const blank = renderTemplate();
-    blank.clickHandler?.({ target: blank.card });
+    firstEntry.clickHandler?.({ target: firstEntry.quoteEl });
     check(
-      "旧模板点击卡片空白处立即触发 openLinkText（不等延迟）",
-      openedLinks.length === 1 && openedLinks[0].linktext === "读书卡片/摘抄一.md"
+      "旧模板清空选区后单击 .x-quote 立即触发 openLinkText",
+      openedLinks.length === 1 && openedLinks[0].linktext === firstLink
+    );
+
+    // 点击卡片空白处立即打开
+    openedLinks.length = 0;
+    firstEntry.clickHandler?.({ target: firstEntry.card });
+    check(
+      "旧模板点击卡片空白处立即触发 openLinkText",
+      openedLinks.length === 1 && openedLinks[0].linktext === firstLink
     );
   } finally {
     globals.window = previousWindow;
@@ -877,29 +657,38 @@ console.log("styles.css 可选择文本与控件保护静态断言");
   const selectionSource = await readFile("src/utils/text-selection.ts", "utf8");
   const templateSource = await readFile("src/assets/book-cards.dataview.txt", "utf8");
   check(
-    "卡片点击处理器统一通过 scheduler 延迟文本单击并在重渲染 / 关闭时取消，不写内联 userSelect",
-    centerSource.includes("createCardClickScheduler()")
-      && centerSource.includes("this.cardClicks.handleClick(event, action)")
-      && centerSource.includes("this.cardClicks.cancel()")
-      && embedSource.includes("createCardClickScheduler()")
-      && embedSource.includes("this.cardClicks.handleClick(event")
-      && embedSource.includes("this.cardClicks.cancel()")
+    "卡片点击处理器统一仅以 hasActiveTextSelection 判断拖选，不写内联 userSelect",
+    centerSource.includes("hasActiveTextSelection()")
+      && centerSource.split("this.bindCardClick(card").length - 1 >= 2
+      && embedSource.includes("hasActiveTextSelection()")
       && importSource.includes("hasActiveTextSelection()")
       && !centerSource.includes("userSelect")
       && !embedSource.includes("userSelect")
       && !importSource.includes("userSelect")
   );
   check(
-    "调度器使用仓库 window 定时器包装与 activeDocument 优先读取，旧模板同步延迟 / 取消",
-    selectionSource.includes("scheduleTimeout")
-      && selectionSource.includes("cancelTimeout")
-      && selectionSource.includes("activeDocument")
-      && selectionSource.includes("selectionchange")
+    "选区 helper 优先 activeDocument、无调度器/定时器残留，旧模板仅保留选区判断",
+    selectionSource.includes("activeDocument")
+      && selectionSource.includes("hasActiveTextSelection")
+      && !selectionSource.includes("scheduleTimeout")
+      && !selectionSource.includes("CARD_TEXT_CLICK_DELAY_MS")
+      && !selectionSource.includes("createCardClickScheduler")
       && !/typeof\s+document\s*!==/.test(selectionSource)
-      && templateSource.includes("window.setTimeout")
-      && templateSource.includes("window.clearTimeout")
-      && templateSource.includes('addEventListener("dblclick"')
-      && templateSource.includes("event.detail > 1")
+      && !centerSource.includes("cardClicks")
+      && !centerSource.includes("dblclick")
+      && !embedSource.includes("cardClicks")
+      && !embedSource.includes("dblclick")
+      && templateSource.includes("getSelection")
+      && templateSource.includes("openLinkText(p.file.path")
+      && !templateSource.includes("setTimeout")
+      && !templateSource.includes("clearTimeout")
+      && !templateSource.includes("dblclick")
+  );
+  check(
+    "注释明确正文复制通过拖选且卡片内双击不保证选词",
+    selectionSource.includes("正文复制通过拖选")
+      && selectionSource.includes("卡片内不提供双击选词保护")
+      && templateSource.includes("正文复制通过拖选")
   );
 }
 
