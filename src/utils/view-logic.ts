@@ -303,20 +303,6 @@ export function hasThinkingContent(card: Pick<ThinkingCard, "topic" | "initial" 
   );
 }
 
-/** 思考卡片是否实质为空（六步去首尾空白后的总字符数 < 10，用于空白卡起点问题兜底）。 */
-export function isThinkingCardEffectivelyBlank(
-  card: Pick<ThinkingCard, "topic" | "initial" | "kid" | "gap" | "analogy" | "final"> | null | undefined
-): boolean {
-  if (!card) return true;
-  const total = card.topic.trim().length
-    + card.initial.trim().length
-    + card.kid.trim().length
-    + card.gap.trim().length
-    + card.analogy.trim().length
-    + card.final.trim().length;
-  return total < 10;
-}
-
 /** 无封面时按书名 / bookKey 稳定选取一张绿系书封渐变。 */
 export function coverPaletteIndex(seed: string, paletteCount: number): number {
   if (paletteCount <= 0) return 0;

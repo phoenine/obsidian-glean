@@ -2034,18 +2034,6 @@ body .x-card.zz-mood-xcard-themed .x-tag {
   font-size: 12px;
 }
 
-.zz-starter-slot {
-  display: flex;
-  flex-direction: column;
-  max-width: 100%;
-  min-width: 0;
-  width: 100%;
-}
-
-.zz-starter-slot:empty {
-  display: none;
-}
-
 .zz-field-grid {
   display: flex;
   flex-direction: column;
@@ -2274,23 +2262,6 @@ body .x-card.zz-mood-xcard-themed .x-tag {
   to {
     transform: rotate(360deg);
   }
-}
-
-/* 空白卡兜底按钮 */
-.zz-ai-inline-btn {
-  font-size: 11.5px;
-  height: 25px;
-  padding: 0 9px;
-}
-
-.zz-workspace .zz-ai-inline-btn[aria-disabled="true"] {
-  cursor: default;
-  opacity: 0.65;
-}
-
-.zz-workspace .zz-ai-inline-btn:focus-visible {
-  outline: 2px solid var(--zz-accent);
-  outline-offset: 2px;
 }
 
 /* 思考引导 / 候选面板槽位与外壳 */
@@ -2801,100 +2772,6 @@ body .x-card.zz-mood-xcard-themed .x-tag {
   background: var(--zz-sticky-tag-bg);
   border-color: var(--zz-sticky-border);
   color: var(--zz-sticky-accent);
-}
-
-/* 空白卡兜底起点问题 */
-.zz-starter-banner {
-  background: var(--zz-bg-soft);
-  border: 1px solid var(--zz-border-soft);
-  border-radius: var(--zz-radius-sm);
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-  max-width: 100%;
-  min-width: 0;
-  padding: 10px 12px;
-  width: 100%;
-}
-
-.zz-starter-banner.is-expanded {
-  border-color: var(--zz-border);
-}
-
-.zz-starter-row {
-  align-items: center;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  justify-content: space-between;
-}
-
-.zz-starter-copy {
-  align-items: center;
-  color: var(--zz-text-secondary);
-  display: inline-flex;
-  font-size: 12px;
-  font-weight: 500;
-  gap: 7px;
-}
-
-.zz-starter-copy .zz-ai-inline-icon {
-  color: var(--zz-accent);
-}
-
-.zz-starter-card {
-  background: var(--zz-surface);
-  border: 1px solid var(--zz-border-soft);
-  border-radius: 7px;
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  padding: 10px 11px;
-}
-
-.zz-starter-q-row {
-  align-items: flex-start;
-  display: flex;
-  gap: 7px;
-}
-
-.zz-starter-q-row .zz-ai-inline-icon {
-  color: var(--zz-accent);
-  margin-top: 3px;
-}
-
-.zz-starter-q {
-  color: var(--zz-text);
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 1.6;
-  overflow-wrap: anywhere;
-  word-break: break-word;
-}
-
-.zz-starter-sub {
-  align-items: flex-start;
-  color: var(--zz-muted);
-  display: flex;
-  font-size: 11.5px;
-  gap: 5px;
-  line-height: 1.5;
-  padding-left: 19px;
-}
-
-.zz-starter-sub .zz-ai-inline-icon {
-  color: var(--zz-faint);
-  margin-top: 2px;
-}
-
-.zz-starter-actions {
-  align-items: center;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  justify-content: flex-start;
-  padding-top: 2px;
 }
 
 /* 骨架加载态 */

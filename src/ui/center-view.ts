@@ -39,7 +39,6 @@ import {
   hasExcerptDraftConflict,
   hasThinkingContent,
   isExcerptNotesReady,
-  isThinkingCardEffectivelyBlank,
   isThinkingDraftDirty,
   planExcerptDeletion,
   readFileMtime,
@@ -250,20 +249,10 @@ interface FieldGuidanceState {
   checked: Record<number, boolean>;
 }
 
-interface StarterGuidanceState {
-  open: boolean;
-  busy: boolean;
-  requestId: number;
-  error: string | null;
-  items: GuidanceItem[];
-  index: number;
-}
-
 interface ThinkingGuidanceState {
   excerptPath: string | null;
   fields: Record<ThinkingFieldKey, FieldGuidanceState>;
   stickies: Partial<Record<ThinkingFieldKey, StickyNoteState>>;
-  starter: StarterGuidanceState;
 }
 
 interface ThinkingFieldUi {
@@ -277,7 +266,6 @@ interface ThinkingFieldUi {
 interface ThinkingCardUi {
   path: string;
   statusBadge: HTMLElement | null;
-  starterSlot: HTMLElement | null;
   fields: Partial<Record<ThinkingFieldKey, ThinkingFieldUi>>;
 }
 
@@ -306,15 +294,7 @@ function createEmptyThinkingGuidanceState(): ThinkingGuidanceState {
       analogy: createEmptyFieldGuidanceState(),
       final: createEmptyFieldGuidanceState()
     },
-    stickies: {},
-    starter: {
-      open: false,
-      busy: false,
-      requestId: 0,
-      error: null,
-      items: [],
-      index: 0
-    }
+    stickies: {}
   };
 }
 
@@ -416,7 +396,7 @@ export class ZhaiZhaiView extends ItemView {
   private excerptEditSessions = new ExcerptEditSessionStore();
   /** 异步读取实时快照打开编辑器的请求序号，用于丢弃过期打开请求。 */
   private editOpenSeq = 0;
-  /** 思考卡片六步 AI 引导、便签贴与空白卡起点状态（仅编辑态临时保存，绝不写入笔记）。 */
+  /** 思考卡片六步 AI 引导与便签贴状态（仅编辑态临时保存，绝不写入笔记）。 */
   private guidance: ThinkingGuidanceState = createEmptyThinkingGuidanceState();
   private guidanceRequestSeq = 0;
   /** AI 教练点评按目标路径记录进行中请求与最近错误，支持切换摘抄后仍写回原目标。 */
@@ -3083,11 +3063,9 @@ export class ZhaiZhaiView extends ItemView {
       const editDraft = draft ?? { ...data.thinking };
       if (!draft) this.thinkingDrafts.set(path, editDraft);
       this.ensureGuidancePath(path);
-      const starterSlot = card.createDiv({ cls: "zz-starter-slot" });
       this.thinkingUi = {
         path,
         statusBadge,
-        starterSlot,
         fields: {}
       };
       this.renderThinkingFields(card, excerpt, editDraft);
@@ -3104,7 +3082,6 @@ export class ZhaiZhaiView extends ItemView {
       });
       const save = actions.createEl("button", { cls: "zz-btn zz-btn-primary zz-btn-sm", text: t("center.thinking.save") });
       save.addEventListener("click", () => void this.saveThinking(excerpt));
-      this.syncStarterUi(excerpt);
       return;
     }
 
@@ -3131,20 +3108,6 @@ export class ZhaiZhaiView extends ItemView {
     this.render();
   }
 
-  private startThinkingWithStarter(excerpt: Excerpt): void {
-    const path = excerpt.path;
-    if (!isExcerptNotesReady(this.notesStates.get(path)?.status)) return;
-    const data = this.notesData.get(path);
-    if (!data) return;
-    this.editingThinkingPath = path;
-    if (!this.thinkingDrafts.has(path)) {
-      this.thinkingDrafts.set(path, { ...data.thinking });
-    }
-    this.resetThinkingGuidanceState();
-    this.render();
-    void this.requestStarterGuidance(excerpt);
-  }
-
   /** 展示态：思考路径在前，最终解释落在最底；主题在标题旁。 */
   private renderThinkingDisplay(parent: HTMLElement, excerpt: Excerpt, draft: ThinkingCard): void {
     if (!hasThinkingContent(draft)) {
@@ -3154,12 +3117,6 @@ export class ZhaiZhaiView extends ItemView {
         text: t("center.thinking.emptyText")
       });
       const emptyActions = emptyRow.createDiv({ cls: "zz-thinking-empty-actions" });
-      if (isAiConfigEnabled(this.plugin.settings.aiModel)) {
-        const promptBtn = iconTextButton(emptyActions, t("center.thinking.startWithPrompt"), "compass", () => {
-          this.startThinkingWithStarter(excerpt);
-        }, { small: true });
-        promptBtn.setAttribute("data-start-with-prompt", "1");
-      }
       const startBtn = iconTextButton(emptyActions, t("center.thinking.start"), "pencil", () => {
         this.toggleThinkingEditing(excerpt);
       }, { primary: true, small: true });
@@ -3311,7 +3268,6 @@ export class ZhaiZhaiView extends ItemView {
       this.thinkingUi = {
         path: excerpt.path,
         statusBadge: null,
-        starterSlot: null,
         fields: {}
       };
     }
@@ -3355,13 +3311,6 @@ export class ZhaiZhaiView extends ItemView {
         || state.error
       );
       if (!hasContent) state.open = false;
-    }
-    if (this.guidance.starter.busy) {
-      this.guidance.starter.busy = false;
-      this.guidance.starter.requestId = ++this.guidanceRequestSeq;
-      if (this.guidance.starter.items.length === 0 && !this.guidance.starter.error) {
-        this.guidance.starter.open = false;
-      }
     }
   }
 
@@ -3477,7 +3426,6 @@ export class ZhaiZhaiView extends ItemView {
       cardUi.statusBadge.toggleClass("is-active", !dirty);
       cardUi.statusBadge.setText(dirty ? t("center.thinking.badgeUnsaved") : t("center.thinking.badgeEditing"));
     }
-    this.syncStarterUi(excerpt);
     if (
       this.guidance.excerptPath === excerpt.path
       && this.guidance.fields.final.open
@@ -3810,141 +3758,6 @@ export class ZhaiZhaiView extends ItemView {
     new Notice(t("center.notice.stickyApplied"));
   }
 
-  private syncStarterUi(excerpt: Excerpt): void {
-    if (this.closed) return;
-    const cardUi = this.thinkingUi;
-    if (!cardUi || cardUi.path !== excerpt.path || !cardUi.starterSlot) return;
-    this.renderStarterBanner(cardUi.starterSlot, excerpt);
-  }
-
-  private renderStarterBanner(slot: HTMLElement, excerpt: Excerpt): void {
-    slot.empty();
-    if (!isAiConfigEnabled(this.plugin.settings.aiModel)) return;
-    const draft = this.thinkingDrafts.get(excerpt.path) ?? this.notesData.get(excerpt.path)?.thinking;
-    if (!isThinkingCardEffectivelyBlank(draft)) {
-      if (this.guidance.excerptPath === excerpt.path && (this.guidance.starter.open || this.guidance.starter.busy)) {
-        this.guidance.starter.open = false;
-        this.guidance.starter.busy = false;
-        this.guidance.starter.error = null;
-        this.guidance.starter.requestId = ++this.guidanceRequestSeq;
-      }
-      return;
-    }
-    this.ensureGuidancePath(excerpt.path);
-    const starter = this.guidance.starter;
-
-    if (!starter.open) {
-      const banner = slot.createDiv({ cls: "zz-starter-banner" });
-      const rowEl = banner.createDiv({ cls: "zz-starter-row" });
-      const copy = rowEl.createSpan({ cls: "zz-starter-copy" });
-      const copyIcon = copy.createSpan({ cls: "zz-ai-inline-icon" });
-      setIcon(copyIcon, "compass");
-      copy.createSpan({ text: t("center.thinking.starterLead") });
-      const openBtn = iconTextButton(rowEl, t("center.thinking.starterBtn"), "sparkles", () => {
-        void this.requestStarterGuidance(excerpt);
-      }, { small: true, className: "zz-ai-inline-btn" });
-      openBtn.setAttribute("data-starter-open", "1");
-      return;
-    }
-
-    const isLoading = starter.busy;
-    const isError = !isLoading && Boolean(starter.error);
-    const banner = slot.createDiv({
-      cls: isError ? "zz-starter-banner is-expanded zz-ai-error" : "zz-starter-banner is-expanded"
-    });
-    const head = banner.createDiv({ cls: "zz-ai-sug-head" });
-    const labelGroup = head.createDiv({ cls: "zz-ai-sug-label" });
-    const headIcon = labelGroup.createSpan({ cls: isLoading ? "zz-ai-inline-icon zz-spin" : "zz-ai-inline-icon" });
-    setIcon(headIcon, isLoading ? "loader" : isError ? "alert-triangle" : "compass");
-    labelGroup.createSpan({ text: t("center.thinking.starterHeader") });
-
-    const actions = head.createDiv({ cls: "zz-ai-sug-actions" });
-    if (!isLoading && !isError) {
-      const swapBtn = actions.createEl("button", {
-        cls: "zz-ai-mini-action",
-        attr: { type: "button", "data-starter-swap": "1" }
-      });
-      const swapIcon = swapBtn.createSpan({ cls: "zz-ai-inline-icon" });
-      setIcon(swapIcon, "refresh-cw");
-      swapBtn.createSpan({ text: t("center.thinking.starterSwap") });
-      swapBtn.addEventListener("click", () => {
-        void this.requestStarterGuidance(excerpt, { swap: true });
-      });
-    }
-    const closeBtn = iconButton(actions, t("center.common.close"), "x", () => {
-      this.closeStarterBanner(excerpt);
-    });
-    closeBtn.addClass("zz-icon-btn-sm");
-    closeBtn.setAttribute("data-starter-close", "1");
-
-    if (isLoading) {
-      const loadingRow = banner.createDiv({ cls: "zz-check-intro" });
-      const spin = loadingRow.createSpan({ cls: "zz-ai-inline-icon zz-spin" });
-      setIcon(spin, "loader");
-      loadingRow.createSpan({ text: t("center.thinking.aiThinking") });
-      this.renderGuidanceSkeleton(banner, 1, false);
-      return;
-    }
-
-    if (isError) {
-      const errBody = banner.createDiv({ cls: "zz-ai-error-body" });
-      const errText = errBody.createDiv({ cls: "zz-ai-error-text" });
-      const errIcon = errText.createSpan({ cls: "zz-ai-inline-icon" });
-      setIcon(errIcon, "alert-triangle");
-      errText.createSpan({ text: starter.error ?? "" });
-      const retryBtn = iconTextButton(errBody, t("center.common.retry"), "refresh-cw", () => {
-        void this.requestStarterGuidance(excerpt);
-      }, { small: true });
-      retryBtn.setAttribute("data-starter-retry", "1");
-      return;
-    }
-
-    const item = starter.items[starter.index % Math.max(starter.items.length, 1)];
-    if (!item) return;
-    const card = banner.createDiv({ cls: "zz-starter-card" });
-    const qRow = card.createDiv({ cls: "zz-starter-q-row" });
-    const qIcon = qRow.createSpan({ cls: "zz-ai-inline-icon" });
-    setIcon(qIcon, "lightbulb");
-    qRow.createDiv({ cls: "zz-starter-q", text: item.question });
-
-    const sub = card.createDiv({ cls: "zz-starter-sub" });
-    const subIcon = sub.createSpan({ cls: "zz-ai-inline-icon" });
-    setIcon(subIcon, "corner-down-right");
-    sub.createSpan({ text: item.start });
-
-    const cardActions = card.createDiv({ cls: "zz-starter-actions" });
-    const pinBtn = iconTextButton(cardActions, t("center.thinking.starterPinBtn"), "sticky-note", () => {
-      this.pinStarterToInitial(excerpt, item);
-    }, { small: true });
-    pinBtn.setAttribute("data-starter-pin", "1");
-  }
-
-  private closeStarterBanner(excerpt: Excerpt): void {
-    if (this.guidance.excerptPath !== excerpt.path) return;
-    const starter = this.guidance.starter;
-    starter.open = false;
-    starter.busy = false;
-    starter.error = null;
-    starter.requestId = ++this.guidanceRequestSeq;
-    this.syncStarterUi(excerpt);
-  }
-
-  private pinStarterToInitial(excerpt: Excerpt, item: GuidanceItem): void {
-    this.ensureGuidancePath(excerpt.path);
-    const starter = this.guidance.starter;
-    starter.open = false;
-    starter.busy = false;
-    starter.error = null;
-    starter.requestId = ++this.guidanceRequestSeq;
-    this.syncStarterUi(excerpt);
-    this.applyStickyNote(excerpt, "initial", {
-      angle: t("center.thinking.starterHeader"),
-      angleIcon: "compass",
-      question: item.question,
-      start: item.start
-    });
-  }
-
   private async requestFieldGuidance(
     excerpt: Excerpt,
     key: ThinkingFieldKey,
@@ -4009,61 +3822,6 @@ export class ZhaiZhaiView extends ItemView {
         config.apiKey
       );
       this.syncFieldGuidanceUi(excerpt, key);
-    }
-  }
-
-  private async requestStarterGuidance(
-    excerpt: Excerpt,
-    options: { swap?: boolean } = {}
-  ): Promise<void> {
-    if (!isAiConfigEnabled(this.plugin.settings.aiModel)) {
-      new Notice(t("center.notice.aiCoachDisabled"));
-      return;
-    }
-    const targetPath = excerpt.path;
-    this.ensureGuidancePath(targetPath);
-    const starter = this.guidance.starter;
-    if (starter.busy) return;
-
-    if (options.swap && starter.items.length > 0 && starter.index + 1 < starter.items.length) {
-      starter.index += 1;
-      starter.error = null;
-      this.syncStarterUi(excerpt);
-      return;
-    }
-
-    const config = this.plugin.settings.aiModel;
-    const input = this.buildThinkingGuidanceInput(excerpt);
-    const requestId = ++this.guidanceRequestSeq;
-    starter.open = true;
-    starter.busy = true;
-    starter.requestId = requestId;
-    starter.error = null;
-    this.syncStarterUi(excerpt);
-
-    const isStillValid = (): boolean => (
-      !this.closed
-      && this.guidance.excerptPath === targetPath
-      && starter.requestId === requestId
-      && starter.open
-    );
-
-    try {
-      const items = await this.plugin.thinkingAi.guide(config, input, "initial");
-      if (!isStillValid()) return;
-      starter.items = items;
-      starter.index = 0;
-      starter.busy = false;
-      starter.error = null;
-      this.syncStarterUi(excerpt);
-    } catch (error) {
-      if (!isStillValid()) return;
-      starter.busy = false;
-      starter.error = redactSensitiveText(
-        error instanceof Error ? error.message : String(error),
-        config.apiKey
-      );
-      this.syncStarterUi(excerpt);
     }
   }
 
