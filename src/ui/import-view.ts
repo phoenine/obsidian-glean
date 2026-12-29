@@ -399,20 +399,11 @@ export class ImportWorkspace {
     const summary = this.host.plugin.imports.summary();
     const intro = shell.createDiv({ cls: "zz-imp-intro-head" });
     intro.createEl("h2", { text: t("import.view.step1.title") });
-    intro.createEl("p", {
-      text: t("import.view.step1.intro")
-    });
 
     const grid = shell.createDiv({ cls: "zz-imp-source-grid" });
     this.renderSourceCard(grid, "kindle");
     this.renderSourceCard(grid, "apple");
     this.renderSourceCard(grid, "tauriview");
-
-    const notice = shell.createDiv({ cls: "zz-imp-notice-bar" });
-    this.icon(notice, "info");
-    const noticeBody = notice.createDiv();
-    const strong = noticeBody.createEl("strong", { text: t("import.view.step1.scopeStrong") });
-    strong.insertAdjacentText("afterend", t("import.view.step1.scopeBody"));
 
     const banner = shell.createDiv({ cls: "zz-imp-ledger-banner" });
     const stats = banner.createDiv({ cls: "zz-imp-ledger-stats" });
