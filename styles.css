@@ -10274,6 +10274,7 @@ body .x-card.zz-mood-xcard-themed .x-tag {
 .zhaizhai-settings,
 .zz-book-embed,
 body .x-card {
+  -webkit-user-select: text;
   user-select: text;
 }
 
@@ -10300,6 +10301,7 @@ body .x-card {
 .zz-book-embed .zz-be-tag,
 body .x-card button,
 body .x-card .x-tag {
+  -webkit-user-select: none;
   user-select: none;
 }
 

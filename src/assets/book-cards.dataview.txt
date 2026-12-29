@@ -28,26 +28,58 @@ if (!currentBookKey) {
         attr: mood ? { "data-zz-mood": mood } : {}
       });
 
-      // 点击整张卡片跳转；拖选文本或直接点选 / 双击文本时不误触跳转
+      // 点击整张卡片跳转；文本单击短延迟以保留双击/三击选词，拖选松手不误触
+      let clickTimer = null;
+      const cancelCardClick = () => {
+        if (clickTimer !== null) {
+          window.clearTimeout(clickTimer);
+          clickTimer = null;
+        }
+      };
+      card.addEventListener("dblclick", cancelCardClick);
       card.addEventListener("click", (event) => {
         const selection = typeof window !== "undefined" && typeof window.getSelection === "function"
           ? window.getSelection()
           : null;
-        if (selection && !selection.isCollapsed && String(selection).trim()) return;
+        if (selection && !selection.isCollapsed && String(selection).trim()) {
+          cancelCardClick();
+          return;
+        }
+        if (event && typeof event.detail === "number" && event.detail > 1) {
+          cancelCardClick();
+          return;
+        }
         const target = event && event.target;
         const nonText = target && typeof target.closest === "function"
           ? target.closest("button, .x-tag")
           : null;
+        let textTarget = false;
         if (!nonText && target && typeof target === "object") {
           const childNodes = target.childNodes;
           if (childNodes) {
             for (let i = 0; i < childNodes.length; i += 1) {
               const node = childNodes[i];
-              if (node && node.nodeType === 3 && String(node.textContent || "").trim()) return;
+              if (node && node.nodeType === 3 && String(node.textContent || "").trim()) {
+                textTarget = true;
+                break;
+              }
             }
           }
         }
-        app.workspace.openLinkText(p.file.path, "", false);
+        const openCard = () => {
+          clickTimer = null;
+          const currentSelection = typeof window !== "undefined" && typeof window.getSelection === "function"
+            ? window.getSelection()
+            : null;
+          if (currentSelection && !currentSelection.isCollapsed && String(currentSelection).trim()) return;
+          app.workspace.openLinkText(p.file.path, "", false);
+        };
+        cancelCardClick();
+        if (textTarget) {
+          clickTimer = window.setTimeout(openCard, 220);
+        } else {
+          openCard();
+        }
       });
 
       const head = card.createEl("div", { cls: "x-card-head" });

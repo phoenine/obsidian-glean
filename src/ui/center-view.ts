@@ -5,7 +5,7 @@ import { ZHAIZHAI_VIEW_TYPE, type Book, type Excerpt, type ZhaiZhaiViewMode } fr
 import { iconButton, iconTextButton, inlineIconSpan, section, text } from "../utils/dom";
 import { applyClassTokens } from "../utils/class-names";
 import { renderInsightCompact, renderInsightRich } from "../utils/insight-markdown";
-import { shouldIgnoreCardClick } from "../utils/text-selection";
+import { createCardClickScheduler } from "../utils/text-selection";
 import { getCurrentLocale, t, type TranslationKey, type TranslationVars } from "../i18n";
 import { statusLabel, thinkingFieldHint, thinkingFieldLabel } from "../i18n/labels";
 import {
@@ -292,6 +292,8 @@ export class ZhaiZhaiView extends ItemView {
   private exploreDetailSort: ExploreDetailSort = "newest";
   private docClickHandler: ((event: MouseEvent) => void) | null = null;
   private docKeydownHandler: ((event: KeyboardEvent) => void) | null = null;
+  /** 卡片文本单击延迟打开调度（拖选 / 双击取消，重渲染与关闭时清理）。 */
+  private readonly cardClicks = createCardClickScheduler();
 
   // P2 读书统计状态
   private statsWeeklyRange: StatsWeeklyRange = DEFAULT_STATS_WEEKLY_RANGE;
@@ -389,6 +391,7 @@ export class ZhaiZhaiView extends ItemView {
 
   async onClose(): Promise<void> {
     this.closed = true;
+    this.cardClicks.cancel();
     this.importWorkspace.dispose();
     if (this.docClickHandler) document.removeEventListener("click", this.docClickHandler);
     if (this.docKeydownHandler) document.removeEventListener("keydown", this.docKeydownHandler);
@@ -551,6 +554,7 @@ export class ZhaiZhaiView extends ItemView {
   // ============ 渲染入口 ============
 
   render(): void {
+    this.cardClicks.cancel();
     this.moodPaletteMap = null;
     this.analogyUi = null;
     const root = this.containerEl.children[1] as HTMLElement;
@@ -903,10 +907,15 @@ export class ZhaiZhaiView extends ItemView {
     item.createDiv({ text: value, cls: "zz-stat-value" });
   }
 
+  /** 卡片点击绑定：文本单击短延迟以保留双击/三击选词，空白与控件立即触发，双击取消待执行。 */
+  private bindCardClick(card: HTMLElement, action: () => void): void {
+    card.addEventListener("click", (event) => this.cardClicks.handleClick(event, action));
+    card.addEventListener("dblclick", () => this.cardClicks.cancel());
+  }
+
   private renderBookCard(parent: HTMLElement, book: Book): void {
     const card = parent.createEl("article", { cls: "zz-book-card" });
-    card.addEventListener("click", (event) => {
-      if (shouldIgnoreCardClick(event)) return;
+    this.bindCardClick(card, () => {
       this.selectedBookKey = book.bookKey || null;
       this.selectedBookPath = book.path;
       this.pendingBookPath = null;
@@ -2297,8 +2306,7 @@ export class ZhaiZhaiView extends ItemView {
       cls: `zz-excerpt-card${excerptPalette ? " zz-mood-themed" : ""}${options.selected ? " is-selected" : ""}${editing ? " is-editing" : ""}`
     });
     if (excerptPalette) applyMoodPalettePair(card, excerptPalette);
-    card.addEventListener("click", (event) => {
-      if (shouldIgnoreCardClick(event)) return;
+    this.bindCardClick(card, () => {
       if (this.inlineEditExcerptPath === excerpt.path) return;
       if (this.inlineEditExcerptPath) {
         this.excerptEditSessions.discard(this.inlineEditExcerptPath);

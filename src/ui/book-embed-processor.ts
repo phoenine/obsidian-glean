@@ -37,7 +37,7 @@ import {
 import { normalizeBookKey } from "../utils/book-key";
 import type { MoodPalettePair } from "../utils/mood-colors";
 import { renderInsightCompact } from "../utils/insight-markdown";
-import { shouldIgnoreCardClick } from "../utils/text-selection";
+import { createCardClickScheduler } from "../utils/text-selection";
 import { excerptPlaceLabel } from "../utils/view-logic";
 import { getCurrentLocale, t } from "../i18n";
 import { cancelTimeout, scheduleTimeout, type TimerHandle } from "../utils/timers";
@@ -94,6 +94,8 @@ export class BookEmbedRenderChild extends MarkdownRenderChild {
   private renderTimer: TimerHandle | null = null;
   private spinTimer: TimerHandle | null = null;
   private settingsUnsubscribe: (() => void) | null = null;
+  /** 卡片文本单击延迟打开调度（拖选 / 双击取消，重渲染与卸载时清理）。 */
+  private readonly cardClicks = createCardClickScheduler();
 
   private started = false;
   private unloaded = false;
@@ -134,6 +136,7 @@ export class BookEmbedRenderChild extends MarkdownRenderChild {
     if (this.unloaded) return;
     this.unloaded = true;
     this.waitingForCache = false;
+    this.cardClicks.cancel();
     if (this.renderTimer !== null) {
       cancelTimeout(this.renderTimer);
       this.renderTimer = null;
@@ -264,6 +267,7 @@ export class BookEmbedRenderChild extends MarkdownRenderChild {
     if (this.unloaded) return;
     const container = this.containerEl;
     if (!container) return;
+    this.cardClicks.cancel();
     if (this.renderTimer !== null) {
       cancelTimeout(this.renderTimer);
       this.renderTimer = null;
@@ -537,8 +541,14 @@ export class BookEmbedRenderChild extends MarkdownRenderChild {
 
     card.addEventListener("click", (event) => {
       event.stopPropagation();
-      if (shouldIgnoreCardClick(event)) return;
-      this.openOriginalNote(excerpt.path, Boolean(event.metaKey || event.ctrlKey));
+      const openInNewLeaf = Boolean(event.metaKey || event.ctrlKey);
+      this.cardClicks.handleClick(event, () => {
+        this.openOriginalNote(excerpt.path, openInNewLeaf);
+      });
+    });
+    card.addEventListener("dblclick", (event) => {
+      event.stopPropagation();
+      this.cardClicks.cancel();
     });
     card.addEventListener("keydown", (event) => {
       if (event.target !== card) return;
