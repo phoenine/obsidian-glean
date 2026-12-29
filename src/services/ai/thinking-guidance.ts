@@ -2,6 +2,7 @@ import { getCurrentLocale, t } from "../../i18n";
 import type { Book, Excerpt } from "../../types";
 import { isLegacyMatchKey, normalizeBookKey } from "../../utils/book-key";
 import { THINKING_FIELDS, type ThinkingCard } from "../../utils/thinking-card";
+import { parseJsonResponse } from "./ai-transport";
 
 export type GuidanceStep = "initial" | "kid" | "gap";
 export interface GuidanceItem {
@@ -108,7 +109,7 @@ export function parseGuidance(task: "topics" | "checks" | "analogies", raw: stri
 export function parseGuidance(task: GuidanceTask, raw: string): GuidanceItem[] | string[] {
   let payload: unknown;
   try {
-    payload = JSON.parse(raw);
+    payload = parseJsonResponse<unknown>(raw);
   } catch {
     throw new Error(t("ai.transport.invalidJson"));
   }

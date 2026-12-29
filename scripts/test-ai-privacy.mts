@@ -1886,7 +1886,23 @@ console.log("思考卡片 AI 思考引导 UI：隐藏图标入口、便签贴、
     check("各字段独立预算与同书摘抄上限", data().quote.length === 3000 && data().description.length === 1200
       && data().thinking.gap.length === 600 && data().relatedQuotes.length === 5
       && data().relatedQuotes.every((text: string) => text.length === 400));
-    for (reply of ["null", "{}", '{"topics":[]}', '{"topics":["one"]}', '{"topics":"text"}', '{PRIVATE}', 'prefix {"topics":["a","b"]}']) {
+    for (const [format, prefix, suffix] of [
+      ["Markdown 围栏", "```json\n", "\n```"],
+      ["前后说明", "Here is the result: ", " End."]
+    ]) {
+      reply = prefix + JSON.stringify({ topics: ["x".repeat(81), "A", "B", "C", "D"] }) + suffix;
+      check(`${format}主题仍过滤超长并保留前三条`, (await ai.recommendTopics(config, input)).join() === "A,B,C");
+      reply = prefix + JSON.stringify({ items: [item, { ...item, question: "How?" }] }) + suffix;
+      for (const step of ["initial", "kid", "gap"] as const) {
+        const items = await ai.guide(config, input, step);
+        check(`${format}引导 ${step}`, items.map(x => x.question).join() === "Why?,How?");
+      }
+      reply = prefix + JSON.stringify({ analogies: ["x".repeat(241), "First", "Second"] }) + suffix;
+      check(`${format}类比仍过滤超长项`, (await ai.recommendAnalogies(config, input)).join() === "First,Second");
+      reply = prefix + JSON.stringify({ checks: ["A?", "B?", "C?", "D?"] }) + suffix;
+      check(`${format}自检仍限三项`, (await ai.selfCheck(config, input)).join() === "A?,B?,C?");
+    }
+    for (reply of ["null", "{}", '{"topics":[]}', '{"topics":["one"]}', '{"topics":"text"}', '{PRIVATE}', 'prefix {"topics":PRIVATE} suffix', '```json\n{PRIVATE}\n```']) {
       const error = await errorOf(ai.recommendTopics(config, input));
       check("无效输出拒绝且不回显内容", !!error && !error.includes("PRIVATE"));
     }
