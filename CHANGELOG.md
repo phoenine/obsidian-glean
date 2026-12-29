@@ -13,11 +13,23 @@ All notable changes to this project are documented in this file. The format is b
 ### Changed
 
 - Release workflow publishes only `main.js`, `manifest.json`, and `styles.css`, without an extra ZIP asset.
+- Note card (`x-card`) mood theming now writes CSS custom properties directly to matching cards (`data-zz-mood` and legacy `x-mood-*`) and consumes them from `styles.css`, instead of injecting a runtime `<style>` element; light/dark colors and legacy class compatibility are preserved.
 - Automated review warning cleanup: popout-safe `window` timers, Obsidian `createSpan` / `createDiv` DOM helpers, `Error` promise rejections, `Vault.configDir` usage, simplified regex escapes, and removal of the `builtin-modules` dev dependency.
 
 ### Removed
 
 - Unused imports and variables in the Apple Books reader, book service, import service, import view, and delete excerpt modal.
+
+### Retained warnings
+
+The following automated review findings remain intentionally unchanged in 1.2.1:
+
+- CSS `!important` (7), `:has()` (2), and multi-column (`column-count`) rules: these affect visual/layout behavior across themes and user snippets; changing them without real Obsidian visual verification risks regressions.
+- `unsafe-any` and type-aware Obsidian API lint findings (cached frontmatter `any`, `require("electron")` desktop integration, and legacy dynamic loading paths): tightening them needs wider typed wrappers or runtime probes; dynamic loading is kept for desktop/platform safety.
+- Declarative settings API (`getSettingDefinitions`): migrating the four-section settings UI is a large refactor deferred to a later release.
+- `getLanguage` guard (`@since 1.8.7` vs `minAppVersion` 1.7.2): the call is guarded with `typeof getLanguage === "function"` and lives under `src/i18n/**`, which the official rule documents as an accepted compatibility guard.
+- Recommendations not implemented in 1.2.1: release artifact attestations/provenance and Clipboard / vault-enumeration disclosure wording. These need separate workflow and privacy review decisions rather than blocking error fixes.
+- Residual recommended lint findings in unrelated code (`@typescript-eslint/no-unnecessary-type-assertion`, `obsidianmd/prefer-active-doc`, `obsidianmd/prefer-instanceof`, `no-control-regex`, `no-unsafe-finally`, `no-empty-object-type`): recorded as warning-level follow-ups and not changed during this release-blocking fix.
 
 ## 1.2.0 - 2026-12-28
 

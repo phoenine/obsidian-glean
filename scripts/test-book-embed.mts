@@ -1097,11 +1097,13 @@ console.log("样式作用域与源码静态检查");
   const legacyTemplate = await readFile("src/assets/book-cards.dataview.txt", "utf8");
   const moodThemeSource = await readFile("src/utils/mood-theme.ts", "utf8");
   check(
-    "旧 dataviewjs 模板与 Item 69 mood-theme 原样保留可用",
+    "旧 dataviewjs 模板与 mood-theme 保留兼容钩子且改为卡片变量应用",
     legacyTemplate.includes("dv.pages(")
       && legacyTemplate.includes("x-card")
-      && moodThemeSource.includes('MOOD_THEME_STYLE_ID = "zz-mood-theme"')
-      && moodThemeSource.includes("buildMoodThemeCss")
+      && moodThemeSource.includes("buildMoodCardThemeMap")
+      && moodThemeSource.includes('MOOD_CARD_THEME_CLASS = "zz-mood-xcard-themed"')
+      && !moodThemeSource.includes('createEl("style")')
+      && !moodThemeSource.includes('createElement("style")')
   );
 }
 

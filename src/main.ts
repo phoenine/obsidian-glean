@@ -11,7 +11,7 @@ import { registerBookEmbedProcessor } from "./ui/book-embed-processor";
 import { ExcerptFormModal } from "./ui/excerpt-form-modal";
 import { ZhaiZhaiView } from "./ui/center-view";
 import { classifyZhaiZhaiLeaves, isMainAreaLeaf, type ExcerptReturnTo } from "./utils/view-logic";
-import { MoodThemeStyleController, createMoodThemeStyleHost } from "./utils/mood-theme";
+import { MoodThemeStyleController, createMoodThemeDocumentHost } from "./utils/mood-theme";
 import { getCurrentLocale, setLanguageFromSettings, t, type TranslationKey } from "./i18n";
 import { scheduleTimeout } from "./utils/timers";
 
@@ -30,6 +30,7 @@ export default class ZhaiZhaiPlugin extends Plugin {
   private unloaded = false;
   private settingTab: ZhaiZhaiSettingTab | null = null;
   private moodThemeStyle: MoodThemeStyleController | null = null;
+  private moodThemePopoutDocuments = new Set<Document>();
   private bookEmbedRefreshListeners = new Set<() => void>();
   private ribbonEl: HTMLElement | null = null;
   private commandsRegistered = false;
@@ -51,8 +52,10 @@ export default class ZhaiZhaiPlugin extends Plugin {
     }
     this.thinkingAi = new ThinkingAi();
 
-    // 笔记阅读视图 x-card 卡片跟随心情配色：注入全局样式，并在设置 / 摘抄刷新时重建。
-    this.moodThemeStyle = new MoodThemeStyleController(createMoodThemeStyleHost(document));
+    // 笔记阅读视图 x-card 卡片跟随心情配色：把 CSS 变量直接应用到卡片，并在设置 / 摘抄刷新时重建。
+    this.moodThemeStyle = new MoodThemeStyleController(
+      createMoodThemeDocumentHost(() => this.collectMoodThemeDocuments())
+    );
     this.refreshMoodTheme();
 
     this.registerView(ZHAIZHAI_VIEW_TYPE, (leaf) => new ZhaiZhaiView(leaf, this));
@@ -84,6 +87,15 @@ export default class ZhaiZhaiPlugin extends Plugin {
       void this.imports.handleVaultFileRenamed(oldPath, file.path).catch((error) => this.notifyImportLedgerError(error));
     }));
     this.registerEvent(this.app.metadataCache.on("changed", (file) => this.refreshViews(file.path)));
+    this.registerEvent(this.app.workspace.on("layout-change", () => this.moodThemeStyle?.sync()));
+    this.registerEvent(this.app.workspace.on("window-open", (_win, popoutWindow) => {
+      if (popoutWindow?.document) this.moodThemePopoutDocuments.add(popoutWindow.document);
+      this.moodThemeStyle?.sync();
+    }));
+    this.registerEvent(this.app.workspace.on("window-close", (_win, popoutWindow) => {
+      if (popoutWindow?.document) this.moodThemePopoutDocuments.delete(popoutWindow.document);
+      this.moodThemeStyle?.sync();
+    }));
 
     // 旧版本把拾墨挂在左右侧栏；布局恢复后清理这些遗留 leaf，必要时在中间主区重新打开。
     this.app.workspace.onLayoutReady(() => {
@@ -100,6 +112,7 @@ export default class ZhaiZhaiPlugin extends Plugin {
     this.ribbonEl = null;
     this.commandsRegistered = false;
     this.bookEmbedRefreshListeners.clear();
+    this.moodThemePopoutDocuments.clear();
     this.moodThemeStyle?.remove();
     this.moodThemeStyle = null;
   }
@@ -321,6 +334,24 @@ export default class ZhaiZhaiPlugin extends Plugin {
     if (!this.moodThemeStyle || !this.excerpts) return;
     const excerpts = this.excerpts.listExcerpts();
     this.moodThemeStyle.update(this.settings.moods, excerpts, this.settings.moodColors);
+  }
+
+  /** 收集需要应用 x-card 心情配色的文档：主文档、popout 窗口与工作区各 leaf 所属文档。 */
+  private collectMoodThemeDocuments(): Document[] {
+    const documents: Document[] = [];
+    const add = (doc: Document | null | undefined): void => {
+      if (doc && !documents.includes(doc)) documents.push(doc);
+    };
+    if (typeof activeDocument !== "undefined") add(activeDocument);
+    for (const doc of this.moodThemePopoutDocuments) add(doc);
+    const workspace = this.app.workspace;
+    if (workspace && typeof workspace.iterateAllLeaves === "function") {
+      workspace.iterateAllLeaves((leaf) => {
+        const containerEl = leaf?.view?.containerEl;
+        if (containerEl) add(containerEl.ownerDocument ?? null);
+      });
+    }
+    return documents;
   }
 
   /** 清理旧版本遗留在左右侧栏 / 非主区的拾墨 leaf，必要时迁移到中间主区。 */

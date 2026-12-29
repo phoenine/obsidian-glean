@@ -192,6 +192,44 @@
   --mc-text: var(--zz-mood-dark-text, var(--zz-text, var(--zz-form-text, inherit)));
 }
 
+/* 笔记内 dataviewjs 旧模板 x-card 心情配色：由 mood-theme 在卡片元素上写入
+   --zz-mood-card-light-* / --zz-mood-card-dark-* 内联 CSS 变量，这里提供静态规则消费，
+   不再向 document 注入 <style> 元素。 */
+body .x-card.zz-mood-xcard-themed {
+  --zz-mood-card-dot: var(--zz-mood-card-light-dot);
+  --zz-mood-card-bg: var(--zz-mood-card-light-bg);
+  --zz-mood-card-bg-end: var(--zz-mood-card-light-bg-end);
+  --zz-mood-card-border: var(--zz-mood-card-light-border);
+  --zz-mood-card-text: var(--zz-mood-card-light-text);
+  --zz-mood-card-stripe-from: var(--zz-mood-card-light-stripe-from);
+  --zz-mood-card-stripe-to: var(--zz-mood-card-light-stripe-to);
+  --zz-mood-card-tag-bg: var(--zz-mood-card-light-tag-bg);
+  --zz-mood-card-tag-text: var(--zz-mood-card-light-tag-text);
+  background: linear-gradient(180deg, var(--zz-mood-card-bg) 0%, var(--zz-mood-card-bg-end) 100%);
+  border-color: var(--zz-mood-card-border);
+}
+
+body.theme-dark .x-card.zz-mood-xcard-themed {
+  --zz-mood-card-dot: var(--zz-mood-card-dark-dot);
+  --zz-mood-card-bg: var(--zz-mood-card-dark-bg);
+  --zz-mood-card-bg-end: var(--zz-mood-card-dark-bg-end);
+  --zz-mood-card-border: var(--zz-mood-card-dark-border);
+  --zz-mood-card-text: var(--zz-mood-card-dark-text);
+  --zz-mood-card-stripe-from: var(--zz-mood-card-dark-stripe-from);
+  --zz-mood-card-stripe-to: var(--zz-mood-card-dark-stripe-to);
+  --zz-mood-card-tag-bg: var(--zz-mood-card-dark-tag-bg);
+  --zz-mood-card-tag-text: var(--zz-mood-card-dark-tag-text);
+}
+
+body .x-card.zz-mood-xcard-themed::after {
+  background: linear-gradient(90deg, var(--zz-mood-card-stripe-from) 0%, var(--zz-mood-card-stripe-to) 100%);
+}
+
+body .x-card.zz-mood-xcard-themed .x-tag {
+  background: var(--zz-mood-card-tag-bg);
+  color: var(--zz-mood-card-tag-text);
+}
+
 .zhaizhai-view *,
 .zhaizhai-view *::before,
 .zhaizhai-view *::after {

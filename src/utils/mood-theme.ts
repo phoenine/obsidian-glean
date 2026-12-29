@@ -1,11 +1,12 @@
 /**
  * 笔记阅读视图读书卡片（dataviewjs 渲染的 .x-card）动态心情配色：
  * - 复用 mood-colors / explore-logic 统一解析（设置 moods + 摘抄遗留心情 + 配置色），
- *   把浅 / 深色 MoodPalette 转成作用域限定在 .x-card 的 CSS 变量与规则；
- * - 同时生成新模板稳定钩子 `.x-card.zz-mood[data-zz-mood="..."]` 与旧模板兼容
- *   `.x-card.x-mood-<name>` 的卡片 / ::after / .x-tag 规则；
- * - 所有心情名经 CSS 转义，颜色 token 均为校验过的 hex，避免任意 CSS 注入；
- * - 纯函数生成 CSS + 轻量 DOM 宿主 / 控制器，便于 Node 测试与 onload/onunload 生命周期管理。
+ *   把浅 / 深色 MoodPalette 转成卡片 token；
+ * - 不向 document 注入 <style> / <link> 元素：令牌以 CSS 自定义属性直接写到匹配的 .x-card 元素上，
+ *   背景 / 渐变条 / 标签等静态样式由 styles.css 的 .x-card.zz-mood-xcard-themed 规则消费；
+ * - 兼容新模板 data-zz-mood 属性与旧模板 x-mood-* 类名；通过 MutationObserver 覆盖阅读视图、
+ *   工作台与 popout 窗口的新增卡片，卸载时断开监听并清理内联变量与标记类；
+ * - 纯逻辑可在 Node 测试与无浏览器环境直接验证。
  */
 import type { Excerpt } from "../types";
 import { resolveMoodPaletteMap } from "./explore-logic";
@@ -17,8 +18,8 @@ import {
   type MoodPalettePair
 } from "./mood-colors";
 
-/** 注入到阅读视图 head 的全局样式元素 id。 */
-export const MOOD_THEME_STYLE_ID = "zz-mood-theme";
+/** 动态配色应用到卡片后添加的标记类（styles.css 静态规则与清理用）。 */
+export const MOOD_CARD_THEME_CLASS = "zz-mood-xcard-themed";
 
 const MIN_TEXT_CONTRAST = 4.5;
 
@@ -89,257 +90,258 @@ export function deriveMoodCardThemeTokens(palette: MoodPalettePair): MoodCardThe
   };
 }
 
-function isCssIdentifierCodeUnit(codeUnit: number): boolean {
-  return (
-    codeUnit >= 0x80 ||
-    codeUnit === 0x2d ||
-    codeUnit === 0x5f ||
-    (codeUnit >= 0x30 && codeUnit <= 0x39) ||
-    (codeUnit >= 0x41 && codeUnit <= 0x5a) ||
-    (codeUnit >= 0x61 && codeUnit <= 0x7a)
-  );
-}
+const CARD_TOKEN_VAR_KEYS: ReadonlyArray<readonly [keyof MoodCardThemeTokens, string]> = [
+  ["dot", "dot"],
+  ["bg", "bg"],
+  ["bgEnd", "bg-end"],
+  ["border", "border"],
+  ["text", "text"],
+  ["stripeFrom", "stripe-from"],
+  ["stripeTo", "stripe-to"],
+  ["tagBg", "tag-bg"],
+  ["tagText", "tag-text"]
+];
+
+/** 卡片上会写入的全部内联 CSS 自定义属性名（卸载与失配清理时逐一移除）。 */
+export const MOOD_CARD_THEME_VAR_NAMES: readonly string[] = [
+  ...CARD_TOKEN_VAR_KEYS.map(([, suffix]) => `--zz-mood-card-light-${suffix}`),
+  ...CARD_TOKEN_VAR_KEYS.map(([, suffix]) => `--zz-mood-card-dark-${suffix}`)
+];
 
 /**
- * 等价于 CSS.escape 的标识符转义实现（不依赖浏览器全局 CSS.escape）：
- * 处理空格、引号、反斜杠、分号、花括号、`</style>` 等潜在注入字符。
+ * 解析心情集合（设置 ∪ 摘抄遗留）为每张卡片使用的浅 / 深色 token 映射。
+ * 任意心情名只作为 Map 键查找，不参与 CSS 选择器或字符串拼接。
  */
-export function escapeCssIdentifier(value: unknown): string {
-  const input = String(value ?? "");
-  let result = "";
-  for (let index = 0; index < input.length; index += 1) {
-    const codeUnit = input.charCodeAt(index);
-    const char = input.charAt(index);
-    if (codeUnit === 0x0000) {
-      result += "\uFFFD";
-      continue;
-    }
-    if (
-      (codeUnit >= 0x0001 && codeUnit <= 0x001f) ||
-      codeUnit === 0x007f ||
-      (index === 0 && codeUnit >= 0x0030 && codeUnit <= 0x0039) ||
-      (index === 1 && codeUnit >= 0x0030 && codeUnit <= 0x0039 && input.charCodeAt(0) === 0x002d)
-    ) {
-      result += `\\${codeUnit.toString(16)} `;
-      continue;
-    }
-    if (index === 0 && input.length === 1 && codeUnit === 0x002d) {
-      result += `\\${char}`;
-      continue;
-    }
-    if (codeUnit === 0x003c) {
-      result += "\\3c ";
-      continue;
-    }
-    if (codeUnit === 0x003e) {
-      result += "\\3e ";
-      continue;
-    }
-    if (isCssIdentifierCodeUnit(codeUnit)) {
-      result += char;
-      continue;
-    }
-    result += `\\${char}`;
-  }
-  return result;
-}
-
-function isCssStringSafeChar(codeUnit: number): boolean {
-  return (
-    codeUnit >= 0x80 ||
-    codeUnit === 0x2e ||
-    codeUnit === 0x2d ||
-    codeUnit === 0x5f ||
-    (codeUnit >= 0x30 && codeUnit <= 0x39) ||
-    (codeUnit >= 0x41 && codeUnit <= 0x5a) ||
-    (codeUnit >= 0x61 && codeUnit <= 0x7a)
-  );
-}
-
-/**
- * 转义 CSS 双引号字符串 / 属性选择器值内容：
- * 控制字符用十六进制转义；ASCII 标点与空白（包括 `"`、`'`、`\`、空格、`;`、`{}`、
- * `:`、`<`、`>`、`/`）一律反斜杠转义，`</style>` 不会以原始形态出现在样式文本中。
- */
-export function escapeCssString(value: unknown): string {
-  const input = String(value ?? "");
-  let result = "";
-  for (let index = 0; index < input.length; index += 1) {
-    const codeUnit = input.charCodeAt(index);
-    const char = input.charAt(index);
-    if (codeUnit === 0x0000) {
-      result += "\uFFFD";
-      continue;
-    }
-    if (codeUnit <= 0x001f || codeUnit === 0x007f) {
-      result += `\\${codeUnit.toString(16)} `;
-      continue;
-    }
-    if (codeUnit === 0x003c) {
-      result += "\\3c ";
-      continue;
-    }
-    if (codeUnit === 0x003e) {
-      result += "\\3e ";
-      continue;
-    }
-    if (isCssStringSafeChar(codeUnit)) {
-      result += char;
-      continue;
-    }
-    result += `\\${char}`;
-  }
-  return result;
-}
-
-function formatSelectorBlock(selectors: readonly string[], declarations: readonly string[]): string {
-  return `${selectors.join(",\n")} {\n${declarations.join("\n")}\n}`;
-}
-
-function formatCardDeclarations(tokens: MoodCardThemeTokens): string[] {
-  return [
-    `  --zz-mood-card-dot: ${tokens.dot};`,
-    `  --zz-mood-card-bg: ${tokens.bg};`,
-    `  --zz-mood-card-bg-end: ${tokens.bgEnd};`,
-    `  --zz-mood-card-border: ${tokens.border};`,
-    `  --zz-mood-card-text: ${tokens.text};`,
-    `  --zz-mood-card-stripe-from: ${tokens.stripeFrom};`,
-    `  --zz-mood-card-stripe-to: ${tokens.stripeTo};`,
-    `  --zz-mood-card-tag-bg: ${tokens.tagBg};`,
-    `  --zz-mood-card-tag-text: ${tokens.tagText};`,
-    "  background: linear-gradient(180deg, var(--zz-mood-card-bg) 0%, var(--zz-mood-card-bg-end) 100%);",
-    "  border-color: var(--zz-mood-card-border);"
-  ];
-}
-
-function formatCardRule(selectors: readonly string[], tokens: MoodCardThemeTokens): string {
-  return formatSelectorBlock(selectors, formatCardDeclarations(tokens));
-}
-
-function formatAfterRule(selectors: readonly string[]): string {
-  return formatSelectorBlock(
-    selectors.map((selector) => `${selector}::after`),
-    [
-      "  background: linear-gradient(90deg, var(--zz-mood-card-stripe-from) 0%, var(--zz-mood-card-stripe-to) 100%);"
-    ]
-  );
-}
-
-function formatTagRule(selectors: readonly string[]): string {
-  return formatSelectorBlock(
-    selectors.map((selector) => `${selector} .x-tag`),
-    [
-      "  background: var(--zz-mood-card-tag-bg);",
-      "  color: var(--zz-mood-card-tag-text);"
-    ]
-  );
-}
-
-/**
- * 生成全局 `<style id="zz-mood-theme">` 的样式文本：
- * - 心情集合 = 设置 moods ∪ 摘抄遗留心情，颜色走 resolveMoodPaletteMap 统一解析；
- * - 每个心情输出新模板钩子与旧模板兼容两套选择器；
- * - 浅色基础规则 + body.theme-dark 深色覆盖规则；
- * - 所有规则作用域限定在 `.x-card`，不产生裸全局规则。
- */
-export function buildMoodThemeCss(
+export function buildMoodCardThemeMap(
   moods: readonly string[],
   excerpts: readonly Pick<Excerpt, "mood">[] = [],
   moodColors?: Readonly<Record<string, string>>
-): string {
+): Map<string, MoodCardThemeTokenPair> {
   const paletteMap = resolveMoodPaletteMap(moods, excerpts, moodColors);
-  const rules: string[] = [
-    "/* 拾墨 Glean · 笔记卡片心情配色（由插件根据设置动态注入，请勿手改） */"
-  ];
+  const themes = new Map<string, MoodCardThemeTokenPair>();
   for (const mood of Object.keys(paletteMap)) {
-    const tokens = deriveMoodCardThemeTokens(paletteMap[mood]);
-    const hookSelector = `.x-card.zz-mood[data-zz-mood="${escapeCssString(mood)}"]`;
-    const legacySelector = `.x-card.x-mood-${escapeCssIdentifier(mood)}`;
-    const lightSelectors = [hookSelector, legacySelector];
-    const darkSelectors = lightSelectors.map((selector) => `body.theme-dark ${selector}`);
-    rules.push(formatCardRule(lightSelectors, tokens.light));
-    rules.push(formatAfterRule(lightSelectors));
-    rules.push(formatTagRule(lightSelectors));
-    rules.push(formatCardRule(darkSelectors, tokens.dark));
-    rules.push(formatAfterRule(darkSelectors));
-    rules.push(formatTagRule(darkSelectors));
+    const palette = paletteMap[mood];
+    if (palette) themes.set(mood, deriveMoodCardThemeTokens(palette));
   }
-  return `${rules.join("\n\n")}\n`;
+  return themes;
 }
 
-/** 轻量样式元素接口（Obsidian HTMLElement / 测试替身均满足）。 */
-export interface MoodThemeStyleElement {
-  id: string;
-  textContent: string | null;
-  setAttribute(name: string, value: string): void;
-  remove(): void;
+/** 生成写到卡片元素上的浅 / 深色 CSS 自定义属性（全部为校验过的 hex）。 */
+export function moodCardThemeStyleVars(tokens: MoodCardThemeTokenPair): Record<string, string> {
+  const vars: Record<string, string> = {};
+  for (const [key, suffix] of CARD_TOKEN_VAR_KEYS) {
+    vars[`--zz-mood-card-light-${suffix}`] = tokens.light[key];
+    vars[`--zz-mood-card-dark-${suffix}`] = tokens.dark[key];
+  }
+  return vars;
 }
 
-/** 轻量样式宿主：封装 document 查询 / 创建 / 挂载，便于无浏览器测试。 */
-export interface MoodThemeStyleHost {
-  listById(id: string): MoodThemeStyleElement[];
-  createStyle(): MoodThemeStyleElement;
-  appendStyle(element: MoodThemeStyleElement): void;
+function trimMoodName(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed || null;
 }
 
-export function createMoodThemeStyleHost(doc: Document): MoodThemeStyleHost {
-  return {
-    listById(id: string): MoodThemeStyleElement[] {
-      if (typeof doc.querySelectorAll === "function") {
-        const matches = doc.querySelectorAll(`#${id}`);
-        if (matches && matches.length > 0) {
-          return Array.from(matches) as unknown as MoodThemeStyleElement[];
-        }
+/**
+ * 读取卡片心情名：优先新模板 data-zz-mood 属性；否则兼容旧模板 x-mood-<name> 类名。
+ * 当提供 knownMoods 时按完整心情名（包括含空格名字）优先匹配。
+ */
+export function resolveMoodCardMood(element: Element, knownMoods?: Iterable<string>): string | null {
+  const attrMood = trimMoodName(element.getAttribute("data-zz-mood"));
+  if (attrMood) return attrMood;
+  const classAttr = element.getAttribute("class") ?? "";
+  if (!classAttr) return null;
+  if (knownMoods) {
+    const sorted = [...knownMoods]
+      .map((name) => name.trim())
+      .filter(Boolean)
+      .sort((a, b) => b.length - a.length);
+    for (const mood of sorted) {
+      const marker = `x-mood-${mood}`;
+      let start = classAttr.indexOf(marker);
+      while (start >= 0) {
+        const before = start === 0 ? " " : classAttr[start - 1];
+        const end = start + marker.length;
+        const after = end >= classAttr.length ? " " : classAttr[end];
+        if (/\s/.test(before) && /\s/.test(after)) return mood;
+        start = classAttr.indexOf(marker, start + 1);
       }
-      const single = doc.getElementById(id);
-      return single ? ([single] as unknown as MoodThemeStyleElement[]) : [];
-    },
-    createStyle(): MoodThemeStyleElement {
-      return doc.head.createEl("style");
-    },
-    appendStyle(element: MoodThemeStyleElement): void {
-      const target = doc.head ?? doc.body ?? doc.documentElement;
-      target?.appendChild(element as unknown as Node);
     }
+  }
+  for (const token of classAttr.split(/\s+/)) {
+    if (token.startsWith("x-mood-") && token.length > "x-mood-".length) {
+      return token.slice("x-mood-".length);
+    }
+  }
+  return null;
+}
+
+/** 卡片元素上需要的最小 DOM 能力（真实 HTMLElement 与测试替身均满足）。 */
+export interface MoodCardStyleElement {
+  getAttribute(name: string): string | null;
+  style: {
+    setProperty(name: string, value: string): void;
+    removeProperty(name: string): void;
+  };
+  classList: {
+    add(...tokens: string[]): void;
+    remove(...tokens: string[]): void;
   };
 }
 
-/** 动态样式控制器：注入 / 更新 / 去重 / 卸载移除。 */
+/** 把一组浅/深色 token 写成卡片内联 CSS 变量；传入 null 则清理变量与标记类。 */
+export function applyMoodCardTheme(
+  element: MoodCardStyleElement,
+  tokens: MoodCardThemeTokenPair | null
+): void {
+  if (!tokens) {
+    for (const name of MOOD_CARD_THEME_VAR_NAMES) {
+      element.style.removeProperty(name);
+    }
+    element.classList.remove(MOOD_CARD_THEME_CLASS);
+    return;
+  }
+  const vars = moodCardThemeStyleVars(tokens);
+  for (const [name, value] of Object.entries(vars)) {
+    element.style.setProperty(name, value);
+  }
+  element.classList.add(MOOD_CARD_THEME_CLASS);
+}
+
+/** 文档来源宿主：真实桌面端返回主文档与所有 popout 窗口文档。 */
+export interface MoodThemeStyleHost {
+  getDocuments(): readonly Document[];
+}
+
+export function createMoodThemeDocumentHost(getDocuments: () => readonly Document[]): MoodThemeStyleHost {
+  return { getDocuments };
+}
+
+function isHtmlElementNode(node: Node | null | undefined): node is HTMLElement {
+  return Boolean(node && node.nodeType === 1);
+}
+
+function queryCardElements(doc: Document): HTMLElement[] {
+  if (!doc || typeof doc.querySelectorAll !== "function") return [];
+  return Array.from(doc.querySelectorAll<HTMLElement>(".x-card"));
+}
+
+/**
+ * 卡片心情配色控制器：
+ * - 每次 update 重新解析 token 并同步到当前所有文档；
+ * - 为每个文档挂 MutationObserver，捕获阅读视图 / popout 中后渲染的 .x-card；
+ * - remove 断开全部监听、移除写入的 CSS 变量与标记类，支持再次 update 重新启用。
+ */
 export class MoodThemeStyleController {
-  constructor(private host: MoodThemeStyleHost) {}
+  private readonly host: MoodThemeStyleHost;
+  private themes = new Map<string, MoodCardThemeTokenPair>();
+  private knownMoods: string[] = [];
+  private observers = new Map<Document, () => void>();
+  private documents = new Set<Document>();
+
+  constructor(host: MoodThemeStyleHost) {
+    this.host = host;
+  }
 
   update(
     moods: readonly string[],
     excerpts: readonly Pick<Excerpt, "mood">[] = [],
     moodColors?: Readonly<Record<string, string>>
-  ): string {
-    const css = buildMoodThemeCss(moods, excerpts, moodColors);
-    this.applyCss(css);
-    return css;
+  ): void {
+    this.themes = buildMoodCardThemeMap(moods, excerpts, moodColors);
+    this.knownMoods = [...this.themes.keys()].sort((a, b) => b.length - a.length);
+    this.sync();
   }
 
-  applyCss(css: string): void {
-    const existing = this.host.listById(MOOD_THEME_STYLE_ID);
-    const [first, ...duplicates] = existing;
-    for (const duplicate of duplicates) duplicate.remove();
-    let style = first;
-    if (!style) {
-      style = this.host.createStyle();
-      style.id = MOOD_THEME_STYLE_ID;
-      style.setAttribute("data-zz-mood-theme", "true");
-      this.host.appendStyle(style);
+  /** 同步文档集合（含新打开的 popout）并应用当前配色。 */
+  sync(): void {
+    const documents = this.host.getDocuments().filter((doc): doc is Document => Boolean(doc));
+    const nextDocuments = new Set(documents);
+    for (const [doc, disconnect] of [...this.observers]) {
+      if (!nextDocuments.has(doc)) {
+        disconnect();
+        this.observers.delete(doc);
+        this.documents.delete(doc);
+        for (const element of queryCardElements(doc)) {
+          applyMoodCardTheme(element, null);
+        }
+      }
     }
-    if (style.textContent !== css) style.textContent = css;
+    for (const doc of documents) {
+      this.documents.add(doc);
+      if (!this.observers.has(doc)) {
+        const disconnect = this.observeDocument(doc);
+        if (disconnect) this.observers.set(doc, disconnect);
+      }
+      this.applyDocument(doc);
+    }
   }
 
   remove(): void {
-    for (const style of this.host.listById(MOOD_THEME_STYLE_ID)) {
-      style.remove();
+    for (const disconnect of this.observers.values()) disconnect();
+    this.observers.clear();
+    for (const doc of this.documents) {
+      for (const element of queryCardElements(doc)) {
+        applyMoodCardTheme(element, null);
+      }
+    }
+    this.documents.clear();
+    this.themes = new Map();
+    this.knownMoods = [];
+  }
+
+  private observeDocument(doc: Document): (() => void) | null {
+    const ObserverCtor = doc.defaultView?.MutationObserver;
+    const target = doc.body ?? doc.documentElement;
+    if (typeof ObserverCtor !== "function" || !target) return null;
+    let observer: MutationObserver;
+    try {
+      observer = new ObserverCtor((records) => this.handleMutations(records));
+      observer.observe(target, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["data-zz-mood"]
+      });
+    } catch {
+      return null;
+    }
+    return () => observer.disconnect();
+  }
+
+  private handleMutations(records: readonly MutationRecord[]): void {
+    for (const record of records) {
+      if (record.type === "attributes") {
+        const target = record.target;
+        if (isHtmlElementNode(target) && typeof target.matches === "function" && target.matches(".x-card")) {
+          this.applyElement(target);
+        }
+        continue;
+      }
+      if (record.type !== "childList") continue;
+      for (const node of Array.from(record.addedNodes)) {
+        if (!isHtmlElementNode(node)) continue;
+        if (typeof node.matches === "function" && node.matches(".x-card")) {
+          this.applyElement(node);
+        }
+        if (typeof node.querySelectorAll === "function") {
+          for (const element of Array.from(node.querySelectorAll<HTMLElement>(".x-card"))) {
+            this.applyElement(element);
+          }
+        }
+      }
     }
   }
 
-  getCss(): string | null {
-    const [style] = this.host.listById(MOOD_THEME_STYLE_ID);
-    return style ? style.textContent : null;
+  private applyDocument(doc: Document): void {
+    for (const element of queryCardElements(doc)) {
+      this.applyElement(element);
+    }
+  }
+
+  private applyElement(element: HTMLElement): void {
+    const mood = resolveMoodCardMood(element, this.knownMoods);
+    const tokens = mood ? this.themes.get(mood) ?? null : null;
+    applyMoodCardTheme(element, tokens);
   }
 }
