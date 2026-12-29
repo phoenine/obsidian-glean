@@ -1,7 +1,7 @@
 {
   "id": "zhaizhai",
   "name": "Glean",
-  "version": "1.2.1",
+  "version": "1.3.0",
   "minAppVersion": "1.7.2",
   "description": "Capture books and excerpts as local Markdown, build Feynman thinking cards, and review reading stats with optional AI coaching.",
   "author": "phoenine",

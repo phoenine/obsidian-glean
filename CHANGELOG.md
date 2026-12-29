@@ -2,6 +2,25 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses semantic versioning.
 
+## 1.3.0 - 2026-12-29
+
+### Added
+
+- 思考卡片六步 AI 思考引导：结合原书上下文生成引导内容，支持隐藏标题图标入口、主题与类比候选点击填入、引导便签，以及最终解释自检。
+- 支持拖选复制摘抄原文与批注文本。
+- 设置页底部新增 GitHub 加星入口。
+
+### Changed
+
+- 高亮导入页删除两段冗长说明文案。
+- 思考卡片空态去重，仅保留「开始填写」入口，并移除空白卡「起点问题」兜底入口。
+
+### Fixed
+
+- 修复推荐类比候选长文本溢出问题。
+- 修复点击思考卡片时页面偏移问题，并避免单击打开与拖选复制相互误触。
+- 思考引导复用 AI JSON 解析并统一类比隐私说明。
+
 ## 1.2.1 - 2026-12-29
 
 ### Fixed
