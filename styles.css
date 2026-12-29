@@ -11132,6 +11132,43 @@ body .x-card.zz-mood-xcard-themed .x-tag {
   padding: 0 4px;
 }
 
+/* ===== 正文文本可选中复制（覆盖宿主默认 user-select: none） ===== */
+.zhaizhai-view,
+.zhaizhai-modal,
+.zhaizhai-settings,
+.zz-book-embed,
+body .x-card {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.zhaizhai-view button,
+.zhaizhai-view .zz-tag,
+.zhaizhai-view .zz-pill,
+.zhaizhai-view .zz-mini-badge,
+.zhaizhai-view .zz-cat-badge,
+.zhaizhai-view .zz-year-badge,
+.zhaizhai-view .zz-chip-btn,
+.zhaizhai-view .zz-tag-chip,
+.zhaizhai-view .zz-imp-tag-pill,
+.zhaizhai-view .zz-imp-hint-chip,
+.zhaizhai-view .zz-imp-count-chip,
+.zhaizhai-view .zz-icon,
+.zhaizhai-view .zz-inline-icon,
+.zhaizhai-view .zz-card-actions,
+.zhaizhai-view .zz-rating,
+.zhaizhai-modal button,
+.zhaizhai-modal .zz-tag,
+.zhaizhai-modal .zz-mini-badge,
+.zhaizhai-settings button,
+.zz-book-embed button,
+.zz-book-embed .zz-be-tag,
+body .x-card button,
+body .x-card .x-tag {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
 /* ===== 导入视图英文长文案窄屏换行适配（仅 .zz-imp-shell 作用域，无 !important） ===== */
 @container zz (max-width: 939px) {
   .zz-imp-shell .zz-imp-headbar,

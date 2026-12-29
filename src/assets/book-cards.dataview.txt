@@ -28,8 +28,12 @@ if (!currentBookKey) {
         attr: mood ? { "data-zz-mood": mood } : {}
       });
 
-      // 点击整张卡片跳转
+      // 点击整张卡片跳转；正文复制通过拖选，存在非空活动选区时松手不跳转
       card.addEventListener("click", () => {
+        const selection = typeof window !== "undefined" && typeof window.getSelection === "function"
+          ? window.getSelection()
+          : null;
+        if (selection && !selection.isCollapsed && String(selection).trim()) return;
         app.workspace.openLinkText(p.file.path, "", false);
       });
 

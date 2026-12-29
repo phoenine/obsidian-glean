@@ -37,6 +37,7 @@ import {
 import { normalizeBookKey } from "../utils/book-key";
 import type { MoodPalettePair } from "../utils/mood-colors";
 import { renderInsightCompact } from "../utils/insight-markdown";
+import { hasActiveTextSelection } from "../utils/text-selection";
 import { excerptPlaceLabel } from "../utils/view-logic";
 import { getCurrentLocale, t } from "../i18n";
 import { cancelTimeout, scheduleTimeout, type TimerHandle } from "../utils/timers";
@@ -536,6 +537,7 @@ export class BookEmbedRenderChild extends MarkdownRenderChild {
 
     card.addEventListener("click", (event) => {
       event.stopPropagation();
+      if (hasActiveTextSelection()) return;
       this.openOriginalNote(excerpt.path, Boolean(event.metaKey || event.ctrlKey));
     });
     card.addEventListener("keydown", (event) => {

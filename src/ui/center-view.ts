@@ -5,6 +5,7 @@ import { ZHAIZHAI_VIEW_TYPE, type Book, type Excerpt, type ZhaiZhaiViewMode } fr
 import { iconButton, iconTextButton, inlineIconSpan, section, text } from "../utils/dom";
 import { applyClassTokens } from "../utils/class-names";
 import { renderInsightCompact, renderInsightRich } from "../utils/insight-markdown";
+import { hasActiveTextSelection } from "../utils/text-selection";
 import { getCurrentLocale, t, type TranslationKey, type TranslationVars } from "../i18n";
 import { statusLabel, thinkingFieldActionLabel, thinkingFieldHint, thinkingFieldLabel } from "../i18n/labels";
 import {
@@ -994,9 +995,20 @@ export class ZhaiZhaiView extends ItemView {
     item.createDiv({ text: value, cls: "zz-stat-value" });
   }
 
+  /**
+   * 卡片点击绑定：正文复制通过拖选；仅存在非空活动选区时忽略松手后的 click。
+   * 无选区时单击正文 / 空白 / 控件立即按原交互打开，卡片内双击同样会打开详情。
+   */
+  private bindCardClick(card: HTMLElement, action: () => void): void {
+    card.addEventListener("click", () => {
+      if (hasActiveTextSelection()) return;
+      action();
+    });
+  }
+
   private renderBookCard(parent: HTMLElement, book: Book): void {
     const card = parent.createEl("article", { cls: "zz-book-card" });
-    card.addEventListener("click", () => {
+    this.bindCardClick(card, () => {
       this.selectedBookKey = book.bookKey || null;
       this.selectedBookPath = book.path;
       this.pendingBookPath = null;
@@ -2384,7 +2396,7 @@ export class ZhaiZhaiView extends ItemView {
       cls: `zz-excerpt-card${excerptPalette ? " zz-mood-themed" : ""}${options.selected ? " is-selected" : ""}${editing ? " is-editing" : ""}`
     });
     if (excerptPalette) applyMoodPalettePair(card, excerptPalette);
-    card.addEventListener("click", () => {
+    this.bindCardClick(card, () => {
       if (this.inlineEditExcerptPath === excerpt.path) return;
       if (this.inlineEditExcerptPath) {
         this.excerptEditSessions.discard(this.inlineEditExcerptPath);

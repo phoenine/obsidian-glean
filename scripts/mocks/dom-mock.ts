@@ -549,10 +549,20 @@ export class MockWindow extends MockEventTarget {
   innerWidth = 1024;
   innerHeight = 768;
   document: MockDocument;
+  selection: { isCollapsed: boolean; text: string } = { isCollapsed: true, text: "" };
 
   constructor(document: MockDocument) {
     super();
     this.document = document;
+  }
+
+  getSelection(): { isCollapsed: boolean; rangeCount: number; toString(): string } {
+    const state = this.selection;
+    return {
+      isCollapsed: state.isCollapsed,
+      rangeCount: state.isCollapsed ? 0 : 1,
+      toString: () => state.text
+    };
   }
 
   setTimeout(handler: (...args: unknown[]) => void, timeout?: number, ...args: unknown[]): unknown {
@@ -595,6 +605,10 @@ export class MockDocument extends MockEventTarget {
     const node = new MockElement("#text", this);
     node.textContent = text;
     return node;
+  }
+
+  getSelection(): { isCollapsed: boolean; rangeCount: number; toString(): string } {
+    return this.defaultView.getSelection();
   }
 
   querySelectorAll(selector: string): MockElement[] {
